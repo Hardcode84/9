@@ -138,7 +138,7 @@ fn body_test_native(argv: **u8) -> i32 {
         "-O0"
     };
     var options: BackendOptions = make BackendOptions {
-        mode: 0u32,
+        mode: CRUST_OUTPUT_EXECUTABLE,
         output: argv[1usize],
         symbols: null(*u8),
         cflags: &flags[0usize],
@@ -220,7 +220,7 @@ fn body_statement_test(output: *u8) -> i32 {
         "-O0"
     };
     var options: BackendOptions = make BackendOptions {
-        mode: 0u32,
+        mode: CRUST_OUTPUT_EXECUTABLE,
         output: output,
         symbols: null(*u8),
         cflags: &flags[0usize],
@@ -345,7 +345,7 @@ fn body_dag_test(output: *u8) -> i32 {
         alias: alias
     };
     var options: BackendOptions = make BackendOptions {
-        mode: 0u32,
+        mode: CRUST_OUTPUT_EXECUTABLE,
         output: output,
         symbols: null(*u8),
         cflags: null(**u8),
@@ -450,7 +450,7 @@ fn output_silent_failure(
     entry: *CrustDecl,
     options: *BackendOptions
 ) -> i32 {
-    if context -> units == null(*CrustUnit) || entry != null(*CrustDecl) || options -> mode != 3u32 {
+    if context -> units == null(*CrustUnit) || entry != null(*CrustDecl) || options -> mode != CRUST_OUTPUT_PREPARE {
         trap;
     }
     return 37i32;

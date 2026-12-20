@@ -104,6 +104,8 @@ class Suite:
         return wide
 
     def failures(self):
+        at_limit = self.source("max-depth.crs", b"[" * 512 + b"]" * 512)
+        command([self.contract, "stable", at_limit])
         for index, text in enumerate(
             (b"{]", b"(", b")", b'"bad\\q"', b"\x00", b"// zero\x00\n", b"[" * 513 + b"]" * 513)
         ):

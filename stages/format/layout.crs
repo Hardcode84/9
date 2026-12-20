@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const FM_LINE_WIDTH: usize = 100usize;
+
 fn fm_lines(layout: *FmLayout, count: usize) -> unit {
     var output: *HlText = &layout -> result -> output;
     if output -> size == 0usize {
@@ -167,7 +169,7 @@ fn fm_push(layout: *FmLayout, index: usize) -> unit {
     var last: *FmToken = &layout -> tokens[info -> mate - layout -> first];
     var multiline: bool = false;
     if info -> mate != index + 1usize {
-        multiline = fm_kind(layout, index) == RR_LBRACE || last -> hard != info -> hard || layout -> column >= 100usize || last -> width - info -> width > 100usize - layout -> column;
+        multiline = fm_kind(layout, index) == RR_LBRACE || last -> hard != info -> hard || layout -> column >= FM_LINE_WIDTH || last -> width - info -> width > FM_LINE_WIDTH - layout -> column;
     }
     layout -> frames[layout -> depth] = make FmFrame {
         token: index,

@@ -59,7 +59,7 @@ fn ll_float_integer(function: *LlFunction, type: *CrustType, value: *u8) -> *u8 
     var maximum: u64 = ~0u64 >> (64u64 - width);
     var minimum: u64 = 0u64;
     var operation: *u8 = "fptoui";
-    if ll_signed(type) {
+    if crust_type_signed(type) {
         width = width - 1u64;
         maximum = maximum >> 1u64;
         minimum = 1u64 << width;
@@ -67,7 +67,7 @@ fn ll_float_integer(function: *LlFunction, type: *CrustType, value: *u8) -> *u8 
     }
     var bound: u64 = (127u64 + width) << 23u64;
     var below: *u8 = "0.0";
-    if ll_signed(type) {
+    if crust_type_signed(type) {
         below = ll_float_literal(stage, bound | 2147483648u64);
     }
     var high: *u8 = ll_instruction(
@@ -98,7 +98,7 @@ fn ll_float_cast(
     }
     if after -> kind == CRUST_T_F32 {
         var operation: *u8 = "uitofp";
-        if ll_signed(before) {
+        if crust_type_signed(before) {
             operation = "sitofp";
         }
         return ll_convert(

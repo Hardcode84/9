@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const C_TYPE_PENDING: u32 = 0u32;
+const C_TYPE_VISITING: u32 = 1u32;
+const C_TYPE_EMITTED: u32 = 2u32;
+
 // Scalar type names follow the public CrustTypeKind order through POINTER.
 const C_NATIVE_TYPES: [*u8; 14] = make [*u8; 14] {
     "int8_t",
@@ -261,7 +265,7 @@ fn c_type(stage: *CStage, input: *CrustType) -> usize {
     (*info).source = input;
     (*info).identity = (*stage).next_type;
     (*stage).next_type = (*stage).next_type + 1usize;
-    (*info).state = 0u32;
+    (*info).state = C_TYPE_PENDING;
     (*info).next = null(*CTypeInfo);
     (*info).hash_next = head;
     if (*stage).last_type == null(*CTypeInfo) {
@@ -364,13 +368,13 @@ fn c_emit_type_dependency(stage: *CStage, input: *CrustType) -> unit {
 }
 
 fn c_emit_type(stage: *CStage, info: *CTypeInfo) -> unit {
-    if (*stage).status.failed || (*info).state == 2u32 {
+    if (*stage).status.failed || (*info).state == C_TYPE_EMITTED {
         return;
     }
-    if (*info).state != 0u32 {
+    if (*info).state != C_TYPE_PENDING {
         trap;
     }
-    (*info).state = 1u32;
+    (*info).state = C_TYPE_VISITING;
     var input: *CrustType = (*info).source;
     var identity: u64 = (*info).identity as u64;
     if (*input).kind == CRUST_T_RECORD {
@@ -417,13 +421,13 @@ fn c_emit_type(stage: *CStage, info: *CTypeInfo) -> unit {
         }
     }
     c_emit_type_layout(stage, info);
-    (*info).state = 2u32;
+    (*info).state = C_TYPE_EMITTED;
 }
 
 fn c_emit_types(stage: *CStage) -> unit {
     var info: *CTypeInfo = (*stage).first_type;
     while info != null(*CTypeInfo) {
-        (*info).state = 0u32;
+        (*info).state = C_TYPE_PENDING;
         if (*(*info).source).kind != CRUST_T_FUNCTION {
             c_text(stage, "typedef struct r_tag");
             c_number(stage, (*info).identity as u64);

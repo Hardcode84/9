@@ -51,7 +51,7 @@ fn os_storage_access(
         return false;
     }
     if (*object).domain != null(*CrustName) {
-        if (*state).brand != (*object).brand || (*state).effect == 0u32 || (
+        if (*state).brand != (*object).brand || (*state).effect == OS_NO_EFFECT || (
             write && (*state).effect == OS_READ && !os_opaque((*object).contract)
         ) {
             os_error(check, location, "access requires the declared domain authority");
@@ -799,11 +799,11 @@ fn os_function_value(check: *OsCheck, global: *RsGlobal, location: *CrustLoc) ->
         (*check).stage,
         (*(*global).source).name
     );
-    if (*global).unsafe_call || (*global).drop_only || (*contract).effect != 0u32 || (*contract).origins != null(
-        *OsOrigin
-    ) || (*contract).initializes != null(*OsField) || (*contract).has_modifies || (*contract).transfers != null(
-        *OsField
-    ) || (*contract).foreign != 0u32 {
+    if (*global).unsafe_call || (*global).drop_only || (*contract).effect != OS_NO_EFFECT || (
+        *contract
+    ).origins != null(*OsOrigin) || (*contract).initializes != null(*OsField) || (*contract).has_modifies || (
+        *contract
+    ).transfers != null(*OsField) || (*contract).foreign != 0u32 {
         os_error(check, location, "function value cannot erase an ownership contract");
         return null(*OsValue);
     }

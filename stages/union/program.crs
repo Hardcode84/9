@@ -45,8 +45,8 @@ fn su_exports(driver: read SuDriver) -> bool access(edit, CompilerArena) {
 fn su_names(driver: read SuDriver) -> bool access(edit, CompilerArena) {
     return c_driver_names(&driver.cli -> driver);
 }
-fn su_driver_mode(driver: read SuDriver) -> u32 access(read, CompilerArena) {
-    return driver.cli -> mode;
+fn su_check_only(driver: read SuDriver) -> bool access(read, CompilerArena) {
+    return driver.cli -> mode == C_CLI_CHECK;
 }
 fn su_output(driver: read SuDriver) -> i32 access(edit, CompilerArena) {
     var entry: *CrustDecl = null(*CrustDecl);

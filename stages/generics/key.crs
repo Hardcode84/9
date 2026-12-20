@@ -46,7 +46,9 @@ fn gs_hash_record(
         gs_error(context, loc, "generic argument requires a resolved record");
         return 0usize;
     }
-    if (*declaration).resolve_state != 2u32 || (*declaration).identity == 0u64 || (*declaration).type != value {
+    if (*declaration).resolve_state != CRUST_RESOLVED || (*declaration).identity == 0u64 || (
+        *declaration
+    ).type != value {
         gs_error(context, loc, "generic argument requires a resolved record");
         return 0usize;
     }

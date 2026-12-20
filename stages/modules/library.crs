@@ -160,7 +160,7 @@ fn module_export(module: *CrustModule, name: *u8, native: *u8) -> bool {
     var declaration: *CrustDecl = (*symbol).decl;
     if !module_owned(module, declaration) || (*declaration).kind == CRUST_D_EXTERN || (
         *declaration
-    ).resolve_state != 2u32 || (
+    ).resolve_state != CRUST_RESOLVED || (
         (*declaration).kind != CRUST_D_RECORD &&!(*declaration).checked
     ) {
         crust_set_error(

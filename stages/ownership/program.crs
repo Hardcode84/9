@@ -77,7 +77,7 @@ fn os_driver_emit(
     if !c_driver_exports(cli) {
         return 1i32;
     }
-    if (*cli).mode == 3u32 {
+    if (*cli).mode == C_CLI_CHECK {
         return 0i32;
     }
     if !c_driver_names(&(*cli).driver) {

@@ -23,7 +23,7 @@ fn os_state_init(state: *OsState, contract: *OsFunction) -> unit {
     (*state).brand = null(*OsScope);
     (*state).scope = null(*OsScope);
     (*state).domain = null(*CrustName);
-    (*state).effect = 0u32;
+    (*state).effect = OS_NO_EFFECT;
     if contract != null(*OsFunction) {
         (*state).domain = (*contract).domain;
         (*state).effect = (*contract).effect;
@@ -39,7 +39,7 @@ fn os_pointer_parameter(
 ) -> *OsObject {
     var syntax: *CrustTypeSyntax = (*(*parameter).syntax_type).base;
     var schema: *OsRecord = os_record((*check).stage, syntax);
-    if schema == null(*OsRecord) || (*schema).domain != (*state).domain || (*state).effect == 0u32 {
+    if schema == null(*OsRecord) || (*schema).domain != (*state).domain || (*state).effect == OS_NO_EFFECT {
         os_error(
             check,
             &(*parameter).loc,
@@ -152,7 +152,7 @@ fn os_output_argument(
         (*check).stage,
         (*(*parameter).syntax_type).base
     );
-    if schema == null(*OsRecord) || (*schema).domain != (*contract).domain || (*contract).effect == 0u32 {
+    if schema == null(*OsRecord) || (*schema).domain != (*contract).domain || (*contract).effect == OS_NO_EFFECT {
         os_error(check, location, "pointer argument requires a declared domain interface");
         return;
     }
@@ -201,7 +201,9 @@ fn os_resolve_interface(check: *OsCheck, contract: *OsFunction) -> unit {
         return;
     }
     if (*contract).foreign != 0u32 && (
-        (*contract).effect != 0u32 || (*contract).initializes != null(*OsField) || (*contract).has_modifies
+        (*contract).effect != OS_NO_EFFECT || (*contract).initializes != null(*OsField) || (
+            *contract
+        ).has_modifies
     ) {
         os_error(
             check,

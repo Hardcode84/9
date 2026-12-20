@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const RS_PLAIN: usize = 1usize;
+const RS_OWNING: usize = 2usize;
+const RS_VISITING: usize = 3usize;
+
 fn rs_indirect(syntax: *CrustTypeSyntax) -> bool {
     return (*syntax).kind == CRUST_T_NAME || (*syntax).kind == CRUST_T_ARRAY;
 }
@@ -113,17 +117,17 @@ fn rs_owns(stage: *RsStage, syntax: *CrustTypeSyntax) -> bool {
         return false;
     }
     var state: usize = crust_map_get(&(*stage).ownership, global as usize) as usize;
-    if state == 1usize {
+    if state == RS_PLAIN {
         return false;
     }
-    if state == 2usize {
+    if state == RS_OWNING {
         return true;
     }
-    if state == 3usize {
+    if state == RS_VISITING {
         rs_error(stage, &(*syntax).loc, "resource layout contains a value cycle");
         return false;
     }
-    rs_put(stage, &(*stage).ownership, global as usize, 3usize as *u8);
+    rs_put(stage, &(*stage).ownership, global as usize, RS_VISITING as *u8);
     var owns: bool = (*global).resource != null(*RsResource);
     var field: *CrustField = (*(*global).source).fields;
     while field != null(*CrustField) &&!(*stage).failed {
@@ -132,9 +136,9 @@ fn rs_owns(stage: *RsStage, syntax: *CrustTypeSyntax) -> bool {
         }
         field = (*field).next;
     }
-    state = 1usize;
+    state = RS_PLAIN;
     if owns {
-        state = 2usize;
+        state = RS_OWNING;
     }
     rs_put(stage, &(*stage).ownership, global as usize, state as *u8);
     return owns;

@@ -152,7 +152,7 @@ fn os_read_effect(reader: *CrustReader) -> u32 {
         return OS_RECLAIM;
     }
     rr_error(reader, (*reader).token.offset, "expected read, edit, or reclaim access");
-    return 0u32;
+    return OS_NO_EFFECT;
 }
 
 fn os_read_function_access(reader: *CrustReader, stage: *OsStage, function: *OsFunction) -> unit {
@@ -202,7 +202,7 @@ fn os_read_function_clause(reader: *CrustReader, stage: *OsStage, function: *OsF
         return true;
     }
     if rr_is_name(reader, "access") {
-        if (*function).effect != 0u32 {
+        if (*function).effect != OS_NO_EFFECT {
             rr_error(reader, (*reader).token.offset, "duplicate access contract");
             return true;
         }

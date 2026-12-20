@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const SP_VISITING: usize = 1usize;
+const SP_VISITED: usize = 2usize;
+
 fn sp_scalar(stage: *SpStage, type: *CrustType) -> bool {
     var k: u32 = type -> kind;
     if stage -> reachable && k == CRUST_T_F32 {
@@ -157,10 +160,10 @@ fn sp_statement_body(stage: *SpStage, input: *CrustStmt) -> bool {
 fn sp_function_check(stage: *SpStage, declaration: *CrustDecl) -> bool {
     var context: *CrustContext = ll_context(&stage -> llvm);
     var state: *u8 = crust_map_get(&stage -> functions, declaration as usize);
-    if state == 2usize as *u8 {
+    if state == SP_VISITED as *u8 {
         return true;
     }
-    if state == 1usize as *u8 {
+    if state == SP_VISITING as *u8 {
         return sp_error(stage, "shader functions cannot recurse");
     }
     if declaration -> kind != CRUST_D_FUNCTION {
@@ -176,7 +179,12 @@ fn sp_function_check(stage: *SpStage, declaration: *CrustDecl) -> bool {
         }
         parameter = parameter -> next;
     }
-    if !crust_try_map_set(context, &stage -> functions, declaration as usize, 1usize as *u8) {
+    if !crust_try_map_set(
+        context,
+        &stage -> functions,
+        declaration as usize,
+        SP_VISITING as *u8
+    ) {
         return false;
     }
     var child: *CrustStmt = declaration -> body -> body;
@@ -190,7 +198,7 @@ fn sp_function_check(stage: *SpStage, declaration: *CrustDecl) -> bool {
         context,
         &stage -> functions,
         declaration as usize,
-        2usize as *u8
+        SP_VISITED as *u8
     );
 }
 fn sp_find_entry(stage: *SpStage) -> unit {

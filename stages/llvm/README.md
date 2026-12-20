@@ -56,9 +56,10 @@ complete checked raw bodies and assigned native names. Keep these inputs and
 all imported provider declarations live until emission returns. A null entry
 selects a library. Other entries have type `fn(i32,**u8)->i32`.
 
-Mode 0 builds an executable; mode 1 builds an object; mode 2 writes LLVM IR
-and an optional symbol response file; mode 3 prepares both texts in memory
-without file publication. `cflags` supplies extra Clang compilation arguments.
+Use `CRUST_OUTPUT_EXECUTABLE` for an executable or `CRUST_OUTPUT_OBJECT` for an object.
+`CRUST_OUTPUT_TEXT` writes LLVM IR and an optional symbol response file.
+`CRUST_OUTPUT_PREPARE` prepares both texts in memory without file publication.
+`cflags` supplies extra Clang compilation arguments.
 `ldflags` supplies extra GCC link arguments. The default package uses its
 pinned release at `-O0`. The custom compiler configuration defines
 `LLVM_DIRECTORY` and `LLVM_OPTIMIZATION` (0 through 3).

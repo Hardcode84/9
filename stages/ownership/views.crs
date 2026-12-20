@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const OS_VIEW_UNKNOWN: u32 = 0u32;
+const OS_NO_VIEW: u32 = 1u32;
+
 fn os_view_mode(check: *OsCheck, syntax: *CrustTypeSyntax) -> u32 {
     if os_borrowed(check, syntax) {
         return (*syntax).kind;
     }
     var schema: *OsRecord = os_record((*check).stage, syntax);
     if schema == null(*OsRecord) {
-        return 1u32;
+        return OS_NO_VIEW;
     }
-    if (*schema).view_mode != 0u32 {
+    if (*schema).view_mode != OS_VIEW_UNKNOWN {
         return (*schema).view_mode;
     }
     if !os_enter(check, &(*syntax).loc) {
-        return 1u32;
+        return OS_NO_VIEW;
     }
-    var mode: u32 = 1u32;
+    var mode: u32 = OS_NO_VIEW;
     var field: *CrustField = (*(*schema).declaration).fields;
     while field != null(*CrustField) && !os_failed(check) {
         var child: u32 = os_view_mode(check, (*field).syntax_type);

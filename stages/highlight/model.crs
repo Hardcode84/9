@@ -101,7 +101,9 @@ fn hl_add(result: *HlResult, begin: usize, end: usize, kind: u32, modifiers: u32
         hl_error(result, "highlight span limit exceeded");
         return false;
     }
-    if begin >= end || end > (*(*result).source).size || kind >= 12u32 || modifiers > 3u32 {
+    if begin >= end || end > (*(*result).source).size || kind > HL_UNRESOLVED || (
+        modifiers & ~(HL_DECLARATION | HL_READONLY)
+    ) != 0u32 {
         hl_error(result, "invalid highlight span");
         return false;
     }

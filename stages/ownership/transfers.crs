@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const OS_UNTESTED: u32 = 0u32;
+const OS_DENIED: u32 = 1u32;
+const OS_ALLOWED: u32 = 2u32;
+
 fn os_transfer_type(check: *OsCheck, syntax: *CrustTypeSyntax, shared: bool) -> bool {
     if !os_enter(check, &(*syntax).loc) {
         return false;
@@ -29,9 +33,9 @@ fn os_transfer_type_inner(check: *OsCheck, syntax: *CrustTypeSyntax, shared: boo
             &(*(*check).stage).parameters,
             (*syntax).name as usize
         ) as *OsParameter;
-        var flag: u32 = 1u32;
+        var flag: u32 = OS_TRANSFER_SEND;
         if shared {
-            flag = 2u32;
+            flag = OS_TRANSFER_SHARE;
         }
         return ((*parameter).transfer & flag) != 0u32;
     }
@@ -53,12 +57,15 @@ fn os_transfer_record(check: *OsCheck, schema: *OsRecord, shared: bool) -> bool 
     if shared {
         result = &(*schema).share_result;
     }
-    if *result != 0u32 {
-        return *result == 2u32;
+    if *result != OS_UNTESTED {
+        return *result == OS_ALLOWED;
     }
     var valid: bool = os_transfer_fields(check, schema, shared);
     if !os_failed(check) {
-        *result = 1u32 + valid as u32;
+        *result = OS_DENIED;
+        if valid {
+            *result = OS_ALLOWED;
+        }
     }
     return valid;
 }

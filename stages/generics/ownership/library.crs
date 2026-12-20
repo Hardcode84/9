@@ -97,7 +97,7 @@ fn og_library_capture(
 // Import into a fresh program, then read its client sources. Restore authenticated
 // declaration receipts and frozen bindings without opening provider source paths.
 fn og_library_import(program: *OgProgram, directory: *u8, receipt: *OwnershipLibrary) -> bool {
-    if (*program).generics.syntax.units != null(*CrustUnit) || (*program).generics.state != 0u32 || (
+    if (*program).generics.syntax.units != null(*CrustUnit) || (*program).generics.state != GP_READING || (
         *program
     ).generics.context.globals.count != 0usize {
         return os_library_error(

@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const FM_OK: i32 = 0i32;
+const FM_CHANGED: i32 = 1i32;
+const FM_ERROR: i32 = 2i32;
+
+const FM_STDOUT: u32 = 0u32;
+const FM_CHECK: u32 = 1u32;
+const FM_WRITE: u32 = 2u32;
+
 fn fm_stderr(message: *u8) -> unit {
     if crust0_host_write_stream(2u32, message, hl_length(message)) != 0i32 {
         trap;
@@ -20,17 +28,17 @@ fn fm_same(result: *FmResult) -> bool {
     return true;
 }
 fn fm_report(result: *FmResult, mode: u32, before: *FmStat) -> i32 {
-    if mode == 0u32 {
+    if mode == FM_STDOUT {
         if crust0_host_write_stream(1u32, result -> output.bytes, result -> output.size) == 0i32 {
-            return 0i32;
+            return FM_OK;
         }
         fm_error(result, 0usize, "cannot write formatted output");
-        return 2i32;
+        return FM_ERROR;
     }
     if fm_same(result) {
-        return 0i32;
+        return FM_OK;
     }
-    if mode == 1u32 {
+    if mode == FM_CHECK {
         var path: *u8 = result -> lexical.source -> path;
         if crust0_host_write_stream(1u32, path, hl_length(path)) != 0i32 || crust0_host_write_stream(
             1u32,
@@ -38,14 +46,14 @@ fn fm_report(result: *FmResult, mode: u32, before: *FmStat) -> i32 {
             1usize
         ) != 0i32 {
             fm_error(result, 0usize, "cannot write format check result");
-            return 2i32;
+            return FM_ERROR;
         }
-        return 1i32;
+        return FM_CHANGED;
     }
     if fm_publish(result, before) {
-        return 0i32;
+        return FM_OK;
     }
-    return 2i32;
+    return FM_ERROR;
 }
 fn fm_read_format(
     result: *FmResult,
@@ -54,16 +62,16 @@ fn fm_read_format(
     user: *u8
 ) -> i32 {
     var before: FmStat = uninit;
-    if mode == 2u32 && !fm_inspect(result, &before) {
-        return 2i32;
+    if mode == FM_WRITE && !fm_inspect(result, &before) {
+        return FM_ERROR;
     }
     var source: *CrustSource = result -> lexical.source;
     if crust0_host_read_file(source -> path, &source -> bytes, &source -> size) != 0i32 {
         fm_error(result, 0usize, "cannot read format input");
-        return 2i32;
+        return FM_ERROR;
     }
     if !fm_region(result, 0usize, source -> size, service, user) || !fm_finish(result) {
-        return 2i32;
+        return FM_ERROR;
     }
     return fm_report(result, mode, &before);
 }
@@ -84,7 +92,7 @@ fn fm_file(
     var result: FmResult = uninit;
     fm_init(&result, &context, &source);
     var status: i32 = fm_read_format(&result, mode, service, user);
-    if status == 2i32 {
+    if status == FM_ERROR {
         fm_stderr(path);
         fm_stderr(": ");
         fm_stderr(&context.error[0usize]);
@@ -96,7 +104,7 @@ fn fm_file(
 }
 fn fm_usage() -> i32 {
     fm_stderr("usage: crust-format [--check|--write] [--] SOURCE...\n");
-    return 2i32;
+    return FM_ERROR;
 }
 // Arguments exclude the executable name. Input files are data, never executed.
 // Return 0 on success, 1 for check differences, 2 on error. Services live through this call.
@@ -109,13 +117,13 @@ fn fm_program(
     if argc < 1i32 {
         return fm_usage();
     }
-    var mode: u32 = 0u32;
+    var mode: u32 = FM_STDOUT;
     var index: usize = 0usize;
     if hl_equal(argv[0usize], "--check") {
-        mode = 1u32;
+        mode = FM_CHECK;
         index = 1usize;
     } else if hl_equal(argv[0usize], "--write") {
-        mode = 2u32;
+        mode = FM_WRITE;
         index = 1usize;
     }
     if index < argc as usize && hl_equal(argv[index], "--") {
@@ -123,10 +131,10 @@ fn fm_program(
     } else if index < argc as usize && argv[index][0usize] == 45u8 {
         index = argc as usize;
     }
-    if index == argc as usize || (mode == 0u32 && index + 1usize != argc as usize) {
+    if index == argc as usize || (mode == FM_STDOUT && index + 1usize != argc as usize) {
         return fm_usage();
     }
-    var status: i32 = 0i32;
+    var status: i32 = FM_OK;
     while index < argc as usize {
         var next: i32 = fm_file(argv[index], mode, service, user);
         if next > status {

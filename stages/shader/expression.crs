@@ -17,7 +17,7 @@ fn sp_arithmetic(function: *LlFunction, input: *CrustExpr) -> *u8 {
     var op: u32 = input -> op;
     var type: *CrustType = input -> type;
     var operation: *u8 = LL_BINARY[op as usize];
-    if ll_signed(type) {
+    if crust_type_signed(type) {
         operation = LL_SIGNED[op as usize];
     }
     var stage: *SpStage = function -> stage -> user as *SpStage;
@@ -31,7 +31,7 @@ fn sp_arithmetic(function: *LlFunction, input: *CrustExpr) -> *u8 {
         safe = "0";
     } else {
         bad = ll_instruction(function, "icmp eq", "i32", right, "0");
-        if ll_signed(type) {
+        if crust_type_signed(type) {
             var a: *u8 = ll_instruction(function, "icmp eq", "i32", left, "2147483648");
             var b: *u8 = ll_instruction(function, "icmp eq", "i32", right, "-1");
             bad = ll_instruction(

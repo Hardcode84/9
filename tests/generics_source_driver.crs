@@ -93,7 +93,7 @@ fn source_emit_c(program: *GsProgram, path: *u8, symbols: *u8) -> bool {
         return false;
     }
     var options: BackendOptions = make BackendOptions {
-        mode: 2u32,
+        mode: CRUST_OUTPUT_TEXT,
         output: path,
         symbols: symbols,
         cflags: null(**u8),

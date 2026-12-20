@@ -881,12 +881,12 @@ fn build(request:*CrustBuild)->i32 {
     var before_body:CrustStmt = *(*entry).body;
     var before_source:CrustSource = *extra_source;
     var options:BackendOptions = make BackendOptions {
-        mode:2u32,output:@GENERATED@,symbols:@SYMBOLS@,
+        mode:CRUST_OUTPUT_TEXT,output:@GENERATED@,symbols:@SYMBOLS@,
         cflags:null(**u8),cflag_count:0usize,ldflags:null(**u8),ldflag_count:0usize
     };
     status = c_backend_build(context,entry,&options);
     if status!=0i32 { return status; }
-    options.mode = 0u32;
+    options.mode = CRUST_OUTPUT_EXECUTABLE;
     options.output = (*request).argv[1usize];
     options.symbols = null(*u8);
     status = c_backend_build(context,entry,&options);

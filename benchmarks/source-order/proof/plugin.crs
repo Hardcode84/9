@@ -317,7 +317,7 @@ fn proof_emit(session: *ProofSession) -> i32 {
         );
     }
     var options: BackendOptions = make BackendOptions {
-        mode: 2u32,
+        mode: CRUST_OUTPUT_TEXT,
         output: null(*u8),
         symbols: (*session).argv[0usize],
         cflags: null(**u8),

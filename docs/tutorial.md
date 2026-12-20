@@ -444,7 +444,7 @@ fn build_checked(root: *CrustRun, target: *CrustModule) -> i32 {
     }
 
     var options: BackendOptions = make BackendOptions {
-        mode: 0u32, output: output, symbols: null(*u8),
+        mode: CRUST_OUTPUT_EXECUTABLE, output: output, symbols: null(*u8),
         cflags: null(**u8), cflag_count: 0usize,
         ldflags: null(**u8), ldflag_count: 0usize
     };
@@ -486,8 +486,8 @@ flowchart LR
 The context owns the nodes and tables used during this work. The root creates
 it before reading and destroys it after the build finishes. This example keeps
 cleanup in the root so that every return from `build_checked` reaches it.
-`mode: 0u32` selects an executable, and the empty flag arrays select the
-backend's default tool options.
+`mode: CRUST_OUTPUT_EXECUTABLE` selects an executable. The empty flag arrays
+select the default tool options for the backend.
 
 The same approach works for other checks. Choose the representation that has
 the facts your check needs. A complexity check can use written syntax. A check

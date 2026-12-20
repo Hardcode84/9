@@ -29,7 +29,7 @@ fn generic_output(
     emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
 ) -> i32 {
     var options: BackendOptions = make BackendOptions {
-        mode: 0u32,
+        mode: CRUST_OUTPUT_EXECUTABLE,
         output: host_path(root, "../../build/generics"),
         symbols: null(*u8),
         cflags: null(**u8),
@@ -38,7 +38,7 @@ fn generic_output(
         ldflag_count: 0usize
     };
     if (*root).argc == 1i32 {
-        options.mode = 2u32;
+        options.mode = CRUST_OUTPUT_TEXT;
         options.output = host_path(root, "../../build/generics.c");
         options.symbols = host_path(root, "../../build/generics.rsp");
         if options.symbols == null(*u8) {

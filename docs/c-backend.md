@@ -149,10 +149,11 @@ for its owner to report. The root source remains borrowed through context
 destruction.
 
 `c_backend_build` receives checked input with caller-owned native names.
-It accepts mode 0 for an executable, 1 for an object, 2 for C text, or 3
-for complete text preparation without publication. Its
-options record holds output and symbol paths and explicit compiler and linker
-argument arrays. It releases its temporary arena before returning. The caller
+Select `CRUST_OUTPUT_EXECUTABLE`, `CRUST_OUTPUT_OBJECT`, or `CRUST_OUTPUT_TEXT`
+for an executable, an object, or C text. Use `CRUST_OUTPUT_PREPARE` to prepare
+the text without publication. The options record holds output and symbol
+paths and explicit compiler and linker argument arrays.
+The backend releases its temporary arena before it returns. The caller
 can retain the context and call the backend again. The call returns zero,
 a failed tool's exit status, or one for another failure.
 

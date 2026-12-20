@@ -24,7 +24,7 @@ fn os_publish_object(
         size: buffer.size,
         identity: 0u64
     };
-    (*cli).options.mode = 1u32;
+    (*cli).options.mode = CRUST_OUTPUT_OBJECT;
     (*cli).options.output = (*work).files.checksum;
     if !c_driver_names(&(*cli).driver) {
         return false;
@@ -100,9 +100,9 @@ fn os_publish_build(
 }
 
 fn os_publish_options(cli: *CCli) -> bool {
-    if (*cli).mode != 0u32 || (*cli).library || (*cli).export_count != 0usize || (*cli).options.output != null(
-        *u8
-    ) || (*cli).options.symbols != null(*u8) || (*cli).options.ldflag_count != 0usize || !c_equal(
+    if (*cli).mode != CRUST_OUTPUT_EXECUTABLE || (*cli).library || (*cli).export_count != 0usize || (
+        *cli
+    ).options.output != null(*u8) || (*cli).options.symbols != null(*u8) || (*cli).options.ldflag_count != 0usize || !c_equal(
         (*cli).entry_name,
         "main"
     ) {

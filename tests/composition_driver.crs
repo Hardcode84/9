@@ -13,7 +13,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
         identity: 1u64
     };
     var options: BackendOptions = make BackendOptions {
-        mode: 2u32,
+        mode: CRUST_OUTPUT_TEXT,
         output: argv[2usize],
         symbols: argv[3usize],
         cflags: null(**u8),

@@ -78,7 +78,7 @@ fn hl_json(result: *HlResult, text: *HlText) -> bool {
     hl_number(result, text, (*(*result).source).size);
     hl_text(result, text, ",\"tokenTypes\":[");
     var index: usize = 0usize;
-    while index < 12usize {
+    while index <= HL_UNRESOLVED as usize {
         if index != 0usize {
             hl_text(result, text, ",");
         }

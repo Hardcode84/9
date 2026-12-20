@@ -4,7 +4,7 @@
 
 const vscode = require('vscode');
 const path = require('node:path');
-const { tokenTypes, tokenModifiers, decodeTokens, runHighlighter } = require('./adapter.cjs');
+const { invalidKind, tokenTypes, tokenModifiers, decodeTokens, runHighlighter } = require('./adapter.cjs');
 
 function activate(context) {
     const legend = new vscode.SemanticTokensLegend(tokenTypes, tokenModifiers);
@@ -58,9 +58,9 @@ function activate(context) {
                 const tokens = decodeTokens(response, text);
                 diagnostics.set(document.uri, tokens.issues.map(issue => new vscode.Diagnostic(
                     new vscode.Range(issue.line, issue.start, issue.line, issue.end),
-                    issue.kind === 10 ? 'Invalid token in the selected highlighting grammar.' :
+                    issue.kind === invalidKind ? 'Invalid token in the selected highlighting grammar.' :
                         'The selected highlighting service could not resolve this region.',
-                    issue.kind === 10 ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning,
+                    issue.kind === invalidKind ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning,
                 )));
                 return new vscode.SemanticTokens(tokens.data);
             } catch (error) {

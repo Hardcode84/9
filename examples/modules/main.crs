@@ -52,7 +52,7 @@ fn emit_modules(
         return 1i32;
     }
     var options: BackendOptions = make BackendOptions {
-        mode: 1u32,
+        mode: CRUST_OUTPUT_OBJECT,
         output: object_path,
         symbols: null(*u8),
         cflags: null(**u8),
@@ -64,7 +64,7 @@ fn emit_modules(
     if status != 0i32 {
         return status;
     }
-    options.mode = 0u32;
+    options.mode = CRUST_OUTPUT_EXECUTABLE;
     options.output = output_path;
     options.ldflags = &object_path;
     options.ldflag_count = 1usize;

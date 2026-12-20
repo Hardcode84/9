@@ -5,9 +5,9 @@ record CDriverTemp {
     next: *CDriverTemp;
 }
 
-// Mode 0 emits an executable, 1 an object, 2 backend text, and 3 builds text
-// without publication. Native outputs require a file path. Null or "-" selects
-// stdout for text. Symbols selects a separate response file in mode 2.
+// Select a CRUST_OUTPUT_* mode. Native outputs require a file path.
+// Null or "-" selects stdout for text. Only CRUST_OUTPUT_TEXT permits
+// a separate symbol response file.
 // Keep option strings and compiler/linker flag arrays live until emission returns.
 record BackendOptions {
     output: *u8;

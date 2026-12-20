@@ -217,7 +217,7 @@ fn os_import_build(
     emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
 ) -> i32 {
     var context: *CrustContext = (*cli).stage.status.context;
-    if (*cli).mode != 0u32 && (*cli).mode != 3u32 {
+    if (*cli).mode != CRUST_OUTPUT_EXECUTABLE && (*cli).mode != C_CLI_CHECK {
         os_library_error(
             context,
             "ownership imports require linked output or --check; C/object output loses imported dependencies"

@@ -7,7 +7,7 @@ fn native_c_image(context: *CrustContext, session: *NativeSession, image: *Nativ
         "-fno-semantic-interposition"
     };
     var options: BackendOptions = make BackendOptions {
-        mode: 1u32,
+        mode: CRUST_OUTPUT_OBJECT,
         output: (*image).object,
         symbols: null(*u8),
         cflags: &flags[0usize],

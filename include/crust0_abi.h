@@ -4,7 +4,7 @@
 #ifndef CRUST0_ABI_H
 #define CRUST0_ABI_H
 
-#define CRUST_ABI_DIGEST "53cba09282425c17317ddff637e9a6e8a97f25f14d4698bda584f89a73f198f5"
+#define CRUST_ABI_DIGEST "375b518f479289f50f55e620db65ba1a96dce81b5e0951c112fea91e80072d0f"
 /* clang-format off */
 #define CRUST_ABI_NAMES {"CRUST_ABI_crust0", "CRUST_ABI_crust0_host", "CRUST_ABI_crust0_x64", "CRUST_ABI_crust0_stage", "CRUST_ABI_crust0_eval", "CRUST_ABI_crust0_run"}
 /* clang-format on */

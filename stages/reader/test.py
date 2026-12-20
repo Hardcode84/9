@@ -23,6 +23,30 @@ def run(arguments, **kwargs):
     host_run([str(argument) for argument in arguments], check=True, cwd=ROOT, **kwargs)
 
 
+def check_keywords(api):
+    # Crust0 static initializers require literals for the kind and type fields.
+    constants = dict(
+        re.findall(
+            r"const (\w+): u32 = (\d+)u32;",
+            READER[0].read_text() + (api / "crust0.crs").read_text(),
+        )
+    )
+    seed = (ROOT / "src/read.c").read_text()
+    expected = {}
+    for word, token in re.findall(r'KEYWORD\("([a-z0-9]+)",\s*TOK_(\w+)\)', seed):
+        expected[word] = (constants["RR_" + token], constants["CRUST_T_UNIT"])
+    for word, kind in re.findall(r'TYPEWORD\("([a-z0-9]+)",\s*(CRUST_T_\w+)\)', seed):
+        expected[word] = (constants["RR_TYPE"], constants[kind])
+    rows = re.findall(
+        r'text:\s*"([a-z0-9]+)",\s*size: (\d+)usize,\s*kind: (\d+)u32,\s*type: (\d+)u32',
+        READER[1].read_text(),
+    )
+    assert expected and [row[0] for row in rows] == sorted(expected, key=lambda w: (len(w), w))
+    for word, size, token, kind in rows:
+        assert int(size) == len(word) and (token, kind) == expected[word], word
+    return expected
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, default=ROOT / "build")
@@ -105,9 +129,7 @@ def main():
         + b"".join(f"\\x{byte:02x}".encode() for byte in range(256))
         + b'";',
     }
-    keywords = re.findall(r'text:\s*"([a-z0-9]+)"', (READER[1]).read_text())
-    assert "f32" in keywords and "bool" in keywords, "keyword corpus extraction failed"
-    for word in keywords:
+    for word in check_keywords(api):
         for name in (word, word[:-1], word + "x", "x" + word):
             extra["keyword-" + name] = f"fn {name}()->unit{{}}".encode()
     for name, data in extra.items():

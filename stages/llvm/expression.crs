@@ -166,7 +166,7 @@ fn ll_cast(function: *LlFunction, input: *CrustExpr) -> *u8 {
     var op: *u8 = "trunc";
     if before -> size < after -> size {
         op = "zext";
-        if ll_signed(before) {
+        if crust_type_signed(before) {
             op = "sext";
         }
     }
@@ -234,7 +234,7 @@ fn ll_binary(function: *LlFunction, input: *CrustExpr) -> *u8 {
     }
     ll_arithmetic_guard(function, op, type, left, right);
     var operation: *u8 = LL_BINARY[op as usize];
-    if ll_signed(type) {
+    if crust_type_signed(type) {
         operation = LL_SIGNED[op as usize];
     }
     var result: *u8 = ll_instruction(
@@ -274,7 +274,7 @@ fn ll_arithmetic_guard(
         return;
     }
     var bad: *u8 = ll_instruction(function, "icmp eq", name, right, "0");
-    if ll_signed(type) {
+    if crust_type_signed(type) {
         var minimum: *u8 = ll_number(function -> stage, 1u64 << (type -> size * 8u64 - 1u64));
         var a: *u8 = ll_instruction(function, "icmp eq", name, left, minimum);
         var b: *u8 = ll_instruction(function, "icmp eq", name, right, "-1");

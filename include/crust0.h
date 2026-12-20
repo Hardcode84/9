@@ -269,6 +269,8 @@ struct CrustSymbol {
     CrustSymbolKind kind;
 };
 
+typedef enum { CRUST_UNRESOLVED, CRUST_RESOLVING, CRUST_RESOLVED } CrustResolveState;
+
 struct CrustDecl {
     CrustLoc loc;
     CrustName *name;

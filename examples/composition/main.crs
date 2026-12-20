@@ -22,7 +22,7 @@ var context: CrustContext = uninit;
 crust_context_init(&context, null(*CrustAllocator));
 var source: *CrustSource = host_input(run, "program.crs", 1u64);
 var options: BackendOptions = make BackendOptions {
-    mode: 0u32,
+    mode: CRUST_OUTPUT_EXECUTABLE,
     output: host_path(run, "../../build/composition"),
     symbols: null(*u8),
     cflags: null(**u8),

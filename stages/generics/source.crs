@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const GP_READING: u32 = 0u32;
+const GP_LOWERED: u32 = 1u32;
+const GP_CHECKED: u32 = 2u32;
+
 // Use a namespace distinct from all source and imported declaration identities.
 fn gp_init(program: *GsProgram, allocator: *CrustAllocator, namespace: u64) -> unit {
     crust_context_init(&(*program).syntax, allocator);
@@ -26,7 +30,7 @@ fn gp_init(program: *GsProgram, allocator: *CrustAllocator, namespace: u64) -> u
     (*program).requests = 0usize;
     (*program).hits = 0usize;
     (*program).specializations = 0usize;
-    (*program).state = 0u32;
+    (*program).state = GP_READING;
 }
 
 // Destroy consumers first. Keep imported declaration providers live until return.
@@ -304,14 +308,14 @@ fn gp_lower(program: *GsProgram) -> bool {
     if (*program).syntax.error_count != 0usize || (*context).error_count != 0usize {
         return false;
     }
-    if (*program).state != 0u32 {
+    if (*program).state != GP_READING {
         return true;
     }
     return gp_declarations(program) && gp_lower_registered(program, true);
 }
 
 fn gp_lower_registered(program: *GsProgram, check_locals: bool) -> bool {
-    (*program).state = 1u32;
+    (*program).state = GP_LOWERED;
     var context: *CrustContext = &(*program).context;
     var output: *CrustUnit = crust_try_alloc(
         context,
@@ -352,7 +356,7 @@ fn gp_check(program: *GsProgram) -> bool {
     if !gp_lower(program) {
         return false;
     }
-    if (*program).state == 2u32 {
+    if (*program).state == GP_CHECKED {
         return true;
     }
     if !crust_collect(&(*program).context) || !crust_resolve(&(*program).context) || !gp_check_arguments(
@@ -360,7 +364,7 @@ fn gp_check(program: *GsProgram) -> bool {
     ) || !crust_check(&(*program).context) {
         return false;
     }
-    (*program).state = 2u32;
+    (*program).state = GP_CHECKED;
     return true;
 }
 
@@ -370,7 +374,7 @@ fn gp_find(program: *GsProgram, name: *u8) -> *CrustDecl {
     if (*program).syntax.error_count != 0usize || (*context).error_count != 0usize {
         return null(*CrustDecl);
     }
-    if (*program).state == 2u32 {
+    if (*program).state == GP_CHECKED {
         var interned: *CrustName = crust_try_intern(context, name, gs_length(name));
         if interned == null(*CrustName) {
             return null(*CrustDecl);

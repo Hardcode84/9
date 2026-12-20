@@ -113,7 +113,7 @@ fn ov_driver_build(
     if !prepare(overloads) || !ov_driver_exports(cli, overloads) {
         return 1i32;
     }
-    if (*cli).mode == 3u32 {
+    if (*cli).mode == C_CLI_CHECK {
         return 0i32;
     }
     if !c_driver_names(&(*cli).driver) {

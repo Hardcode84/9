@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const C_CLI_CHECK: u32 = 3u32;
+const C_CLI_PREPARE: u32 = 4u32;
+
 record CCli {
     stage: CStage;
     options: BackendOptions;
@@ -80,19 +83,19 @@ fn c_driver_parse(cli: *CCli, argc: i32, argv: **u8, begin: i32) -> bool {
                 continue;
             }
             if c_equal(arg, "--check") {
-                (*cli).mode = 3u32;
+                (*cli).mode = C_CLI_CHECK;
                 continue;
             }
             if c_equal(arg, "--prepare") {
-                (*cli).mode = 4u32;
+                (*cli).mode = C_CLI_PREPARE;
                 continue;
             }
             if c_equal(arg, "--emit") {
-                (*cli).mode = 2u32;
+                (*cli).mode = CRUST_OUTPUT_TEXT;
                 continue;
             }
             if c_equal(arg, "--object") {
-                (*cli).mode = 1u32;
+                (*cli).mode = CRUST_OUTPUT_OBJECT;
                 continue;
             }
             if c_equal(arg, "--library") {
@@ -218,7 +221,7 @@ fn c_driver_build(
     if !c_driver_exports(cli) {
         return 1i32;
     }
-    if (*cli).mode == 3u32 {
+    if (*cli).mode == C_CLI_CHECK {
         return 0i32;
     }
     if !c_driver_names(driver) {
@@ -288,7 +291,7 @@ fn c_driver_exports(cli: *CCli) -> bool {
 fn c_driver_init(cli: *CCli, context: *CrustContext, argc: i32) -> bool {
     c_stage_init(&(*cli).stage, context);
     (*cli).options = make BackendOptions {
-        mode: 0u32,
+        mode: CRUST_OUTPUT_EXECUTABLE,
         output: null(*u8),
         symbols: null(*u8),
         cflags: null(**u8),
@@ -309,7 +312,7 @@ fn c_driver_init(cli: *CCli, context: *CrustContext, argc: i32) -> bool {
     (*cli).export_count = 0usize;
     (*cli).root = null(*CrustSource);
     (*cli).target_begin = 0usize;
-    (*cli).mode = 0u32;
+    (*cli).mode = CRUST_OUTPUT_EXECUTABLE;
     (*cli).library = false;
     (*cli).entry_name = "main";
     if argc < 0i32 {
@@ -448,18 +451,18 @@ fn c_cli_finish_options(cli: *CCli) -> bool {
     if (*cli).source_count == 0usize && (*cli).root == null(*CrustSource) {
         return c_driver_error(driver, "no source files");
     }
-    if (*cli).mode >= 3u32 {
+    if (*cli).mode == C_CLI_CHECK || (*cli).mode == C_CLI_PREPARE {
         if (*(*driver).options).output != null(*u8) {
             return c_driver_error(driver, "-o requires text, object, or executable output");
         }
         if (*(*driver).options).symbols != null(*u8) {
             return c_driver_error(driver, "--symbols requires --emit");
         }
-        if cli -> mode == 4u32 {
-            cli -> options.mode = 3u32;
+        if cli -> mode == C_CLI_PREPARE {
+            cli -> options.mode = CRUST_OUTPUT_PREPARE;
         }
     } else {
-        (*(*driver).options).mode = (*cli).mode;
+        cli -> options.mode = cli -> mode;
     }
     return true;
 }

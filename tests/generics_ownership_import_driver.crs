@@ -93,7 +93,7 @@ fn gli_emit(program: *OgProgram, output: *u8, symbols: *u8) -> bool {
         return native_error(context, "import test client requires main");
     }
     var options: BackendOptions = make BackendOptions {
-        mode: 2u32,
+        mode: CRUST_OUTPUT_TEXT,
         output: output,
         symbols: symbols,
         cflags: null(**u8),

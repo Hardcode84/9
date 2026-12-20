@@ -12,6 +12,10 @@ const tokenTypes = [
     'variable', 'function', 'struct', 'property', 'invalid', 'unresolved',
 ];
 const tokenModifiers = ['declaration', 'readonly'];
+const invalidKind = tokenTypes.indexOf('invalid');
+const unresolvedKind = tokenTypes.indexOf('unresolved');
+const modifierMask = 2 ** tokenModifiers.length - 1;
+const tokenWidth = 5;
 const maxSourceBytes = 4 * 1024 * 1024;
 const maxOutputBytes = 8 * 1024 * 1024;
 const maxTokenCount = 500000;
@@ -54,7 +58,7 @@ function decodeTokens(response, text) {
     if (response.spans.length > maxTokenCount) {
         throw new Error('Highlight response exceeds the 500000 span limit');
     }
-    let data = new Uint32Array(response.spans.length * 5);
+    let data = new Uint32Array(response.spans.length * tokenWidth);
     let used = 0;
     const issues = new Map();
     let byte = 0, index = 0, line = 0, column = 0;
@@ -62,11 +66,11 @@ function decodeTokens(response, text) {
 
     function emit(startLine, startColumn, endColumn, kind, modifiers) {
         if (startColumn === endColumn) return;
-        if (used === maxTokenCount * 5) {
+        if (used === maxTokenCount * tokenWidth) {
             throw new Error('Highlight result exceeds the 500000 semantic token limit');
         }
         if (used === data.length) {
-            const grown = new Uint32Array(Math.min(maxTokenCount * 5, Math.max(5, data.length * 2)));
+            const grown = new Uint32Array(Math.min(maxTokenCount * tokenWidth, Math.max(tokenWidth, data.length * 2)));
             grown.set(data);
             data = grown;
         }
@@ -77,7 +81,7 @@ function decodeTokens(response, text) {
         data[used++] = modifiers;
         previousLine = startLine;
         previousColumn = startColumn;
-        if (kind >= 10 && !issues.has(kind)) {
+        if ((kind === invalidKind || kind === unresolvedKind) && !issues.has(kind)) {
             issues.set(kind, { line: startLine, start: startColumn, end: endColumn, kind });
         }
     }
@@ -111,11 +115,11 @@ function decodeTokens(response, text) {
         }
         const [begin, end, kind, modifiers] = span;
         if (begin < previousEnd || begin >= end || end > byteLength ||
-            kind >= tokenTypes.length || modifiers > 3) {
+            kind >= tokenTypes.length || modifiers > modifierMask) {
             throw new Error('Invalid highlight span range or classification');
         }
         advance(begin);
-        const issueStart = kind >= 10 && !issues.has(kind) ? { line, start: column, end: column, kind } : undefined;
+        const issueStart = (kind === invalidKind || kind === unresolvedKind) && !issues.has(kind) ? { line, start: column, end: column, kind } : undefined;
         advance(end, kind, modifiers);
         if (issueStart && !issues.has(kind)) issues.set(kind, issueStart);
         previousEnd = end;
@@ -181,4 +185,4 @@ async function runHighlighter({ executable, args = [], text, signal, timeoutMs =
     }
 }
 
-module.exports = { tokenTypes, tokenModifiers, snapshot, decodeTokens, runHighlighter };
+module.exports = { invalidKind, tokenTypes, tokenModifiers, snapshot, decodeTokens, runHighlighter };

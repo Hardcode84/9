@@ -35,7 +35,7 @@ fn c_wasm_source(context: *CrustContext, source: *CrustSource, output: *u8) -> i
         decl = decl -> next;
     }
     var options: BackendOptions = make BackendOptions {
-        mode: 2u32,
+        mode: CRUST_OUTPUT_TEXT,
         output: output,
         symbols: null(*u8),
         cflags: null(**u8),

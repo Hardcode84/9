@@ -159,15 +159,15 @@ fn su_operation_kind(arena: read SuArena, cursor: read SuStatement) -> u32 acces
     CompilerArena
 ) {
     if cursor.pointer == null(*CrustStmt) {
-        return 0u32;
+        return SU_ORDINARY;
     }
     if cursor.pointer -> kind == arena.stage -> construct_kind {
-        return 1u32;
+        return SU_CONSTRUCT;
     }
     if cursor.pointer -> kind == arena.stage -> match_kind {
-        return 2u32;
+        return SU_MATCH;
     }
-    return 0u32;
+    return SU_ORDINARY;
 }
 fn su_operation_type(arena: read SuArena, cursor: read SuStatement) -> SuSum access(
     read,

@@ -69,7 +69,7 @@ fn os_call_effect(
     contract: *OsFunction,
     location: *CrustLoc
 ) -> bool {
-    if (*contract).effect == 0u32 {
+    if (*contract).effect == OS_NO_EFFECT {
         return true;
     }
     if (*contract).domain != (*state).domain || (*contract).effect > (*state).effect {
@@ -333,7 +333,7 @@ fn os_local_call(
     if !os_call_effect(check, state, contract, &(*expression).loc) {
         return null(*OsValue);
     }
-    if (*contract).effect != 0u32 && !os_call_loans(
+    if (*contract).effect != OS_NO_EFFECT && !os_call_loans(
         check,
         state,
         arguments,

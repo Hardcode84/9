@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const OG_NO_RECEIPT: u8 = 0u8;
+const OG_VERIFIED: u8 = 1u8;
+const OG_TRUSTED: u8 = 2u8;
+
 fn og_library_number(buffer: *CBuffer, value: u64) -> unit {
     c_buffer_bytes(buffer, &value as *u8, 8usize);
 }
@@ -16,12 +20,12 @@ fn og_library_declarations(unit_value: *CrustUnit) -> usize {
 
 fn og_library_status(program: *OgProgram, declaration: *CrustDecl) -> u8 {
     if os_trusted(&(*program).parsed, declaration) {
-        return 2u8;
+        return OG_TRUSTED;
     }
     if crust_map_get(&(*program).verified, declaration as usize) != null(*u8) {
-        return 1u8;
+        return OG_VERIFIED;
     }
-    return 0u8;
+    return OG_NO_RECEIPT;
 }
 
 fn og_library_pack_unit(program: *OgProgram, buffer: *CBuffer, unit_value: *CrustUnit) -> bool {
@@ -38,7 +42,7 @@ fn og_library_pack_unit(program: *OgProgram, buffer: *CBuffer, unit_value: *Crus
     var declaration: *CrustDecl = (*unit_value).declarations;
     while declaration != null(*CrustDecl) {
         var status: u8 = og_library_status(program, declaration);
-        if (*declaration).kind == CRUST_D_FUNCTION && status == 0u8 {
+        if (*declaration).kind == CRUST_D_FUNCTION && status == OG_NO_RECEIPT {
             gs_error(
                 &(*program).generics.syntax,
                 &(*declaration).loc,
@@ -101,7 +105,9 @@ fn og_library_restore(reader: *OgLibraryReader, statuses: *u8, count: usize) -> 
     var index: usize = 0usize;
     while declaration != null(*CrustDecl) && index < count {
         var status: u8 = statuses[index];
-        if status > 2u8 || (status == 0u8 && (*declaration).kind == CRUST_D_FUNCTION) {
+        if status > OG_TRUSTED || (
+            status == OG_NO_RECEIPT && (*declaration).kind == CRUST_D_FUNCTION
+        ) {
             gs_error(
                 &(*program).generics.syntax,
                 &(*declaration).loc,
@@ -109,13 +115,13 @@ fn og_library_restore(reader: *OgLibraryReader, statuses: *u8, count: usize) -> 
             );
             return false;
         }
-        if status == 2u8 {
+        if status == OG_TRUSTED {
             (*reader).trusted = true;
             if !os_trust(&(*program).parsed, declaration) {
                 return false;
             }
         } else {
-            if status == 1u8 {
+            if status == OG_VERIFIED {
                 if !crust_try_map_set(
                     &(*program).generics.syntax,
                     &(*program).verified,

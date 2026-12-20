@@ -415,7 +415,7 @@ fn os_validate_borrow_parameter(check: *OsCheck, parameter: *CrustParam) -> unit
     var schema: *OsRecord = os_record((*check).stage, (*syntax).base);
     var effect: u32 = (*(*check).function).effect;
     if schema != null(*OsRecord) && (*schema).domain != null(*CrustName) {
-        if (*schema).domain != (*(*check).function).domain || effect == 0u32 {
+        if (*schema).domain != (*(*check).function).domain || effect == OS_NO_EFFECT {
             os_error(
                 check,
                 &(*parameter).loc,

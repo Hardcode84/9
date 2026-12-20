@@ -73,7 +73,7 @@ fn os_defer_finish(check: *OsCheck, state: *OsState, deferred: *OsDeferred) -> u
     if !os_call_effect(check, state, contract, location) {
         return;
     }
-    if (*contract).effect != 0u32 && !os_call_loans(
+    if (*contract).effect != OS_NO_EFFECT && !os_call_loans(
         check,
         state,
         (*deferred).arguments,

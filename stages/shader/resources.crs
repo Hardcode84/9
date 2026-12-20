@@ -28,15 +28,15 @@ fn sp_resource_used(stage: *SpStage, resource: *ShaderResource) -> bool {
     var suffix: *u8 = "_load";
     var store: *u8 = "_store";
     if shader_atomic(resource -> kind) {
-        var op: u32 = 0u32;
-        while op < 5u32 {
+        var op: usize = 0usize;
+        while op < SP_ATOMIC_COUNT {
             if sp_used(
                 stage,
-                ll_join(&stage -> llvm, resource -> name, sp_atomic_suffix(op))
+                ll_join(&stage -> llvm, resource -> name, SP_ATOMICS[op].suffix)
             ) {
                 return true;
             }
-            op = op + 1u32;
+            op = op + 1usize;
         }
         suffix = "_atomic_load";
         store = "_atomic_store";

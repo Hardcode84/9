@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Bit one marks a use; bit two marks a use that requires value ownership.
+const OG_PARAMETER_USED: u32 = 1u32;
+const OG_PARAMETER_BY_VALUE: u32 = 2u32;
+
 fn og_parameter_uses(
     program: *OgProgram,
     syntax: *CrustTypeSyntax,
@@ -17,13 +19,13 @@ fn og_parameter_uses(
             &(*syntax).loc,
             "generic parameter contract depth exceeded"
         );
-        return 3u32;
+        return OG_PARAMETER_USED | OG_PARAMETER_BY_VALUE;
     }
     if (*syntax).kind == CRUST_T_NAME && (*syntax).name == name {
         if indirect {
-            return 1u32;
+            return OG_PARAMETER_USED;
         }
-        return 3u32;
+        return OG_PARAMETER_USED | OG_PARAMETER_BY_VALUE;
     }
     var borrowed: bool = (*syntax).kind == CRUST_T_POINTER || (*syntax).kind == rs_kind(
         &(*program).parsed_resources,
@@ -76,7 +78,7 @@ fn og_parameter_closed(program: *OgProgram, definition: *GpDefinition, index: us
         );
         parameter = (*parameter).next;
     }
-    return uses != 1u32;
+    return uses != OG_PARAMETER_USED;
 }
 
 fn og_parameter_argument(
@@ -88,9 +90,17 @@ fn og_parameter_argument(
     var syntax: *CrustTypeSyntax = (*instance).arguments[index];
     var flags: u32 = og_parameter_transfers(program, (*instance).definition, index);
     if (
-        (flags & 1u32) != 0u32 && !os_transfer_type(&(*arguments).check, syntax, false)
+        (flags & OS_TRANSFER_SEND) != 0u32 && !os_transfer_type(
+            &(*arguments).check,
+            syntax,
+            false
+        )
     ) || (
-        (flags & 2u32) != 0u32 && !os_transfer_type(&(*arguments).check, syntax, true)
+        (flags & OS_TRANSFER_SHARE) != 0u32 && !os_transfer_type(
+            &(*arguments).check,
+            syntax,
+            true
+        )
     ) {
         os_error(
             &(*arguments).check,
@@ -113,9 +123,9 @@ fn og_transfer_use(
 ) -> u32 {
     if (*syntax).kind == CRUST_T_NAME && (*syntax).name == name {
         if shared {
-            return 2u32;
+            return OS_TRANSFER_SHARE;
         }
-        return 1u32;
+        return OS_TRANSFER_SEND;
     }
     if (*syntax).kind == rs_kind(&(*program).parsed_resources, RS_READ) {
         return og_transfer_use(program, (*syntax).base, name, true);

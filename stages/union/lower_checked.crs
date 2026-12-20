@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const SU_ORDINARY: u32 = 0u32;
+const SU_CONSTRUCT: u32 = 1u32;
+const SU_MATCH: u32 = 2u32;
+
 fn su_checked_construct(
     builder: read SuBuilder,
     type_name: read SuName,
@@ -126,7 +130,7 @@ fn su_checked_operation(arena: read SuArena, cursor: read SuStatement) -> unit a
     CompilerArena
 ) {
     var kind: u32 = su_operation_kind(read arena, read cursor);
-    if kind == 0u32 {
+    if kind == SU_ORDINARY {
         return;
     }
     var sum: SuSum = su_operation_type(read arena, read cursor);
@@ -134,7 +138,7 @@ fn su_checked_operation(arena: read SuArena, cursor: read SuStatement) -> unit a
         su_operation_type_error(read arena, read cursor);
         return;
     }
-    if kind == 1u32 {
+    if kind == SU_CONSTRUCT {
         su_construct_operation(read arena, read cursor, read sum);
     } else {
         su_match_operation(read arena, read cursor, read sum);

@@ -50,7 +50,7 @@ fn compile_job(data: *u8) -> unit {
         return;
     }
     var options: BackendOptions = make BackendOptions {
-        mode: 2u32,
+        mode: CRUST_OUTPUT_TEXT,
         output: (*job).output,
         symbols: (*job).symbols,
         cflags: null(**u8),
@@ -83,7 +83,7 @@ fn compile_provider(
         return true;
     }
     var options: BackendOptions = make BackendOptions {
-        mode: 2u32,
+        mode: CRUST_OUTPUT_TEXT,
         output: output,
         symbols: symbols,
         cflags: null(**u8),

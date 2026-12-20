@@ -7,6 +7,9 @@
 
 #define CHECK_DEPTH_LIMIT 256u
 
+typedef enum { BOUND_NEW, BOUND_VISITING, BOUND_CHECKED, BOUND_RECORDS } BoundState;
+typedef enum { LAYOUT_NEW, LAYOUT_VISITING, LAYOUT_COMPLETE } LayoutState;
+
 typedef struct Identity Identity;
 struct Identity {
     CrustMap fields;
@@ -20,12 +23,12 @@ typedef struct BindWork BindWork;
 struct BindWork {
     CrustDecl *decl;
     BindWork *next;
-    unsigned layout_state;
+    LayoutState layout_state;
     unsigned layout_depth;
 };
 
 typedef struct {
-    unsigned state;
+    BoundState state;
     unsigned depth;
 } BoundType;
 
@@ -599,13 +602,13 @@ static unsigned check_bound_composite(Binding *binding, CrustType *type, CrustLo
     CrustContext *ctx = binding->ctx;
     BoundType *work = crust_map_get(&binding->types, (uintptr_t)type);
     if (work != NULL) {
-        if (work->state == 1)
+        if (work->state == BOUND_VISITING)
             crust_fail(ctx, loc, "cyclic structural type facts");
         check_depth(ctx, loc, depth + work->depth);
         return work->depth;
     }
     work = crust_alloc(ctx, sizeof(*work), CRUST_ALIGNOF(BoundType));
-    work->state = 1;
+    work->state = BOUND_VISITING;
     crust_map_set(ctx, &binding->types, (uintptr_t)type, work);
     switch (type->kind) {
     case CRUST_T_POINTER:
@@ -621,7 +624,7 @@ static unsigned check_bound_composite(Binding *binding, CrustType *type, CrustLo
         crust_fail(ctx, loc, "invalid bound type kind");
     }
     check_depth(ctx, loc, depth + work->depth);
-    work->state = 2;
+    work->state = BOUND_CHECKED;
     return work->depth;
 }
 
@@ -709,9 +712,9 @@ static void bind_type_records(Binding *binding, CrustType *type)
     if (type->kind <= CRUST_T_UNIT)
         return;
     work = crust_map_get(&binding->types, (uintptr_t)type);
-    if (work->state == 3)
+    if (work->state == BOUND_RECORDS)
         return;
-    work->state = 3;
+    work->state = BOUND_RECORDS;
     switch (type->kind) {
     case CRUST_T_POINTER:
     case CRUST_T_ARRAY:
@@ -805,19 +808,19 @@ static unsigned bound_layout_path(Binding *binding, CrustType *type, unsigned de
         work = crust_map_get(&binding->visited, (uintptr_t)type->record_decl);
         if (work == NULL)
             return identity_find(&binding->ctx->identities, type->record_decl)->layout_depth;
-        if (work->layout_state == 2)
+        if (work->layout_state == LAYOUT_COMPLETE)
             return work->layout_depth;
-        if (work->layout_state == 1)
+        if (work->layout_state == LAYOUT_VISITING)
             crust_fail(binding->ctx, type->record_decl->loc,
                        "by-value cycle in bound record facts");
-        work->layout_state = 1;
+        work->layout_state = LAYOUT_VISITING;
         for (field = type->record_decl->fields; field != NULL; field = field->next) {
             unsigned field_height = 1 + bound_layout_path(binding, field->type, depth + 1);
             if (field_height > height)
                 height = field_height;
         }
         work->layout_depth = height;
-        work->layout_state = 2;
+        work->layout_state = LAYOUT_COMPLETE;
     }
     check_depth(binding->ctx, no_location(), height);
     return height;
@@ -948,13 +951,13 @@ static void resolve_declaration(CrustContext *ctx, CrustDecl *decl, unsigned dep
     CrustMap field_names = {NULL, 0, 0};
     size_t index;
     check_depth(ctx, decl->loc, depth);
-    if (decl->resolve_state == 2)
+    if (decl->resolve_state == CRUST_RESOLVED)
         return;
-    if (decl->resolve_state == 1) {
+    if (decl->resolve_state == CRUST_RESOLVING) {
         crust_fail(ctx, decl->loc, "by-value layout cycle involving '%s'", decl->name->text);
         return;
     }
-    decl->resolve_state = 1;
+    decl->resolve_state = CRUST_RESOLVING;
     switch (decl->kind) {
     case CRUST_D_RECORD:
         resolve_record(ctx, decl, depth);
@@ -994,7 +997,7 @@ static void resolve_declaration(CrustContext *ctx, CrustDecl *decl, unsigned dep
         break;
     }
     decl->symbol->type = decl->type;
-    decl->resolve_state = 2;
+    decl->resolve_state = CRUST_RESOLVED;
 }
 
 static void collect_unit_impl(CrustContext *ctx, CrustUnit *unit)
@@ -1810,7 +1813,7 @@ static void check_body_impl(CrustContext *ctx, CrustDecl *function)
     CrustParam *param;
     bool falls;
     if (function == NULL || function->kind != CRUST_D_FUNCTION || function->type == NULL ||
-        function->resolve_state != 2)
+        function->resolve_state != CRUST_RESOLVED)
         crust_fail(ctx, no_location(), "body checking requires a resolved function");
     memset(&checker, 0, sizeof(checker));
     checker.ctx = ctx;

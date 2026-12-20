@@ -73,7 +73,7 @@ fn og_stage_emit(
     ) && stage_names(request -> exports, &program.generics.context);
     if success {
         var options: BackendOptions = make BackendOptions {
-            mode: 2u32,
+            mode: CRUST_OUTPUT_TEXT,
             output: request -> output,
             symbols: request -> symbols,
             cflags: null(**u8),

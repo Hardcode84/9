@@ -67,7 +67,7 @@ fn c_driver_compile(driver: *CDriver, compile: fn(*CDriver, *u8, *u8, u32) -> bo
         return false;
     }
     var result: *u8 = object;
-    if (*(*driver).options).mode == 0u32 {
+    if (*(*driver).options).mode == CRUST_OUTPUT_EXECUTABLE {
         arguments[0usize] = "gcc";
         arguments[1usize] = "-no-pie";
         arguments[2usize] = object;
@@ -142,7 +142,7 @@ fn c_driver_dump(driver: *CDriver) -> bool {
 }
 
 fn c_driver_validate(driver: *CDriver) -> bool {
-    if (*(*driver).options).mode > 3u32 {
+    if (*(*driver).options).mode > CRUST_OUTPUT_PREPARE {
         return c_driver_error(
             driver,
             "backend mode must be executable, object, text, or prepare"
@@ -157,11 +157,11 @@ fn c_driver_validate(driver: *CDriver) -> bool {
     ) {
         return c_driver_error(driver, "backend flag array is null");
     }
-    if (*(*driver).options).mode < 2u32 && (*(*driver).options).output == null(*u8) {
+    if (*(*driver).options).mode < CRUST_OUTPUT_TEXT && (*(*driver).options).output == null(*u8) {
         return c_driver_error(driver, "object and executable modes require -o OUTPUT");
     }
     if (*(*driver).options).symbols != null(*u8) {
-        if (*(*driver).options).mode != 2u32 {
+        if (*(*driver).options).mode != CRUST_OUTPUT_TEXT {
             return c_driver_error(driver, "--symbols requires --emit");
         }
         if c_equal((*(*driver).options).symbols, "-") || (
@@ -236,7 +236,7 @@ fn c_driver_finish(
     success: bool,
     compile: fn(*CDriver, *u8, *u8, u32) -> bool
 ) -> i32 {
-    if success && (*driver -> options).mode < 2u32 {
+    if success && (*driver -> options).mode < CRUST_OUTPUT_TEXT {
         var capacity: usize = (*driver -> options).cflag_count;
         if (*driver -> options).ldflag_count > capacity {
             capacity = (*driver -> options).ldflag_count;
@@ -252,8 +252,8 @@ fn c_driver_finish(
             success = !driver -> stage -> status.failed;
         }
     }
-    if success && driver -> options -> mode != 3u32 {
-        if (*driver -> options).mode == 2u32 {
+    if success && driver -> options -> mode != CRUST_OUTPUT_PREPARE {
+        if (*driver -> options).mode == CRUST_OUTPUT_TEXT {
             success = c_driver_dump(driver);
         } else {
             success = c_driver_compile(driver, compile);

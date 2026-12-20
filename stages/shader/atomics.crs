@@ -3,51 +3,69 @@
 fn sp_atomic_kind(r: *ShaderResource) -> bool {
     return shader_atomic(r -> kind);
 }
-fn sp_atomic_suffix(op: u32) -> *u8 {
-    if op == 0u32 {
-        return "_atomic_add";
-    }
-    if op == 1u32 {
-        return "_atomic_min";
-    }
-    if op == 2u32 {
-        return "_atomic_max";
-    }
-    if op == 3u32 {
-        return "_atomic_exchange";
-    }
-    return "_atomic_or";
+record SpAtomic {
+    suffix: *u8;
+    llvm: *u8;
+    wgsl: *u8;
 }
+const SP_ATOMIC_COUNT: usize = 5usize;
+const SP_ATOMICS: [SpAtomic; 5] = make [SpAtomic; 5] {
+    make SpAtomic {
+        suffix: "_atomic_add",
+        llvm: "add",
+        wgsl: "atomicAdd"
+    },
+    make SpAtomic {
+        suffix: "_atomic_min",
+        llvm: "umin",
+        wgsl: "atomicMin"
+    },
+    make SpAtomic {
+        suffix: "_atomic_max",
+        llvm: "umax",
+        wgsl: "atomicMax"
+    },
+    make SpAtomic {
+        suffix: "_atomic_exchange",
+        llvm: "xchg",
+        wgsl: "atomicExchange"
+    },
+    make SpAtomic {
+        suffix: "_atomic_or",
+        llvm: "or",
+        wgsl: "atomicOr"
+    }
+};
 fn sp_atomic_prelude(out: *CBuffer, r: *ShaderResource) -> unit {
     if !sp_atomic_kind(r) {
         return;
     }
-    var op: u32 = 0u32;
-    while op < 5u32 {
+    var op: usize = 0usize;
+    while op < SP_ATOMIC_COUNT {
         c_buffer_text(out, "extern fn ");
         c_buffer_text(out, r -> name);
-        c_buffer_text(out, sp_atomic_suffix(op));
+        c_buffer_text(out, SP_ATOMICS[op].suffix);
         c_buffer_text(out, "(index:u32,value:u32)->u32=\"");
         c_buffer_text(out, r -> name);
-        c_buffer_text(out, sp_atomic_suffix(op));
+        c_buffer_text(out, SP_ATOMICS[op].suffix);
         c_buffer_text(out, "\";\n");
-        op = op + 1u32;
+        op = op + 1usize;
     }
 }
 fn sp_atomic_access(stage: *SpStage, r: *ShaderResource) -> unit {
     if !sp_atomic_kind(r) {
         return;
     }
-    var op: u32 = 0u32;
-    while op < 5u32 {
-        var name: *u8 = ll_join(&stage -> llvm, r -> name, sp_atomic_suffix(op));
+    var op: usize = 0usize;
+    while op < SP_ATOMIC_COUNT {
+        var name: *u8 = ll_join(&stage -> llvm, r -> name, SP_ATOMICS[op].suffix);
         if sp_used(stage, name) {
-            sp_atomic_function(stage, r, name, op);
+            sp_atomic_function(stage, r, name, SP_ATOMICS[op].llvm);
         }
-        op = op + 1u32;
+        op = op + 1usize;
     }
 }
-fn sp_atomic_function(stage: *SpStage, r: *ShaderResource, name: *u8, op: u32) -> unit {
+fn sp_atomic_function(stage: *SpStage, r: *ShaderResource, name: *u8, operation: *u8) -> unit {
     sp_text(stage, "define internal i32 ");
     sp_text(stage, sp_name(stage, name));
     sp_text(stage, "(i32 %index, i32 %value) {\nentry:\n");
@@ -60,19 +78,6 @@ fn sp_atomic_function(stage: *SpStage, r: *ShaderResource, name: *u8, op: u32) -
     }
     sp_payload_pointer(stage, r);
     sp_text(stage, "  %old_value = atomicrmw ");
-    var operation: *u8 = "add";
-    if op == 1u32 {
-        operation = "umin";
-    }
-    if op == 2u32 {
-        operation = "umax";
-    }
-    if op == 3u32 {
-        operation = "xchg";
-    }
-    if op == 4u32 {
-        operation = "or";
-    }
     sp_text(stage, operation);
     sp_text(stage, " ");
     sp_text(stage, sp_pointer_type(r));
@@ -97,34 +102,21 @@ fn wg_atomic_access(stage: *SpStage, r: *ShaderResource) -> unit {
     if !sp_atomic_kind(r) {
         return;
     }
-    var op: u32 = 0u32;
-    while op < 5u32 {
+    var op: usize = 0usize;
+    while op < SP_ATOMIC_COUNT {
         sp_text(stage, "fn s_");
         sp_text(stage, r -> name);
-        sp_text(stage, sp_atomic_suffix(op));
+        sp_text(stage, SP_ATOMICS[op].suffix);
         sp_text(stage, "(index: u32, value: u32) -> u32 { ");
         if shader_checked(stage -> config) {
             wg_access_check(stage, r, false);
         }
-        var operation: *u8 = "atomicAdd";
-        if op == 1u32 {
-            operation = "atomicMin";
-        }
-        if op == 2u32 {
-            operation = "atomicMax";
-        }
-        if op == 3u32 {
-            operation = "atomicExchange";
-        }
-        if op == 4u32 {
-            operation = "atomicOr";
-        }
         sp_text(stage, "return ");
-        sp_text(stage, operation);
+        sp_text(stage, SP_ATOMICS[op].wgsl);
         sp_text(stage, "(");
         wg_atomic_pointer(stage, r);
         sp_text(stage, ", value); }\n");
-        op = op + 1u32;
+        op = op + 1usize;
     }
 }
 fn wg_storage_type(stage: *SpStage, r: *ShaderResource) -> unit {

@@ -380,7 +380,7 @@ fn oh_emit(
             entry = (*entry).next;
         }
         var options: BackendOptions = make BackendOptions {
-            mode: 0u32,
+            mode: CRUST_OUTPUT_EXECUTABLE,
             output: output,
             symbols: null(*u8),
             cflags: null(**u8),

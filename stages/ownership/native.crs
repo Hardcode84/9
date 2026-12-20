@@ -277,7 +277,7 @@ fn os_sentinel_integer(
         return false;
     }
     var bits: u64 = (*type).size * 8u64;
-    var signed: bool = ((*syntax).kind & 1u32) == 0u32;
+    var signed: bool = crust_type_signed(type);
     var limit: u64 = 18446744073709551615u64;
     if signed {
         limit = (1u64 << (bits - 1u64)) - 1u64;

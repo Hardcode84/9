@@ -10,7 +10,7 @@ fn os_receipt_path(context: *CrustContext, path: *u8) -> *u8 {
     return win_path(context, path);
 }
 fn os_import_directory(cli: *CCli, directory: *u8) -> *u8 {
-    if cli -> mode == 3u32 || cli -> options.output == null(*u8) {
+    if cli -> mode == C_CLI_CHECK || cli -> options.output == null(*u8) {
         return directory;
     }
     var context: *CrustContext = cli -> stage.status.context;

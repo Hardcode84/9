@@ -140,9 +140,26 @@ fn sp_interface_scalar(item: *ShaderInterface) -> *u8 {
     }
     return "i32";
 }
+const SP_ADDRESS_INPUT: u32 = 7u32;
+const SP_ADDRESS_OUTPUT: u32 = 8u32;
+const SP_DECORATION_BUILTIN: u32 = 11u32;
+const SP_DECORATION_NO_PERSPECTIVE: u32 = 13u32;
+const SP_DECORATION_FLAT: u32 = 14u32;
+const SP_DECORATION_LOCATION: u32 = 30u32;
+const SP_BUILTIN_POSITION: u32 = 0u32;
+const SP_BUILTIN_FRAG_COORD: u32 = 15u32;
+const SP_BUILTIN_VERTEX_INDEX: u32 = 42u32;
+const SP_BUILTIN_INSTANCE_INDEX: u32 = 43u32;
+
+fn sp_interface_space(item: *ShaderInterface) -> u32 {
+    if item -> output {
+        return SP_ADDRESS_OUTPUT;
+    }
+    return SP_ADDRESS_INPUT;
+}
 fn sp_interface_address(stage: *SpStage, item: *ShaderInterface) -> unit {
     sp_text(stage, "ptr addrspace(");
-    sp_number(stage, 7u32 + item -> output as u32);
+    sp_number(stage, sp_interface_space(item));
     sp_text(stage, ") @sp_io_");
     sp_text(stage, item -> name);
 }
@@ -160,19 +177,19 @@ fn sp_interface_decoration(stage: *SpStage, item: *ShaderInterface, id: u32) -> 
     sp_text(stage, "}\n!");
     sp_number(stage, id + 1u32);
     sp_text(stage, " = !{i32 ");
-    var decoration: u32 = 30u32;
+    var decoration: u32 = SP_DECORATION_LOCATION;
     var value: u32 = item -> slot;
     if item -> semantic != SHADER_LOCATION {
-        decoration = 11u32;
-        value = 0u32;
+        decoration = SP_DECORATION_BUILTIN;
+        value = SP_BUILTIN_POSITION;
         if item -> semantic == SHADER_VERTEX_INDEX {
-            value = 42u32;
+            value = SP_BUILTIN_VERTEX_INDEX;
         }
         if item -> semantic == SHADER_INSTANCE_INDEX {
-            value = 43u32;
+            value = SP_BUILTIN_INSTANCE_INDEX;
         }
         if item -> semantic == SHADER_FRAG_COORD {
-            value = 15u32;
+            value = SP_BUILTIN_FRAG_COORD;
         }
     }
     sp_number(stage, decoration);
@@ -183,11 +200,9 @@ fn sp_interface_decoration(stage: *SpStage, item: *ShaderInterface, id: u32) -> 
         sp_text(stage, "!");
         sp_number(stage, id + 2u32);
         sp_text(stage, " = !{i32 ");
-        var interpolation: u32 = 14u32;
+        var interpolation: u32 = SP_DECORATION_NO_PERSPECTIVE;
         if item -> interpolation == SHADER_FLAT {
-            interpolation = 14u32;
-        } else {
-            interpolation = 13u32;
+            interpolation = SP_DECORATION_FLAT;
         }
         sp_number(stage, interpolation);
         sp_text(stage, "}\n");
@@ -265,7 +280,7 @@ fn sp_interfaces_emit(stage: *SpStage) -> unit {
         sp_text(stage, "@sp_io_");
         sp_text(stage, item -> name);
         sp_text(stage, " = external hidden thread_local addrspace(");
-        sp_number(stage, 7u32 + item -> output as u32);
+        sp_number(stage, sp_interface_space(item));
         if item -> output {
             sp_text(stage, ") global ");
         } else {

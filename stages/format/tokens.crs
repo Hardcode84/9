@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const FM_MAX_DEPTH: usize = 512usize;
+
 fn fm_kind(layout: *FmLayout, index: usize) -> u32 {
     var span: *HlSpan = &layout -> result -> lexical.spans[index];
     if span -> kind != HL_OPERATOR {
@@ -41,7 +43,7 @@ fn fm_pair(open: u32, close: u32) -> bool {
 fn fm_match(layout: *FmLayout, index: usize) -> bool {
     var kind: u32 = fm_kind(layout, index);
     if fm_open(kind) {
-        if layout -> depth == 512usize {
+        if layout -> depth == FM_MAX_DEPTH {
             return fm_error(
                 layout -> result,
                 layout -> result -> lexical.spans[index].begin,
@@ -82,7 +84,7 @@ fn fm_plan(layout: *FmLayout) -> bool {
         return fm_error(layout -> result, 0usize, "too many formatter tokens");
     }
     layout -> tokens = hl_alloc(lexical, count * sizeof(FmToken), alignof(FmToken)) as *FmToken;
-    layout -> frames = hl_alloc(lexical, 512usize * sizeof(FmFrame), alignof(FmFrame)) as *FmFrame;
+    layout -> frames = hl_alloc(lexical, FM_MAX_DEPTH * sizeof(FmFrame), alignof(FmFrame)) as *FmFrame;
     if lexical -> failed {
         return false;
     }

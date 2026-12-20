@@ -2,7 +2,7 @@
 
 fn stage_emit(build: *StageBuild, context: *CrustContext, source: *u8, symbols: *u8) -> bool {
     var options: BackendOptions = make BackendOptions {
-        mode: 2u32,
+        mode: CRUST_OUTPUT_TEXT,
         output: source,
         symbols: symbols,
         cflags: null(**u8),

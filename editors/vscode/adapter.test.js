@@ -27,6 +27,13 @@ test('UTF-8 spans become UTF-16 positions across CRLF, CR, and LF', () => {
     ]);
 });
 
+test('only invalid and unresolved kinds report issues', () => {
+    const text = 'abc';
+    const spans = ['property', 'invalid', 'unresolved'].map((name, i) => [i, i + 1, tokenTypes.indexOf(name), 0]);
+    const issues = decodeTokens(response(text, spans), text).issues;
+    expect(issues.map(issue => tokenTypes[issue.kind])).toEqual(['invalid', 'unresolved']);
+});
+
 test('external token responses reject invalid ranges, legends, and byte boundaries', () => {
     const text = 'éx';
     for (const spans of [

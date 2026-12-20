@@ -258,7 +258,7 @@ fn gp_read_range_with_hooks(
     if (*program).syntax.error_count != 0usize || (*program).context.error_count != 0usize {
         return false;
     }
-    if (*program).state != 0u32 {
+    if (*program).state != GP_READING {
         crust_set_error(
             &(*program).syntax,
             null(*CrustSource),

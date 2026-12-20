@@ -175,7 +175,7 @@ var parsed:*CrustUnit=null(*CrustUnit);
 var success:bool=crust_read(&target,&source,&parsed) && crust_collect(&target) && crust_resolve(&target) && crust_check(&target) && stage_names(null(*StageName),&target);
 var name:*CrustName=crust_try_intern(&target,"main",4usize);
 var entry:*CrustSymbol=crust_map_get(&target.globals,name as usize) as *CrustSymbol;
-var options:BackendOptions=make BackendOptions{mode:0u32,output:host_path(run,"program"),symbols:null(*u8),cflags:null(**u8),cflag_count:0usize,ldflags:null(**u8),ldflag_count:0usize};
+var options:BackendOptions=make BackendOptions{mode:CRUST_OUTPUT_EXECUTABLE,output:host_path(run,"program"),symbols:null(*u8),cflags:null(**u8),cflag_count:0usize,ldflags:null(**u8),ldflag_count:0usize};
 if success{success=asm_c_backend_build(&target,entry->decl,&options)==0i32;};
 stage_diagnostic(run->context,&target);
 crust_context_destroy(&target);

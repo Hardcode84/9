@@ -15,7 +15,7 @@ FIELDS = {
 DEFAULTS = {
     "name": "null(*CrustName)",
     "integer": "0u64",
-    "integer_type": "0u32",
+    "integer_type": "CRUST_T_I8",
     "bytes": "null(*u8)",
     "byte_count": "0usize",
 }
@@ -49,7 +49,7 @@ fn rt_set_integer(token:*CrustReaderToken,value:u64)->unit {
  construct RtPayload.Number(token->payload,make RtNumber{value:value,type:rt_get_integer_type(token)});
 }
 fn rt_set_integer_type(token:*CrustReaderToken,value:u32)->unit {
- if token->kind==RR_INTEGER || token->kind==RR_COUNT {
+ if token->kind==RR_INTEGER || token->kind==RR_COUNT || token->kind==RR_FLOAT {
   construct RtPayload.Number(token->payload,make RtNumber{value:rt_get_integer(token),type:value});
  } else { construct RtPayload.Type(token->payload,value); }
 }
@@ -64,13 +64,14 @@ fn rt_set_byte_count(token:*CrustReaderToken,value:usize)->unit {
 
 
 def transform(text, compare):
-    token = r"(\(\*reader\)\.token|\(\*left\)|\(\*right\)|token)"
-    if not compare:
-        token = r"(\(\*reader\)\.token|token)"
+    pointer = r"\(\s*\*reader\s*\)\.token"
+    if compare:
+        pointer += r"|\(\s*\*(?:left|right)\s*\)"
+    token = rf"({pointer}|\btoken)"
     member = "(" + "|".join(FIELDS) + ")"
     # Setter conversion precedes reads so assignment destinations remain places.
     text = re.sub(
-        token + r"\." + member + r"=(?!=)([^;]+);",
+        token + r"\." + member + r"\s*=(?!=)\s*([^;]+);",
         lambda m: f"rt_set_{m[2]}(&{m[1]},{m[3]});",
         text,
     )
@@ -102,15 +103,17 @@ def port(output):
     for name in ("lex", "parse", "test"):
         text = (ROOT / f"stages/reader/{name}.crs").read_text()
         if name == "lex":
-            text = text.replace(
-                "name:null(*CrustName),integer:0u64,integer_type:0u32,bytes:null(*u8),byte_count:0usize",
-                "payload:empty",
+            fields = r",\s*".join(
+                rf"{field}:\s*{re.escape(value)}" for field, value in DEFAULTS.items()
             )
-            text = text.replace(
-                "    (*reader).token=make CrustReaderToken {",
-                "    " + empty + "(*reader).token=make CrustReaderToken {",
+            text, count = re.subn(fields, "payload:empty", text)
+            if count != 2:
+                raise ValueError(f"expected two token initializers, found {count}")
+            text, count = re.subn(
+                r"    (?=\(\*reader\)(?:\.token)?\s*=\s*make CrustReader(?:Token)?\s*\{)",
+                "    " + empty,
+                text,
             )
-            text = text.replace(
-                "    (*reader)=make CrustReader {", "    " + empty + "(*reader)=make CrustReader {"
-            )
+            if count != 2:
+                raise ValueError(f"expected two token construction sites, found {count}")
         (output / f"{name}.crs").write_text(transform(text, name == "parse"))

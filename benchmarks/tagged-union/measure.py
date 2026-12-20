@@ -58,7 +58,7 @@ def main():
         if path.is_file():
             capture(path)
     reader = [f"stages/reader/{name}.crs" for name in ("model", "lex", "parse")]
-    api = ["api/crust0.crs", "api/crust0_host.crs"]
+    api = ["api/crust0.crs", "api/crust0_host.crs", "stages/ascii.crs"]
     flat = [capture(path) for path in reader]
     tagged_dir = output / "tagged"
     port(tagged_dir)

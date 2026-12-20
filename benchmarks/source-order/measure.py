@@ -37,6 +37,7 @@ LIBRARY_SOURCES = [
         "api/crust0_host.crs",
         "api/crust0_stage.crs",
         "stages/c/model.crs",
+        "stages/ascii.crs",
         "stages/c/base.crs",
         "stages/c/types.crs",
         "stages/c/emit.crs",
@@ -198,6 +199,15 @@ def syntax_command(path, original_intrusive=False):
     return ["gcc", *SYNTAX_FLAGS, "-Wno-overlength-strings", *includes, str(path)]
 
 
+def check_target_symbols(symbols, runtime):
+    definitions = checked(["nm", "-g", "--defined-only", "--format=posix", str(runtime)])
+    helpers = set(re.findall(rb"^(crust_host_\w+) T ", definitions, re.M))
+    names = re.findall(rb"\b(?:crust_\w+|c_program|c_backend_build)\b", symbols)
+    forbidden = [name for name in names if name not in helpers]
+    if forbidden:
+        raise RuntimeError(f"Host compiler symbols reached the target executable: {forbidden}")
+
+
 def preflight(workload, binaries, directory, build):
     name = workload["name"]
     outputs = {}
@@ -261,9 +271,7 @@ def preflight(workload, binaries, directory, build):
             if checked([str(path)]) != workload["expected_stdout"].encode():
                 raise RuntimeError(f"Executable witness failed: {path}")
         symbols = checked(["nm", str(executable)])
-        forbidden = re.findall(rb"\b(?:crust_[A-Za-z0-9_]*|c_program|c_backend_build)\b", symbols)
-        if forbidden:
-            raise RuntimeError(f"Host compiler symbols reached the target executable: {forbidden}")
+        check_target_symbols(symbols, build / "libcrust0_host.a")
         dynamic = checked(["readelf", "-dW", str(executable)])
         needed = re.findall(rb"\(NEEDED\).*Shared library: \[([^]]+)\]", dynamic)
         if any(b"crust" in name for name in needed):

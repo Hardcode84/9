@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+enum { KEEP, REMOVE, ARROW, SPACE };
+
 typedef struct {
     CrustContext context;
     CrustSource source;
@@ -14,6 +16,7 @@ typedef struct {
     size_t tokens;
     size_t arrows;
     size_t saved;
+    bool verify;
 } Rewrite;
 
 static void mark_expression(Rewrite *rewrite, CrustExpr *expr, unsigned depth)
@@ -30,12 +33,12 @@ static void mark_expression(Rewrite *rewrite, CrustExpr *expr, unsigned depth)
         CrustExpr *operand = expr->left->left->left;
         if (operand->kind != CRUST_E_UNARY && operand->kind != CRUST_E_BINARY &&
             operand->kind != CRUST_E_CAST) {
-            rewrite->edits[open] = 3;
-            rewrite->edits[rewrite->closing[open]] = 1;
+            rewrite->edits[open] = SPACE;
+            rewrite->edits[rewrite->closing[open]] = REMOVE;
             rewrite->saved += 2;
         }
-        rewrite->edits[expr->left->left->loc.offset] = 1;
-        rewrite->edits[expr->loc.offset] = 2;
+        rewrite->edits[expr->left->left->loc.offset] = REMOVE;
+        rewrite->edits[expr->loc.offset] = ARROW;
         ++rewrite->arrows;
         ++rewrite->saved;
     }
@@ -68,6 +71,8 @@ static void rewrite_stage(CrustContext *ctx, void *data)
     size_t *stack = crust_alloc(ctx, rewrite->source.size * sizeof(size_t), CRUST_ALIGNOF(size_t));
     size_t count = 0;
     size_t offset = 0;
+    bool closed = false;
+    bool candidate = false;
     memset(&reader, 0, sizeof(reader));
     reader.ctx = ctx;
     reader.source = &rewrite->source;
@@ -77,6 +82,9 @@ static void rewrite_stage(CrustContext *ctx, void *data)
         if (reader.token.kind == TOK_EOF)
             break;
         ++rewrite->tokens;
+        if (closed && reader.token.kind == '.')
+            candidate = true;
+        closed = reader.token.kind == ')';
         if (reader.token.kind == '(')
             stack[count++] = reader.token.loc.offset;
         else if (reader.token.kind == ')') {
@@ -87,6 +95,9 @@ static void rewrite_stage(CrustContext *ctx, void *data)
     }
     if (count != 0)
         crust_fail(ctx, reader.token.loc, "unmatched opening parenthesis");
+    /* Every editable field has the consecutive tokens ')' and '.'. */
+    if (!candidate && !rewrite->verify)
+        return;
     while (offset < rewrite->source.size) {
         CrustAction action;
         if (!crust_read_one(ctx, &rewrite->source, offset, rewrite->source.size, &action))
@@ -138,11 +149,11 @@ static bool write_output(Rewrite *rewrite, const char *path)
     if (output == NULL)
         return false;
     for (index = 0; index < rewrite->source.size; ++index) {
-        if (rewrite->edits[index] == 2)
+        if (rewrite->edits[index] == ARROW)
             fputs("->", output);
-        else if (rewrite->edits[index] == 3)
+        else if (rewrite->edits[index] == SPACE)
             fputc(' ', output);
-        else if (rewrite->edits[index] == 0)
+        else if (rewrite->edits[index] == KEEP)
             fputc(rewrite->source.bytes[index], output);
     }
     success = ferror(output) == 0;
@@ -155,9 +166,10 @@ int main(int argc, char **argv)
 {
     Rewrite rewrite;
     bool success = false;
-    if (argc != 3)
+    if (argc != 3 && !(argc == 4 && strcmp(argv[3], "--verify") == 0))
         return 2;
     memset(&rewrite, 0, sizeof(rewrite));
+    rewrite.verify = argc == 4;
     crust_context_init(&rewrite.context, NULL);
     if (load_input(&rewrite, argv[1])) {
         rewrite.closing = crust_try_alloc(&rewrite.context, rewrite.source.size * sizeof(size_t),

@@ -14,11 +14,12 @@ make all test-tools build/crust0
 python3 benchmarks/pointer-fields/measure.py --output build/pointer-fields/run-1
 ```
 
-The C tool uses the actual seed lexer and root-action reader. It finds eligible
-expressions in the parsed tree and preserves comments and strings. It measures
-every `.crs` file under `stages/`, including compilation roots. A second parse
-and token count check each rewritten file. C backend and reader-library builds
-must produce identical assembly before and after rewriting.
+The tool uses the seed lexer to count tokens in each `.crs` file under
+`stages/`. If a `.` token follows a `)` token, the seed reader must accept the
+file. The tool finds eligible expressions in the parsed tree and keeps comments
+and strings. It parses each changed file again and checks the token count.
+The C backend and reader library must each give identical assembly before and
+after the edit.
 
 `report.json` contains per-file and total token counts, rewrite counts, source
 and tool-source hashes, the build command, and assembly hashes. Rewritten source

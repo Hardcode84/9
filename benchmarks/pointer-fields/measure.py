@@ -24,6 +24,26 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def stage_sources(name):
+    manifest = ROOT / "stages" / name / "sources.crs"
+    paths = (
+        run(
+            [
+                "build/crust",
+                "stages/build/main.crs",
+                "sources",
+                manifest,
+                ROOT / "build/stage-cache",
+            ]
+        )
+        .decode()
+        .splitlines()
+    )
+    if not paths:
+        raise RuntimeError(f"empty stage manifest: {manifest}")
+    return [str(Path(path).relative_to(ROOT)) for path in paths]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -56,37 +76,23 @@ def main():
             ROOT / "benchmarks/pointer-fields/rewrite.c",
             Path(__file__),
             ROOT / "build/crust0",
+            ROOT / "build/crust",
         ]
     }
     rows = {}
     for source in sorted((ROOT / "stages").rglob("*.crs")):
         target = output / source.relative_to(ROOT)
         target.parent.mkdir(parents=True, exist_ok=True)
-        rows[str(source.relative_to(ROOT))] = json.loads(run([binary, source, target]))
+        row = json.loads(run([binary, source, target]))
+        rows[str(source.relative_to(ROOT))] = row
         hashes[str(source)] = digest(source)
-        check = json.loads(run([binary, target, output / "verify.crs"]))
-        if check["tokens"] != rows[str(source.relative_to(ROOT))]["after"] or check["arrows"] != 0:
+        flags = ["--verify"] if row["arrows"] else []
+        check = json.loads(run([binary, target, output / "verify.crs", *flags]))
+        if check["tokens"] != row["after"] or check["arrows"] != 0:
             raise RuntimeError(f"rewrite or token count differs: {source}")
     packages = {
-        "c-stage": run(
-            [
-                "make",
-                "-s",
-                "--no-print-directory",
-                "--eval",
-                'pointer-inputs:;@printf "%s\\n" $(C_STAGE)',
-                "pointer-inputs",
-            ]
-        )
-        .decode()
-        .splitlines(),
-        "reader": [
-            "api/crust0.crs",
-            "api/crust0_host.crs",
-            "stages/reader/model.crs",
-            "stages/reader/lex.crs",
-            "stages/reader/parse.crs",
-        ],
+        "c-stage": stage_sources("c"),
+        "reader": ["api/crust0.crs", "api/crust0_host.crs", *stage_sources("reader")],
     }
     checks = {}
     for name, sources in packages.items():

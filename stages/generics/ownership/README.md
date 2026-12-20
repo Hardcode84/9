@@ -104,7 +104,10 @@ The [lower-level interface](extension.crs) uses `OgProgram`. Load the reader,
 resource, ownership, and generic model declarations, then this stage's
 [model](model.crs) and interface:
 
-1. Call `og_init` with an allocator and a fresh declaration namespace.
+1. Call `og_init` with an allocator, a fresh declaration namespace, and
+   `null(*OgExtension)` or a pointer to a reader and checker extension.
+   Keep the extension and its state alive until `og_destroy`. Use a fresh
+   state for each program. Keep the callbacks and configuration fixed.
 2. Call `og_read` or `og_read_range` for each source. The stage captures the
    source bytes. Select trust with that read operation.
 3. Call `og_check`. The checked raw program, including cleanup calls and jumps,
@@ -118,7 +121,8 @@ This operation needs no separate proof arena. A generic definition requires
 an interface check with abstract parameters even if its body is trusted or
 the program has no instance of the definition.
 
-`og_prove` checks generic definitions and records their receipts. It permits
+For a program without an extension, `og_prove` checks generic definitions
+and records their receipts. It permits
 additional source inputs before concrete lowering. After a new input,
 `og_check` checks local names against the expanded set of declarations.
 Keep the parsed declarations, annotations, source snapshots, and recorded
@@ -128,19 +132,33 @@ domain-free status. Additional sources must preserve that membership.
 To transform a definition, supply new source and check it as a new definition.
 Keep providers alive while the program uses their data.
 
+With an extension, supply all inputs before you call `og_check` or
+`og_library_publish`. The extension uses the full set of declarations to
+resolve names and prepare bindings. An earlier call to `og_prove` fails.
+
 ## Independent libraries
 
-`og_library_publish` checks a closed provider and writes an authenticated
-source artifact. `og_library_import` restores it into a fresh program. Read
-client sources afterwards; their payload types can be absent at publication.
+Use the [library interface](library_api.crs). `og_library_publish` checks a
+closed provider and writes an authenticated source artifact.
+`og_library_import` restores it into a fresh program. Then read client
+sources and call `og_check`. The client can supply new payload types.
 The original provider paths are retained for diagnostics and are never opened
 during import.
 
 The artifact contains captured definition bytes, source identities, parameter
 declarations, annotations, and per-declaration checked or trusted status. Its
-receipt binds those bytes and the loaded checker image. Publication requires
+receipt binds those bytes, the loaded checker image, and the extension
+profile. Republish generic libraries that use a format earlier than v3.
+Publication requires
 every external source name to have a provider binding. Duplicate declarations
 are rejected on import, so a client cannot replace a bound helper.
+
+For an extension, the trusted root must set `OgExtension.library_profile`
+to a nonempty string before `og_init`. Give each combination of grammar,
+checker rules, layout reader, and configuration a distinct stable name.
+Use the same name and callbacks in both processes. The artifact records
+the name. The importer compares it before it reads any definition.
+The empty name is reserved for programs without an extension.
 
 An import restores definition receipts and specializes new types without
 repeating the generic body proof. The root retains the receipt and supplies a

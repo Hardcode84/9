@@ -94,7 +94,8 @@ fn og_proof_prepare(proof: *OgProgram, original: *OgProgram) -> bool {
     og_init(
         proof,
         &(*original).generics.context.arena.allocator,
-        (*original).generics.namespace
+        (*original).generics.namespace,
+        null(*OgExtension)
     );
     gs_context_layout(&(*proof).generics.context, &(*original).generics.context);
     gs_context_layout(&(*proof).generics.syntax, &(*original).generics.syntax);
@@ -177,6 +178,12 @@ fn og_proof_receipts(program: *OgProgram, proof: *OgProgram) -> bool {
 fn og_prove(program: *OgProgram) -> bool {
     if (*program).generics.syntax.error_count != 0usize || (*program).generics.context.error_count != 0usize {
         return false;
+    }
+    if program -> extension != null(*OgExtension) {
+        return os_library_error(
+            &program -> generics.syntax,
+            "extended ownership requires a complete check before issuing receipts"
+        );
     }
     if !og_resource_index(program) || !og_seal_domains(program) {
         return false;

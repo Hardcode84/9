@@ -9,6 +9,12 @@ record OgSourceRange {
     end: usize;
 }
 
+record OgExtension {
+    hooks: CrustReaderHooks;
+    library_profile: *u8;
+    prepare: fn(*OgProgram, *u8) -> bool;
+}
+
 record OgProgram {
     generics: GsProgram;
     parsed_resources: RsStage;
@@ -21,6 +27,7 @@ record OgProgram {
     sealed_domains: CrustMap;
     verified: CrustMap;
     proof_roots: CrustMap;
+    extension: *OgExtension;
     proof_checks: usize;
     proof_bytes: usize;
 }

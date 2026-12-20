@@ -7,7 +7,7 @@ import hashlib
 import shutil
 from pathlib import Path
 
-from generics_ownership_imports import CLIENT, HELPERS
+from generics_ownership_imports import CLIENT, DRIVER_SOURCES, HELPERS, TAG_PREFIX
 from ownership_imports import fixture
 from windows import ROOT, literal, native_path
 from windows_bootstrap import Suite
@@ -18,7 +18,7 @@ class OwnershipSuite(Suite):
         package = self.work / "generic ownership package.crs"
         package.write_text(
             "// SPDX-License-Identifier: Apache-2.0\n"
-            + f"stage_include(stage,{literal(native_path(ROOT / 'stages/generics/ownership/sources.crs'))});"
+            + f"stage_include(stage,{literal(native_path(ROOT / 'stages' / DRIVER_SOURCES))});"
             + f"stage_source(stage,{literal(native_path(ROOT / 'tests/generics_ownership_import_driver.crs'))});"
             + 'stage_export_as(stage,"main","ownership_main");\n',
             encoding="utf-8",
@@ -33,9 +33,7 @@ class OwnershipSuite(Suite):
         artifact, digest, trust = result.stdout.decode().splitlines()
         assert trust == "checked"
         cached = next(objects.glob("*/artifact.dll"))
-        assert cached.read_bytes().startswith(
-            b"crust-generic-ownership-v2-signature-contracts-windows-x64\n"
-        )
+        assert cached.read_bytes().startswith(TAG_PREFIX + b"windows-x64\n")
         provider.unlink()
         source = self.work / "generic.c"
         symbols = self.work / "generic.rsp"

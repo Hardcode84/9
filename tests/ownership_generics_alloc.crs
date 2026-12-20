@@ -58,40 +58,22 @@ fn og_allocation_read(program: *OgProgram, text: *u8, identity: u64, trusted: bo
 
 fn og_allocation_union(program: *OgProgram) -> bool {
     var text: *u8 = "union Storage!(A,B){Ok:A;Err:B;} record Result!(T,E){ok:bool;data:Storage!(T when ok,E when !ok);} resource File{fd:i32;} drop finish; fn finish(x:mut File)->unit{} fn main(argc:i32,argv:**u8)->i32{var x:Result!(File,i32)=make Result!(File,i32){ok:true,data:make Storage!(File,i32){Ok:make File{fd:7i32}}};match Result!(File,i32)(move x){Ok(file){return file.fd;} Err(code){return code;}}}";
-    return og_allocation_storage(program, text, ul_read_layout);
+    return og_allocation_storage(program, text);
 }
 
 fn og_allocation_record(program: *OgProgram) -> bool {
     var text: *u8 = "record Slots!(A,B){item:A;status:B;}record Answer!(T){ready:u8;data:Slots!(T when ready==OK,i32 when ready==ERR);}const OK:u8=1u8;const ERR:u8=0u8; resource Token{id:i32;} drop finish;fn finish(x:mut Token)->unit{} fn main(argc:i32,argv:**u8)->i32{var x:Answer!(Token)=make Answer!(Token){ready:OK,data:make Slots!(Token,i32){item:make Token{id:7i32}}};if x.ready==OK{return x.data.item.id;}if x.ready==ERR{return x.data.status;}trap;}";
-    return og_allocation_storage(
-        program,
-        text,
-        null(fn(*CrustReader) -> *RsRecordLayout)
-    );
+    return og_allocation_storage(program, text);
 }
 
-fn og_allocation_storage(
-    program: *OgProgram,
-    text: *u8,
-    read_layout: fn(*CrustReader) -> *RsRecordLayout
-) -> bool {
-    var stage: CfStage = uninit;
-    var adapter: OgExtension = uninit;
-    cf_extension(&stage, &adapter, read_layout);
+fn og_allocation_storage(program: *OgProgram, text: *u8) -> bool {
     var source: CrustSource = make CrustSource {
         path: "conditional-storage-allocation",
         bytes: text,
         size: gs_length(text),
         identity: 1u64
     };
-    return og_read_extended(
-        program,
-        &source,
-        0usize,
-        source.size,
-        false,
-        &adapter.hooks
-    ) && og_driver_namespace(program) && og_check_extended(program, &adapter);
+    return og_read(program, &source, false) && og_driver_namespace(program) && og_check(program);
 }
 
 fn og_allocation_prepare(program: *OgProgram) -> bool {
@@ -228,7 +210,20 @@ fn og_allocation_attempt(prepare: fn(*OgProgram) -> bool, fail_at: usize) -> usi
         release: og_release
     };
     var program: OgProgram = uninit;
-    og_init(&program, &allocator, 10000u64);
+    var stage: CfStage = uninit;
+    var adapter: OgExtension = uninit;
+    var extension: *OgExtension = null(*OgExtension);
+    if prepare == og_allocation_union || prepare == og_allocation_record {
+        var layout: fn(*CrustReader) -> *RsRecordLayout = null(
+            fn(*CrustReader) -> *RsRecordLayout
+        );
+        if prepare == og_allocation_union {
+            layout = ul_read_layout;
+        }
+        cf_extension(&stage, &adapter, layout);
+        extension = &adapter;
+    }
+    og_init(&program, &allocator, 10000u64, extension);
     var success: bool = prepare(&program);
     if fail_at == 0usize {
         if !success {
@@ -264,7 +259,7 @@ fn og_allocation_invalid() -> unit {
         release: og_release
     };
     var program: OgProgram = uninit;
-    og_init(&program, &allocator, 10000u64);
+    og_init(&program, &allocator, 10000u64, null(*OgExtension));
     if !og_allocation_read(
         &program,
         "fn duplicate!(Payload)(value:Payload)->Payload{var copied:Payload=value; return move copied;} fn main(argc:i32,argv:**u8)->i32{return 0i32;}",
@@ -300,7 +295,7 @@ fn og_reject_extension(source: *u8, extension: *u8, error_source: u64) -> unit {
         release: og_release
     };
     var program: OgProgram = uninit;
-    og_init(&program, &allocator, 10000u64);
+    og_init(&program, &allocator, 10000u64, null(*OgExtension));
     if !og_allocation_read(&program, source, 1u64, false) || !og_prove(&program) || !og_allocation_read(
         &program,
         extension,

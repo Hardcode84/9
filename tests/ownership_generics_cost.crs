@@ -204,7 +204,7 @@ fn ogc_read(program: *OgProgram, sources: *CrustSource) -> bool {
 fn ogc_generic(sources: *CrustSource, stats: *OgcStats, argv: **u8) -> bool {
     var program: OgProgram = uninit;
     var start: u64 = ogc_clock();
-    og_init(&program, null(*CrustAllocator), 100u64);
+    og_init(&program, null(*CrustAllocator), 100u64, null(*OgExtension));
     var valid: bool = ogc_read(&program, sources);
     (*stats).times[0usize] = ogc_clock() - start;
     start = ogc_clock();

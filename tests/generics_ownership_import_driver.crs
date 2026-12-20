@@ -134,30 +134,66 @@ fn gli_import(program: *OgProgram, argc: i32, argv: **u8) -> bool {
     return gli_emit(program, argv[6usize], argv[7usize]);
 }
 
-fn main(argc: i32, argv: **u8) -> i32 {
-    if argc < 4i32 {
-        return 2i32;
-    }
-    var program: OgProgram = uninit;
-    og_init(&program, null(*CrustAllocator), 10000u64);
-    var success: bool = false;
+fn gli_run(program: *OgProgram, argc: i32, argv: **u8) -> bool {
     if c_equal(argv[1usize], "publish") || c_equal(argv[1usize], "publish-trusted") || c_equal(
         argv[1usize],
         "publish-range"
     ) {
-        success = gli_publish(&program, argc, argv);
-    } else {
-        if c_equal(argv[1usize], "import") {
-            success = gli_import(&program, argc, argv);
-        } else {
-            native_error(&program.generics.syntax, "unknown generic library test command");
-        }
+        return gli_publish(program, argc, argv);
     }
+    if c_equal(argv[1usize], "import") {
+        return gli_import(program, argc, argv);
+    }
+    if c_equal(argv[1usize], "emit") && argc >= 5i32 {
+        return gli_sources(program, argc, argv, 4i32, false) && og_check(program) && gli_emit(
+            program,
+            argv[2usize],
+            argv[3usize]
+        );
+    }
+    if c_equal(argv[1usize], "prove") {
+        return gli_sources(program, argc, argv, 2i32, false) && og_prove(program);
+    }
+    return native_error(&program -> generics.syntax, "invalid generic library test command");
+}
+
+fn main(argc: i32, argv: **u8) -> i32 {
+    if argc < 3i32 {
+        return 2i32;
+    }
+    var command: *u8 = argv[0usize];
+    var program: OgProgram = uninit;
+    var stage: CfStage = uninit;
+    var adapter: OgExtension = uninit;
+    var extension: *OgExtension = null(*OgExtension);
+    if c_equal(argv[1usize], "record") || c_equal(argv[1usize], "union") || c_equal(
+        argv[1usize],
+        "unnamed"
+    ) {
+        var layout: fn(*CrustReader) -> *RsRecordLayout = null(
+            fn(*CrustReader) -> *RsRecordLayout
+        );
+        if c_equal(argv[1usize], "union") {
+            layout = ul_read_layout;
+        }
+        cf_extension(&stage, &adapter, layout);
+        if !c_equal(argv[1usize], "unnamed") {
+            adapter.library_profile = argv[1usize];
+        }
+        extension = &adapter;
+        argv = argv + 1isize;
+        argc = argc - 1i32;
+    }
+    if argc < 4i32 &&!(argc == 3i32 && c_equal(argv[1usize], "prove")) {
+        return 2i32;
+    }
+    og_init(&program, null(*CrustAllocator), 10000u64, extension);
+    var success: bool = gli_run(&program, argc, argv);
     if program.generics.syntax.error_count != 0usize {
-        c_driver_diagnostic(&program.generics.syntax, argv[0usize]);
+        c_driver_diagnostic(&program.generics.syntax, command);
     }
     if program.generics.context.error_count != 0usize {
-        c_driver_diagnostic(&program.generics.context, argv[0usize]);
+        c_driver_diagnostic(&program.generics.context, command);
     }
     og_destroy(&program);
     if success {

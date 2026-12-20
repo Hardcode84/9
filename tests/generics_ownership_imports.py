@@ -12,11 +12,9 @@ from ownership_support import execute
 from prepare import sources as package_sources
 from source_order import ROOT, Suite
 
-TAG = (
-    b"crust-generic-ownership-v2-signature-contracts-"
-    + (b"windows" if WINDOWS else b"linux")
-    + b"-x64\n"
-)
+DRIVER_SOURCES = "union/ownership/sources.crs"
+TAG_PREFIX = b"crust-generic-ownership-v3-extensions-"
+TAG = TAG_PREFIX + (b"windows" if WINDOWS else b"linux") + b"-x64\n"
 
 HELPERS = """
 fn transfer!(Payload)(value:Payload)->Payload {return move value;}
@@ -46,7 +44,7 @@ fn main(argc:i32,argv:**u8)->i32 {
 
 
 def build_driver(suite):
-    sources = package_sources(suite.build, "generics/ownership/package.crs")
+    sources = package_sources(suite.build, DRIVER_SOURCES)
     sources.append(ROOT / "tests/generics_ownership_import_driver.crs")
     libraries = [suite.build / "libcrust0.a", suite.build / "libcrust0_host.a", *suite.ldflags]
     if WINDOWS:
@@ -62,13 +60,13 @@ def build_driver(suite):
     return driver
 
 
-def publish(suite, driver, name, sources, trusted=False, ranged=False):
+def publish(suite, driver, name, sources, trusted=False, ranged=False, profile=()):
     cache = suite.work / name / "cache"
     cache.mkdir(parents=True, exist_ok=True)
     mode = "publish-trusted" if trusted else "publish"
     if ranged:
         mode = "publish-range"
-    result = suite.command([driver, mode, cache, *sources])
+    result = suite.command([driver, *profile, mode, cache, *sources])
     artifact, digest, status = result.stdout.decode().splitlines()
     receipt = Path(artifact), digest, status
     assert hashlib.sha256(receipt[0].read_bytes()).hexdigest() == digest
@@ -128,6 +126,122 @@ def check_checked_library(suite, driver, sanitize):
         )
         assert diagnostic in result.stderr, result.stderr
     return args, receipt
+
+
+CONDITIONAL_HELPERS = """
+fn consume!(T,E)(r:Result!(T,E))->unit {
+    match Result!(T,E)(move r) {
+        value(payload){drop payload;}
+        error(code){drop code;}
+    }
+}
+record Optional!(T){kind:u32;value:T when kind==PRESENT;}
+const PRESENT:u32=7u32;
+"""
+
+CONDITIONAL_CLIENT = """
+extern fn emit(c:i32)->i32 foreign(scalar)="putchar";
+resource Token{id:i32;} drop finish;
+fn finish(t:mut Token)->unit {emit(t.id);}
+fn main(argc:i32,argv:**u8)->i32 {
+    var a:Result!(Token,Token)=ok!(Token,Token)(make Token{id:65i32});
+    consume!(Token,Token)(move a);
+    var b:Result!(Token,Token)=err!(Token,Token)(make Token{id:66i32});
+    consume!(Token,Token)(move b);
+    var c:Result!(Token,Token)=err!(Token,Token)(make Token{id:67i32});
+    drop c;
+    var d:Optional!(Token)=make Optional!(Token){kind:PRESENT,value:make Token{id:68i32}};
+    if d.kind==PRESENT {var t:Token=move d.value;drop t;}else{trap;}
+    var e:Result!(Token,i32)=ok!(Token,i32)(make Token{id:69i32});
+    match Result!(Token,i32)(move e){value(t){drop t;}error{trap;}}
+    return 0i32;
+}
+"""
+
+
+def check_conditional_library(suite, driver, layout, sanitize):
+    example = (ROOT / "examples/owned-result/program.crs").read_text()
+    start, end = example.index("union Storage"), example.index("fn open_file")
+    definitions = example[start:end].replace("union Storage", layout + " Storage")
+    files = example[:start] + example[end:]
+    if layout == "record":
+        files = files.replace("!= 8usize", "!= 12usize").replace("!= 4usize", "!= 8usize")
+    provider = suite.write(f"{layout}/provider.crs", definitions + CONDITIONAL_HELPERS)
+    cache, receipt = publish(suite, driver, layout, [provider], profile=[layout])
+    result = suite.command([driver, layout, "prove", provider], expected=1)
+    assert b"requires a complete check" in result.stderr, result.stderr
+    if layout == "record":
+        result = suite.command([driver, "unnamed", "publish", cache, provider], expected=1)
+        assert not result.stdout and b"requires a profile name" in result.stderr, result.stderr
+
+    def client_args(name, text):
+        path = suite.write(f"{layout}/{name}.crs", text)
+        return import_args(suite, driver, f"{layout}/{name}", cache, receipt, [path])
+
+    cases = [
+        (client_args("files", files), b"FF"),
+        (client_args("tokens", CONDITIONAL_CLIENT), b"ABCDE"),
+    ]
+    for args, _ in cases:
+        output, symbols, client = args[6:]
+        suite.command([driver, layout, "emit", output, symbols, provider, client])
+    provider.unlink()
+    for args, expected in cases:
+        output, symbols = args[6:8]
+        direct = output.read_bytes(), symbols.read_bytes()
+        output.unlink()
+        symbols.unlink()
+        suite.command([driver, layout, *args[1:]])
+        assert direct == (output.read_bytes(), symbols.read_bytes()), (layout, output)
+        execute(output, symbols, output.parent, "program", sanitize, expected)
+
+    for profile in ([], ["record" if layout == "union" else "union"]):
+        result = suite.command([driver, *profile, *args[1:]], expected=1)
+        assert b"extension profile differs" in result.stderr, result.stderr
+
+    for name, body, diagnostic in (
+        (
+            "inactive-move",
+            "if a.ok{var x:Token=move a.data.error;return 0i32;}",
+            b"proof of its active tag",
+        ),
+        ("inactive-read", "if a.ok{return a.data.error.id;}", b"proof of its active tag"),
+        (
+            "double-move",
+            "if a.ok{var x:Token=move a.data.value;var y:Token=move a.data.value;return 0i32;}",
+            b"has been moved",
+        ),
+        (
+            "drop-after-move",
+            "if a.ok{var x:Token=move a.data.value;drop a;return 0i32;}",
+            b"has been moved",
+        ),
+        ("retag", "a.ok=false;", b"whole-record replacement"),
+        ("overwrite", "a=err!(Token,Token)(make Token{id:70i32});", b"live owner"),
+        ("double-drop", "drop a;drop a;", b"has been moved"),
+    ):
+        source = CONDITIONAL_CLIENT.replace("consume!(Token,Token)(move a);", body)
+        args = client_args(name, source)
+        result = suite.command([driver, layout, *args[1:]], expected=1)
+        assert diagnostic in result.stderr, (name, result.stderr)
+    args = client_args("shadow", "const PRESENT:u32=3u32;" + CONDITIONAL_CLIENT)
+    result = suite.command([driver, layout, *args[1:]], expected=1)
+    assert b"duplicate" in result.stderr, result.stderr
+
+    for name, source, diagnostic in (
+        ("unbound", "record Bad{tag:u32;payload:i32 when tag==ABSENT;}", b"typed integer constant"),
+        ("overlap", definitions.replace("when !ok", "when ok"), b"disjoint cases"),
+        ("wrong-member", definitions.replace("ok: true", "ok: false"), b"does not match"),
+        (
+            "provider-inactive-move",
+            definitions
+            + "fn bad!(T,E)(r:Result!(T,E))->E{if r.ok{return move r.data.error;}trap;}",
+            b"proof of its active tag",
+        ),
+    ):
+        path = suite.write(f"{layout}/{name}.crs", source)
+        result = suite.command([driver, layout, "publish", cache, path], expected=1)
+        assert not result.stdout and diagnostic in result.stderr, (name, result.stderr)
 
 
 def check_native_acquisition(suite, driver, sanitize):
@@ -300,6 +414,8 @@ def main():
     suite.work.mkdir(exist_ok=True)
     driver = build_driver(suite)
     args, receipt = check_checked_library(suite, driver, arguments.sanitize)
+    for layout in ("record", "union"):
+        check_conditional_library(suite, driver, layout, arguments.sanitize)
     check_native_acquisition(suite, driver, arguments.sanitize)
     check_transfer_contracts(suite, driver)
     check_trusted_container(suite, driver, arguments.sanitize)

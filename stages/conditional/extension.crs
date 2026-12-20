@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Supply fresh storage for each program. Keep the stage and extension live
+// until og_destroy. For library use, set library_profile before og_init.
+extern fn cf_extension(
+    stage: *CfStage,
+    extension: *OgExtension,
+    read_layout: fn(*CrustReader) -> *RsRecordLayout
+) -> unit = "cf_extension";

@@ -190,7 +190,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
         identity: 1u64
     };
     var program: OgProgram = uninit;
-    og_init(&program, null(*CrustAllocator), 10000u64);
+    og_init(&program, null(*CrustAllocator), 10000u64, null(*OgExtension));
     // Another source extension reserves kinds before the resource reader starts.
     if crust_allocate_kinds(&program.generics.syntax, 3u32) == 0u32 {
         return 1i32;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Require inputs from og_read with immutable parsed definitions and annotations.
+// Give each extension configuration a distinct nonempty library_profile.
 // Publish a closed provider and keep its receipt in trusted compilation state.
 // Directory is an existing absolute cache directory without untrusted writers.
 extern fn og_library_publish(
@@ -9,8 +10,8 @@ extern fn og_library_publish(
     result: *OwnershipLibrary
 ) -> bool = "og_library_publish";
 
-// Require a fresh program and a retained publication receipt. Read client inputs
-// after import. Provider source paths are diagnostic labels and are never opened.
+// Require a fresh program with the provider's profile and a retained receipt.
+// Read client inputs after import. Provider paths are for diagnostics only.
 extern fn og_library_import(
     program: *OgProgram,
     directory: *u8,

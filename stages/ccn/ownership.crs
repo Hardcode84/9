@@ -58,7 +58,7 @@ fn ccn_ownership_action(
 
 fn ccn_ownership_file(path: *u8, options: *CcnOptions) -> i32 {
     var program: OgProgram = uninit;
-    og_init(&program, null(*CrustAllocator), 2u64);
+    og_init(&program, null(*CrustAllocator), 2u64, null(*OgExtension));
     var status: i32 = ccn_file_using(
         &program.generics.syntax,
         path,

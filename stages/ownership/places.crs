@@ -271,10 +271,7 @@ fn os_move(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *OsValue
         return null(*OsValue);
     }
     if enclosing != null(*OsSlot) {
-        os_set(check, state, enclosing as *u8, null(*OsValue), 0u32);
-        (*value).place = null(*OsSlot);
-        (*value).owner = os_affine(check, (*value).syntax);
-        return value;
+        return os_take_payload(check, state, enclosing, value, &expression -> loc);
     }
     if !os_move_allowed(check, state, slot, value, &(*expression).loc) || !os_field_write(
         check,

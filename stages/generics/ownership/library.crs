@@ -43,7 +43,7 @@ fn og_library_publish(program: *OgProgram, directory: *u8, result: *OwnershipLib
             "generic library publication requires provider sources"
         );
     }
-    if !og_library_closed(program) || !og_check(program) {
+    if !og_prepare_check(program) || !og_library_closed(program) || !og_finish_check(program) {
         return false;
     }
     var work: OsLibraryWork = uninit;

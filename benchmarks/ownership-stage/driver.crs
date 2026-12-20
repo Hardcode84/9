@@ -86,13 +86,6 @@ fn probe_compile(
 ) -> bool {
     var raw: bool = c_equal(argv[1usize], "raw");
     var checked: bool = c_equal(argv[1usize], "checked");
-    var stage: CfStage = uninit;
-    var adapter: OgExtension = uninit;
-    var extension: *OgExtension = null(*OgExtension);
-    if client != null(*CrustSource) {
-        cf_extension(&stage, &adapter, null(fn(*CrustReader) -> *RsRecordLayout));
-        extension = &adapter;
-    }
     var start: u64 = probe_clock();
     var valid: bool = false;
     if raw {
@@ -104,14 +97,7 @@ fn probe_compile(
         );
     } else {
         if checked {
-            valid = og_read_extended(
-                program,
-                source,
-                0usize,
-                source -> size,
-                false,
-                og_extension_hooks(extension)
-            ) && probe_trust(program, argv[2usize]) && os_interface_read(
+            valid = og_read(program, source, false) && probe_trust(program, argv[2usize]) && os_interface_read(
                 &program -> parsed,
                 imports
             );
@@ -123,14 +109,7 @@ fn probe_compile(
         }
     }
     if valid && client != null(*CrustSource) {
-        valid = og_read_extended(
-            program,
-            client,
-            0usize,
-            client -> size,
-            false,
-            &adapter.hooks
-        );
+        valid = og_read(program, client, false);
     }
     var read_time: u64 = probe_clock() - start;
     start = probe_clock();
@@ -141,7 +120,7 @@ fn probe_compile(
             ) && crust_check(&program -> generics.context);
         } else {
             if checked {
-                valid = og_check_extended(program, extension);
+                valid = og_check(program);
             } else {
                 valid = gp_check(&program -> generics);
             }
@@ -195,9 +174,16 @@ fn main(argc: i32, argv: **u8) -> i32 {
         }
         client_source = &client;
     }
+    var stage: CfStage = uninit;
+    var adapter: OgExtension = uninit;
+    var extension: *OgExtension = null(*OgExtension);
+    if client_source != null(*CrustSource) {
+        cf_extension(&stage, &adapter, null(fn(*CrustReader) -> *RsRecordLayout));
+        extension = &adapter;
+    }
     var program: OgProgram = uninit;
     if checked {
-        og_init(&program, null(*CrustAllocator), 4u64);
+        og_init(&program, null(*CrustAllocator), 4u64, extension);
     } else {
         gp_init(&program.generics, null(*CrustAllocator), 3u64);
     }

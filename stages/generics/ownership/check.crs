@@ -34,17 +34,6 @@ fn og_checked_receipts(program: *OgProgram) -> bool {
     return true;
 }
 
-fn og_check_definitions(program: *OgProgram, adapter: *OgExtension) -> bool {
-    var generics: *GsProgram = &program -> generics;
-    if !og_resource_index(program) || !og_seal_domains(program) || !gp_declarations(generics) {
-        return false;
-    }
-    if adapter != null(*OgExtension) && !adapter -> prepare(program, adapter -> hooks.user) {
-        return false;
-    }
-    return og_check_indexed(program);
-}
-
 fn og_check_indexed(program: *OgProgram) -> bool {
     var generics: *GsProgram = &program -> generics;
     var stage: *OsStage = &(*program).ownership;
@@ -72,12 +61,7 @@ fn og_lower_mixed(program: *OgProgram) -> bool {
     );
 }
 
-// Check generic contracts, lower concrete cleanup, then verify ordinary bodies.
-fn og_check(program: *OgProgram) -> bool {
-    return og_check_extended(program, null(*OgExtension));
-}
-
-fn og_check_extended(program: *OgProgram, adapter: *OgExtension) -> bool {
+fn og_prepare_check(program: *OgProgram) -> bool {
     if (*program).generics.syntax.error_count != 0usize || (*program).generics.context.error_count != 0usize {
         return false;
     }
@@ -93,11 +77,28 @@ fn og_check_extended(program: *OgProgram, adapter: *OgExtension) -> bool {
         );
         return false;
     }
-    if !og_check_definitions(program, adapter) || !og_checked_receipts(program) {
+    var adapter: *OgExtension = program -> extension;
+    var generics: *GsProgram = &program -> generics;
+    if !og_resource_index(program) || !og_seal_domains(program) || !gp_declarations(generics) {
+        return false;
+    }
+    return adapter == null(*OgExtension) || adapter -> prepare(program, adapter -> hooks.user);
+}
+
+fn og_finish_check(program: *OgProgram) -> bool {
+    if program -> generics.state == GP_CHECKED {
+        return true;
+    }
+    if !og_check_indexed(program) || !og_checked_receipts(program) {
         return false;
     }
     (*program).generics.state = GP_CHECKED;
     return true;
+}
+
+// Check generic contracts, lower concrete cleanup, then verify ordinary bodies.
+fn og_check(program: *OgProgram) -> bool {
+    return og_prepare_check(program) && og_finish_check(program);
 }
 
 fn og_destroy(program: *OgProgram) -> unit {

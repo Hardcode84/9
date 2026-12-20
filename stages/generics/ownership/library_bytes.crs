@@ -56,9 +56,29 @@ fn og_library_pack_unit(program: *OgProgram, buffer: *CBuffer, unit_value: *Crus
     return!(*(*buffer).status).failed;
 }
 
+fn og_library_profile(program: *OgProgram) -> *u8 {
+    if program -> extension == null(*OgExtension) {
+        return "";
+    }
+    var profile: *u8 = program -> extension -> library_profile;
+    if profile == null(*u8) || *profile == 0u8 {
+        os_library_error(
+            &program -> generics.syntax,
+            "generic library extension requires a profile name"
+        );
+        return null(*u8);
+    }
+    return profile;
+}
+
 fn og_library_pack(program: *OgProgram, buffer: *CBuffer, checker: *u8) -> bool {
+    var profile: *u8 = og_library_profile(program);
+    if profile == null(*u8) {
+        return false;
+    }
     c_buffer_text(buffer, OG_LIBRARY_TAG);
     c_buffer_bytes(buffer, checker, 64usize);
+    c_buffer_bytes(buffer, profile, gs_length(profile) + 1usize);
     var count: usize = 0usize;
     var unit_value: *CrustUnit = (*program).generics.syntax.units;
     while unit_value != null(*CrustUnit) {
@@ -196,20 +216,10 @@ fn og_library_unpack_unit(reader: *OgLibraryReader) -> bool {
     return og_library_restore(reader, statuses, count as usize);
 }
 
-fn og_library_unpack(
-    program: *OgProgram,
-    source: *CrustSource,
-    checker: *u8,
-    trusted: bool
-) -> bool {
-    var reader: OgLibraryReader = make OgLibraryReader {
-        source: source,
-        program: program,
-        offset: 0usize,
-        trusted: false
-    };
+fn og_library_header(reader: *OgLibraryReader, checker: *u8) -> bool {
+    var program: *OgProgram = reader -> program;
     var tag: *u8 = OG_LIBRARY_TAG;
-    var prefix: *u8 = og_library_take(&reader, gs_length(tag) + 64usize);
+    var prefix: *u8 = og_library_take(reader, gs_length(tag) + 64usize);
     if prefix == null(*u8) {
         return false;
     }
@@ -224,6 +234,39 @@ fn og_library_unpack(
             &(*program).generics.syntax,
             "generic ownership checker host changed"
         );
+    }
+    var profile: *u8 = og_library_profile(program);
+    if profile == null(*u8) {
+        return false;
+    }
+    var size: usize = gs_length(profile) + 1usize;
+    var recorded: *u8 = og_library_take(reader, size);
+    if recorded == null(*u8) {
+        return false;
+    }
+    if cache_memcmp(recorded, profile, size) != 0i32 {
+        return os_library_error(
+            &program -> generics.syntax,
+            "generic ownership extension profile differs"
+        );
+    }
+    return true;
+}
+
+fn og_library_unpack(
+    program: *OgProgram,
+    source: *CrustSource,
+    checker: *u8,
+    trusted: bool
+) -> bool {
+    var reader: OgLibraryReader = make OgLibraryReader {
+        source: source,
+        program: program,
+        offset: 0usize,
+        trusted: false
+    };
+    if !og_library_header(&reader, checker) {
+        return false;
     }
     var count: u64 = 0u64;
     if !og_library_read_number(&reader, &count) {

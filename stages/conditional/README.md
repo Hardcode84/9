@@ -8,6 +8,21 @@ pass `null(fn(*CrustReader) -> *RsRecordLayout)` as the layout reader.
 The [file example](../../examples/owned-result/README.md) selects the
 [union layout](../union/storage/README.md).
 
+## Independent generic libraries
+
+Use the [generic library interface](../generics/ownership/README.md#independent-libraries)
+in both the provider and the client. For each program, allocate a fresh
+[`CfStage`](model.crs) and `OgExtension`. Call
+[`cf_extension`](extension.crs) with their addresses and the layout reader.
+Set `library_profile` on the extension and pass its address to `og_init`.
+Use distinct profile names for the null layout reader and `ul_read_layout`.
+Keep both structures alive until `og_destroy`.
+
+The provider must declare each named tag value that its fields use.
+The client can specialize the imported types and functions with its own
+resources. The same `when` and `match` rules apply to both storage layouts.
+See the [publication and import driver](../../tests/generics_ownership_import_driver.crs).
+
 ## Single fields
 
 ```crust

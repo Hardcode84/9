@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn og_init(program: *OgProgram, allocator: *CrustAllocator, namespace: u64) -> unit {
+fn og_init(
+    program: *OgProgram,
+    allocator: *CrustAllocator,
+    namespace: u64,
+    extension: *OgExtension
+) -> unit {
+    program -> extension = extension;
     gp_init(&(*program).generics, allocator, namespace);
     rs_init(&(*program).parsed_resources, &(*program).generics.syntax);
     rs_init(&(*program).resources, &(*program).generics.context);
@@ -134,24 +140,6 @@ fn og_read_range(
     end: usize,
     trusted: bool
 ) -> bool {
-    return og_read_extended(
-        program,
-        source,
-        begin,
-        end,
-        trusted,
-        null(*CrustReaderHooks)
-    );
-}
-
-fn og_read_extended(
-    program: *OgProgram,
-    source: *CrustSource,
-    begin: usize,
-    end: usize,
-    trusted: bool,
-    extension: *CrustReaderHooks
-) -> bool {
     var hooks: CrustReaderHooks = make CrustReaderHooks {
         next: null(*CrustReaderHooks),
         function_end: null(fn(*CrustReader, *CrustDecl, *u8) -> bool),
@@ -163,8 +151,8 @@ fn og_read_extended(
     };
     var first: *CrustReaderHooks = &hooks;
     var outer: CrustReaderHooks = uninit;
-    if extension != null(*CrustReaderHooks) {
-        outer = *extension;
+    if program -> extension != null(*OgExtension) {
+        outer = program -> extension -> hooks;
         outer.next = &hooks;
         first = &outer;
     }

@@ -489,6 +489,19 @@ to any separately supplied trusted implementation sources.
 Imported record domains are fixed by the captured provider interface. A client
 or a second provider cannot assign those records to another domain.
 
+For [generic libraries](../stages/generics/ownership/README.md#independent-libraries),
+`og_library_publish` captures the provider definitions and their check
+results. The provider must supply all names that its definitions use,
+including constants in `when` conditions. The trusted root must select
+the same extension profile for publication and import. A mismatch stops
+the import before the reader processes the definitions.
+
+`og_library_import` reads the captured definitions from the artifact.
+The client can supply new type arguments without access to the provider
+files. The checker reuses the provider's generic body checks. It checks
+the type arguments, client access to active fields, and cleanup for the
+selected storage layout.
+
 ## Output and verification
 
 Verification does not change the emitted C or native symbol table. Loans and

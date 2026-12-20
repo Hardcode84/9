@@ -305,3 +305,25 @@ fn os_end_payload_storage(
     os_mark(check, state, object, os_flags(state, object) & ~OS_LIVE);
     (*check).depth = (*check).depth - 1usize;
 }
+
+// The selected member outlives the enclosing local. Both arms consume the
+// same inline storage, even when they take different members.
+fn os_take_payload(
+    check: *OsCheck,
+    state: *OsState,
+    enclosing: *OsSlot,
+    value: *OsValue,
+    location: *CrustLoc
+) -> *OsValue {
+    if !value -> pointer && value -> object != null(*OsObject) {
+        value = os_copy_record(check, state, enclosing, value);
+        if value == null(*OsValue) || os_failed(check) {
+            return null(*OsValue);
+        }
+    }
+    os_end_payload_storage(check, state, os_bound(state, enclosing) -> object, location);
+    os_set(check, state, enclosing as *u8, null(*OsValue), 0u32);
+    value -> place = null(*OsSlot);
+    value -> owner = os_affine(check, value -> syntax);
+    return value;
+}

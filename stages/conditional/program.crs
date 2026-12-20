@@ -247,6 +247,7 @@ fn cf_extension(
     };
     *extension = make OgExtension {
         hooks: hooks,
+        library_profile: null(*u8),
         prepare: cf_prepare
     };
 }

@@ -1,33 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-record CfArm {
-    name: *CrustName;
-    binding: *CrustName;
-    block: *CrustStmt;
-    next: *CfArm;
-}
-
-record CfOperation {
-    statement: *CrustStmt;
-    application: *CrustTypeSyntax;
-    arms: *CfArm;
-    next: *CfOperation;
-}
-
-record CfTest {
-    guard: RsGuard;
-    constant: *CrustName;
-}
-
-record CfStage {
-    operations: *CfOperation;
-    payloads: CrustMap;
-    tests: CrustMap;
-    read_layout: fn(*CrustReader) -> *RsRecordLayout;
-    consumed: usize;
-    first: *CrustTypeSyntax;
-}
-
 fn cf_read_test(reader: *CrustReader, test: *CfTest) -> unit {
     test -> guard.kind = CRUST_T_BOOL;
     var negative: bool = rr_take(reader, RR_BANG);

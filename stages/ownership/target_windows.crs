@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 const OS_LIBRARY_TAG: *u8 = "crust-ownership-library-v2-windows-x64\n";
-const OG_LIBRARY_TAG: *u8 = "crust-generic-ownership-v2-signature-contracts-windows-x64\n";
+const OG_LIBRARY_TAG: *u8 = "crust-generic-ownership-v3-extensions-windows-x64\n";
 const OS_ARTIFACT_SUFFIX: *u8 = "/artifact.dll";
 fn os_cache_absolute(path: *u8) -> bool {
     return cache_absolute(path);

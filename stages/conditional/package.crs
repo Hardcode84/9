@@ -2,3 +2,4 @@
 
 stage_include(stage, "sources.crs");
 stage_export(stage, "conditional_program");
+stage_export(stage, "cf_extension");

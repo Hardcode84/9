@@ -1,25 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-record OgExtension {
-    hooks: CrustReaderHooks;
-    prepare: fn(*OgProgram, *u8) -> bool;
-}
-
-fn og_extension_hooks(adapter: *OgExtension) -> *CrustReaderHooks {
-    if adapter == null(*OgExtension) {
-        return null(*CrustReaderHooks);
-    }
-    return &adapter -> hooks;
-}
-
 fn og_driver_sources(
     cli: *CCli,
     program: *OgProgram,
     trusted: *CrustSource,
-    count: usize,
-    adapter: *OgExtension
+    count: usize
 ) -> bool {
-    var extension: *CrustReaderHooks = og_extension_hooks(adapter);
     var index: usize = 0usize;
     while index < count {
         if !og_read(program, &trusted[index], true) {
@@ -27,13 +13,12 @@ fn og_driver_sources(
         }
         index = index + 1usize;
     }
-    if (*cli).root != null(*CrustSource) && !og_read_extended(
+    if (*cli).root != null(*CrustSource) && !og_read_range(
         program,
         (*cli).root,
         (*cli).target_begin,
         (*(*cli).root).size,
-        false,
-        extension
+        false
     ) {
         return false;
     }
@@ -48,7 +33,7 @@ fn og_driver_sources(
         }
         (*source).bytes = bytes;
         (*source).size = size;
-        var success: bool = og_read_extended(program, source, 0usize, size, false, extension);
+        var success: bool = og_read(program, source, false);
         crust0_host_free(bytes);
         if !success {
             return false;
@@ -128,7 +113,7 @@ fn og_driver(
     extension: *OgExtension
 ) -> i32 {
     var program: OgProgram = uninit;
-    og_init(&program, &(*(*request).context).arena.allocator, 0u64);
+    og_init(&program, &(*(*request).context).arena.allocator, 0u64, extension);
     gs_context_layout(&program.generics.context, (*request).context);
     gs_context_layout(&program.generics.syntax, (*request).context);
     var cli: CCli = uninit;
@@ -140,9 +125,8 @@ fn og_driver(
         &cli,
         &program,
         trusted,
-        count,
-        extension
-    ) && og_driver_namespace(&program) && og_check_extended(&program, extension) {
+        count
+    ) && og_driver_namespace(&program) && og_check(&program) {
         result = os_driver_emit(&cli, &program.resources, emit);
     }
     og_driver_diagnostic((*request).context, &program.generics.syntax);

@@ -16,8 +16,7 @@ fn og_stage_raw(program: *OgProgram) -> unit {
     }
 }
 
-fn og_stage_inputs(program: *OgProgram, request: *StageCompile, extension: *OgExtension) -> bool {
-    var hooks: *CrustReaderHooks = og_extension_hooks(extension);
+fn og_stage_inputs(program: *OgProgram, request: *StageCompile) -> bool {
     var index: usize = 0usize;
     while index < request -> sources.count {
         var input: *CrustSource = request -> sources.items[index];
@@ -43,7 +42,7 @@ fn og_stage_inputs(program: *OgProgram, request: *StageCompile, extension: *OgEx
         }
         * source = *input;
         source -> identity = index as u64 + 1u64;
-        if !og_read_extended(program, source, 0usize, source -> size, raw || trusted, hooks) {
+        if !og_read(program, source, raw || trusted) {
             return false;
         }
         if raw {
@@ -65,12 +64,13 @@ fn og_stage_emit(
     og_init(
         &program,
         &request -> context -> arena.allocator,
-        request -> sources.count as u64 + 1u64
-    );
-    var success: bool = og_stage_inputs(&program, request, extension) && og_check_extended(
-        &program,
+        request -> sources.count as u64 + 1u64,
         extension
-    ) && stage_names(request -> exports, &program.generics.context);
+    );
+    var success: bool = og_stage_inputs(&program, request) && og_check(&program) && stage_names(
+        request -> exports,
+        &program.generics.context
+    );
     if success {
         var options: BackendOptions = make BackendOptions {
             mode: CRUST_OUTPUT_TEXT,

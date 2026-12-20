@@ -1,172 +1,144 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn os_live_loan(check: *OsCheck, state: *OsState, loan: *OsLoan) -> unit {
-    if loan == null(*OsLoan) || (*loan).live_stamp == (*(*check).liveness).stamp || os_failed(
-        check
-    ) {
+fn os_live_loan(scan: mut OsScan, lender: read OsLender) -> unit access(edit, OsLifetime) {
+    if !os_scan_has_loan(read lender) || os_scan_loan_marked(read scan, read lender) {
         return;
     }
-    if !os_enter(check, &(*(*(*check).function).declaration).loc) {
+    if !os_scan_mark_loan(mut scan, read lender) {
         return;
     }
-    (*loan).live_stamp = (*(*check).liveness).stamp;
-    os_live_loan(check, state, (*loan).parent);
-    os_live_loan(check, state, (*loan).via);
-    os_selection_live(check, state, (*loan).selection);
-    os_live_object(check, state, (*loan).object);
-    (*check).depth = (*check).depth - 1usize;
+    var parent: OsLender = os_scan_parent(read lender);
+    os_live_loan(mut scan, read parent);
+    var via: OsLender = os_scan_via(read lender);
+    os_live_loan(mut scan, read via);
+    var choices: OsAlternatives = os_scan_choices(read lender);
+    while os_scan_has_choice(read choices) && !os_scan_failed(read scan) {
+        var choice: OsLender = os_scan_next_choice(mut choices);
+        os_live_loan(mut scan, read choice);
+    }
+    var payload: OsPayload = os_scan_storage(read lender);
+    os_live_object(mut scan, read payload);
+    os_scan_leave(mut scan);
 }
 
-fn os_live_value(check: *OsCheck, state: *OsState, value: *OsValue) -> unit {
-    if value == null(*OsValue) {
+fn os_live_value(scan: mut OsScan, held: read OsHeld) -> unit access(edit, OsLifetime) {
+    if !os_scan_present(read held) {
         return;
     }
-    if (*value).pointer || os_borrowed(check, (*value).syntax) {
-        os_live_loan(check, state, (*value).loan);
+    if os_scan_pointer(read held) || os_scan_view(read scan, read held) {
+        var lender: OsLender = os_scan_loan(read held);
+        os_live_loan(mut scan, read lender);
     }
-    os_live_object(check, state, (*value).object);
+    var payload: OsPayload = os_scan_payload(read held);
+    os_live_object(mut scan, read payload);
 }
 
-fn os_live_object(check: *OsCheck, state: *OsState, object: *OsObject) -> unit {
-    if object == null(*OsObject) || (*object).live_stamp == (*(*check).liveness).stamp || os_view_mode(
-        check,
-        (*object).syntax
-    ) < rs_kind((*(*check).stage).resources, RS_READ) {
+fn os_live_object(scan: mut OsScan, payload: read OsPayload) -> unit access(edit, OsLifetime) {
+    if os_scan_marked(read scan, read payload) || !os_scan_stored_view(read scan, read payload) {
         return;
     }
-    if !os_enter(check, &(*(*object).syntax).loc) {
+    if !os_scan_enter(mut scan, read payload) {
         return;
     }
-    (*object).live_stamp = (*(*check).liveness).stamp;
-    var field: *OsSlot = os_fields(state, object);
-    while field != null(*OsSlot) && !os_failed(check) {
-        os_live_value(check, state, os_bound(state, field));
-        field = (*field).next;
+    os_scan_mark(mut scan, read payload);
+    var fields: OsSlots = os_scan_fields(read scan, read payload);
+    while os_scan_more(read fields) && !os_scan_failed(read scan) {
+        var field: OsHeld = os_scan_bound(read scan, read fields);
+        os_live_value(mut scan, read field);
+        os_scan_advance(mut fields);
     }
-    (*check).depth = (*check).depth - 1usize;
+    os_scan_leave(mut scan);
 }
 
-fn os_live_deferred(check: *OsCheck, state: *OsState, deferred: *OsDeferred) -> unit {
-    if deferred == null(*OsDeferred) {
-        return;
-    }
-    var index: usize = 0usize;
-    while index < (*deferred).count && !os_failed(check) {
-        os_live_value(check, state, (*deferred).arguments[index]);
-        index = index + 1usize;
-    }
-}
-
-fn os_live_roots(check: *OsCheck, state: *OsState, bits: *u64) -> unit {
-    var scope: *OsScope = (*state).scope;
-    while scope != null(*OsScope) && !os_failed(check) {
-        var slot: *OsSlot = (*scope).locals;
-        while slot != null(*OsSlot) && !os_failed(check) {
-            os_live_deferred(check, state, (*slot).deferred);
-            if (*slot).argument || os_live_used(check, bits, (*slot).name) {
-                os_live_value(check, state, os_bound(state, slot));
-            }
-            slot = (*slot).next;
-        }
-        scope = (*scope).parent;
-    }
-}
-
-fn os_live_needed(check: *OsCheck, state: *OsState, value: *OsValue) -> bool {
-    if value == null(*OsValue) {
-        return false;
-    }
-    var stamp: usize = (*(*check).liveness).stamp;
-    if (*value).loan != null(*OsLoan) && (*(*value).loan).live_stamp == stamp {
+fn os_live_needed(scan: mut OsScan, held: read OsHeld) -> bool access(edit, OsLifetime) {
+    var lender: OsLender = os_scan_loan(read held);
+    if os_scan_loan_marked(read scan, read lender) {
         return true;
     }
-    if (*value).pointer || os_borrowed(check, (*value).syntax) {
+    if os_scan_pointer(read held) || os_scan_view(read scan, read held) {
         return false;
     }
-    var object: *OsObject = (*value).object;
-    if object == null(*OsObject) || os_view_mode(check, (*object).syntax) < rs_kind(
-        (*(*check).stage).resources,
-        RS_READ
-    ) {
+    var payload: OsPayload = os_scan_payload(read held);
+    if !os_scan_stored_view(read scan, read payload) {
         return false;
     }
-    if (*object).live_stamp == stamp {
+    if os_scan_marked(read scan, read payload) || !os_scan_enter(mut scan, read payload) {
         return true;
     }
-    if !os_enter(check, &(*(*object).syntax).loc) {
-        return true;
-    }
-    var field: *OsSlot = os_fields(state, object);
+    var fields: OsSlots = os_scan_fields(read scan, read payload);
     var needed: bool = false;
-    while field != null(*OsSlot) && !needed && !os_failed(check) {
-        needed = os_live_needed(check, state, os_bound(state, field));
-        field = (*field).next;
+    while os_scan_more(read fields) && !needed && !os_scan_failed(read scan) {
+        var field: OsHeld = os_scan_bound(read scan, read fields);
+        if os_scan_present(read field) {
+            needed = os_live_needed(mut scan, read field);
+        }
+        os_scan_advance(mut fields);
     }
-    (*check).depth = (*check).depth - 1usize;
+    os_scan_leave(mut scan);
     return needed;
 }
 
-fn os_live_end_slot(
-    check: *OsCheck,
-    state: *OsState,
-    slot: *OsSlot,
-    location: *CrustLoc
-) -> unit {
-    if (*slot).argument {
+fn os_live_end_slot(scan: mut OsScan, slots: read OsSlots) -> unit access(edit, OsLifetime) {
+    var held: OsHeld = os_scan_bound(read scan, read slots);
+    if !os_scan_present(read held) || os_live_needed(mut scan, read held) {
         return;
     }
-    var value: *OsValue = os_bound(state, slot);
-    if value == null(*OsValue) || os_live_needed(check, state, value) {
-        return;
-    }
-    if os_borrowed(check, (*slot).syntax) {
-        os_loan_end(check, state, value);
+    if os_scan_slot_view(read scan, read slots) {
+        os_scan_release(mut scan, read held);
     } else {
-        if (*value).pointer {
-            if (*slot).owns || (*value).loan == null(*OsLoan) {
+        if os_scan_pointer(read held) {
+            var lender: OsLender = os_scan_loan(read held);
+            if os_scan_owns(read slots) || !os_scan_has_loan(read lender) {
                 return;
             }
         } else {
-            if rs_owns((*(*check).stage).resources, (*slot).syntax) || os_view_mode(
-                check,
-                (*slot).syntax
-            ) < rs_kind((*(*check).stage).resources, RS_READ) {
+            if os_scan_resource(read scan, read slots) || !os_scan_record(read scan, read slots) || !os_scan_initialized(
+                read scan,
+                read held
+            ) {
                 return;
             }
-            if !os_initialized(check, state, (*value).object) {
-                return;
-            }
-            // Dead view records have no cleanup. All dependent loans were retained above.
-            os_expire_owned(check, state, (*value).object, location);
+            os_scan_expire(mut scan, read held);
         }
     }
-    os_set(check, state, slot as *u8, null(*OsValue), 0u32);
+    os_scan_clear(mut scan, read slots);
 }
 
-fn os_live_end(check: *OsCheck, state: *OsState, bits: *u64, location: *CrustLoc) -> unit {
-    if (*check).liveness == null(*OsLivePlan) || (*check).loans == null(*OsLoan) || os_failed(
-        check
-    ) {
-        return;
+fn os_live_used(scan: read OsScan, slots: read OsSlots) -> bool access(read, OsLifetime) {
+    var local: usize = os_scan_index(read slots);
+    if local == 0usize || os_scan_arg(read slots) {
+        return true;
     }
-    (*(*check).liveness).stamp = (*(*check).liveness).stamp + 1usize;
-    os_live_roots(check, state, bits);
-    var scope: *OsScope = (*state).scope;
-    while scope != null(*OsScope) && !os_failed(check) {
-        var slot: *OsSlot = (*scope).locals;
-        while slot != null(*OsSlot) && !os_failed(check) {
-            if !os_live_used(check, bits, (*slot).name) {
-                os_live_end_slot(check, state, slot, location);
-            }
-            slot = (*slot).next;
+    var index: usize = local - 1usize;
+    return (
+        os_scan_word(read scan, index / 64usize) & (1u64 << ((index % 64usize) as u64))
+    ) != 0u64;
+}
+
+fn os_live_roots(scan: mut OsScan) -> unit access(edit, OsLifetime) {
+    var slots: OsSlots = os_scan_locals(read scan);
+    while os_scan_more(read slots) && !os_scan_failed(read scan) {
+        var i: usize = 0usize;
+        while i < os_scan_deferred(read slots) && !os_scan_failed(read scan) {
+            var capture: OsHeld = os_scan_capture(read slots, i);
+            os_live_value(mut scan, read capture);
+            i = i + 1usize;
         }
-        scope = (*scope).parent;
+        if os_live_used(read scan, read slots) {
+            var held: OsHeld = os_scan_bound(read scan, read slots);
+            os_live_value(mut scan, read held);
+        }
+        os_scan_advance(mut slots);
     }
 }
 
-fn os_live_point(check: *OsCheck, op: *IrOp) -> *OsLivePoint {
-    if (*check).liveness == null(*OsLivePlan) {
-        return null(*OsLivePoint);
+fn os_live_expire(scan: mut OsScan) -> unit access(edit, OsLifetime) {
+    os_live_roots(mut scan);
+    var slots: OsSlots = os_scan_locals(read scan);
+    while os_scan_more(read slots) && !os_scan_failed(read scan) {
+        if !os_live_used(read scan, read slots) {
+            os_live_end_slot(mut scan, read slots);
+        }
+        os_scan_advance(mut slots);
     }
-    return &check -> liveness -> points[op -> index];
 }

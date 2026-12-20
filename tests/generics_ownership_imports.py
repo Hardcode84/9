@@ -10,10 +10,9 @@ from pathlib import Path
 from host import WINDOWS
 from ownership_runtime import execute_allocations, instrument_allocator
 from ownership_support import execute
-from prepare import sources as package_sources
+from prepare import compile_package
 from source_order import ROOT, Suite
 
-DRIVER_SOURCES = "union/ownership/sources.crs"
 TAG_PREFIX = b"crust-generic-ownership-v3-extensions-"
 TAG = TAG_PREFIX + (b"windows" if WINDOWS else b"linux") + b"-x64\n"
 
@@ -45,15 +44,17 @@ fn main(argc:i32,argv:**u8)->i32 {
 
 
 def build_driver(suite):
-    sources = package_sources(suite.build, DRIVER_SOURCES)
-    sources.append(ROOT / "tests/generics_ownership_import_driver.crs")
     libraries = [suite.build / "libcrust0.a", suite.build / "libcrust0_host.a", *suite.ldflags]
     if WINDOWS:
         libraries.append("-lbcrypt")
-    flags = [item for flag in suite.cflags for item in ("--cflag", flag)]
-    flags += [item for flag in libraries for item in ("--ldflag", flag)]
     driver = suite.work / "generics-ownership-imports"
-    suite.command([suite.build / "crust-c", "-o", driver, *sources, *flags])
+    compile_package(
+        suite.build,
+        ROOT / "tests/generics_ownership_import_driver-package.crs",
+        driver,
+        suite.cflags,
+        libraries,
+    )
     if WINDOWS:
         # Windows can attach compatibility images on the first launch. Receipts
         # below require the same loaded-image set in both independent processes.

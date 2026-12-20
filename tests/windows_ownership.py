@@ -7,7 +7,7 @@ import hashlib
 import shutil
 from pathlib import Path
 
-from generics_ownership_imports import CLIENT, DRIVER_SOURCES, HELPERS, TAG_PREFIX
+from generics_ownership_imports import CLIENT, HELPERS, TAG_PREFIX
 from ownership_imports import fixture
 from windows import ROOT, literal, native_path
 from windows_bootstrap import Suite
@@ -17,9 +17,11 @@ class OwnershipSuite(Suite):
     def generic(self):
         package = self.work / "generic ownership package.crs"
         package.write_text(
-            "// SPDX-License-Identifier: Apache-2.0\n"
-            + f"stage_include(stage,{literal(native_path(ROOT / 'stages' / DRIVER_SOURCES))});"
+            "// SPDX-License-Identifier: Apache-2.0\nvar raw_begin:usize=stage -> sources.count;"
+            + f"stage_include(stage,{literal(native_path(ROOT / 'stages/union/ownership/sources.crs'))});"
             + f"stage_source(stage,{literal(native_path(ROOT / 'tests/generics_ownership_import_driver.crs'))});"
+            + 'stage_sources_since(stage,raw_begin,"raw");'
+            + f'stage_include(stage,{literal(native_path(ROOT/"stages/ownership/compile.crs"))});'
             + 'stage_export_as(stage,"main","ownership_main");\n',
             encoding="utf-8",
         )
@@ -79,9 +81,11 @@ class OwnershipSuite(Suite):
             ROOT / "tests/ownership_import_driver.crs",
         ]
         self.package.write_text(
-            "// SPDX-License-Identifier: Apache-2.0\n"
+            "// SPDX-License-Identifier: Apache-2.0\nvar raw_begin:usize=stage -> sources.count;"
             + f"stage_include(stage,{literal(native_path(paths[0]))});"
             + "".join(f"stage_source(stage,{literal(native_path(path))});" for path in paths[1:])
+            + 'stage_sources_since(stage,raw_begin,"raw");'
+            + f'stage_include(stage,{literal(native_path(ROOT/"stages/ownership/compile.crs"))});'
             + 'stage_export_as(stage,"main","ownership_main");\n',
             encoding="utf-8",
         )

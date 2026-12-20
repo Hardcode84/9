@@ -50,6 +50,9 @@ fn os_bind(
     if slot == null(*OsSlot) {
         return slot;
     }
+    if check -> liveness != null(*OsLivePlan) {
+        slot -> live_index = os_live_index(check, name);
+    }
     if value != null(*OsValue) && (*value).owner && (
         (*value).pointer || (*value).native != null(*OsFieldBinding)
     ) {

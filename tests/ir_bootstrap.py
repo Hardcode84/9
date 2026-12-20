@@ -14,7 +14,22 @@ fn initialize_graph(storage:mut IrStorage)->bool access(edit,IrGraph) {
     var x:*IrValue=ir_argument(root,"i32");
     if x==null(*IrValue) || ir_argument(root,x -> type)==null(*IrValue) {return false;}
     var op:*IrOp=ir_operation(root,"use");
-    return op!=null(*IrOp) && ir_operand(op,x)!=null(*IrUse);
+    if op==null(*IrOp) || ir_operand(op,x)==null(*IrUse) {return false;}
+    var second:*IrRegion=ir_region(op);
+    if second==null(*IrRegion)||ir_block(second)==null(*IrBlock){return false;}
+    var first:*IrRegion=ir_region(op);
+    if first==null(*IrRegion){return false;}
+    var block:*IrBlock=ir_block(first);
+    if block==null(*IrBlock)||ir_block(first)==null(*IrBlock){return false;}
+    return ir_operation(block,"a")!=null(*IrOp) && ir_operation(block,"b")!=null(*IrOp);
+}
+fn graph_root(storage:read IrStorage)->IrNode access(read,IrGraph){
+    if storage.body==null(*IrBody){trap;}
+    return make IrNode{op:storage.body -> entry.first};
+}
+fn graph_index(node:read IrNode)->usize access(read,IrGraph){
+    if node.op==null(*IrOp){trap;}
+    return node.op -> index;
 }
 fn graph_input(storage:read IrStorage,last:bool)->IrDefinition access(read,IrGraph) {
     if storage.body==null(*IrBody){trap;}
@@ -28,12 +43,48 @@ fn graph_used(input:read IrDefinition)->bool access(read,IrGraph) {
 }
 """
 CLIENT = """
+fn check_graph(root:read IrNode)->unit access(read,IrGraph){
+    var cursor:IrCursor=ir_visit(read root);
+    var n:usize=0usize;
+    while ir_more(read cursor){
+        var current:IrNode=ir_current(read cursor);
+        if graph_index(read current)!=n {trap;}
+        n=n+1usize;
+        ir_advance(mut cursor);
+    }
+    var end:IrNode=ir_current(read cursor);
+    if n!=3usize || ir_present(read end){trap;}
+    var regions:IrRegions=ir_regions(read root);
+    var count:usize=0usize;
+    var total:usize=0usize;
+    var next:usize=2usize;
+    while ir_has_region(read regions) {
+        count=count+1usize;
+        var blocks:IrBlocks=ir_blocks(read regions);
+        while ir_has_block(read blocks) {
+            total=total+1usize;
+            var node:IrNode=ir_last(read blocks);
+            while ir_present(read node) {
+                if total!=1usize || graph_index(read node)!=next {trap;}
+                next=next-1usize;
+                ir_previous(mut node);
+            }
+            ir_next_block(mut blocks);
+        }
+        ir_next_region(mut regions);
+    }
+    if count!=2usize || total!=3usize || next!=0usize {trap;}
+}
 fn main(argc:i32,argv:**u8)->i32 {
     domain IrGraph {
         var storage:IrStorage=uninit;
         if !ir_storage_init(&storage) {return 1i32;}
         edit IrGraph {
             if !initialize_graph(mut storage){return 1i32;}
+        }
+        read IrGraph {
+            var root:IrNode=graph_root(read storage);
+            check_graph(read root);
         }
         edit IrGraph {
             var x:IrDefinition=graph_input(read storage,false);
@@ -136,8 +187,7 @@ def check_bootstrap(build, directory, sanitize):
         checked
         + """
 stage_include(stage,"lib/ir/checked-sources.crs");
-stage_source(stage,"provider.crs");
-stage_source_option(stage,stage -> sources.items[stage -> sources.count - 1usize],"trusted");
+stage_source_with_option(stage,"provider.crs","trusted");
 """
         + program
     )
@@ -159,7 +209,35 @@ fn escape(storage:read IrStorage)->IrDefinition access(reclaim,IrGraph){
     )
     emit("escape", diagnostic=b"scoped")
 
-    # A proof failure in a checked compiler source must stop the rebuild.
-    traversal = work / "stages/ownership/live_checked.crs"
-    traversal.write_text(traversal.read_text() + CONFLICT.replace("fn main(", "fn bad_loan("))
-    emit("broken", bootstrap / "checked.crs", b"active payload loan")
+    client.write_text(
+        CLIENT
+        + """
+fn escape_regions(storage:read IrStorage)->IrRegions access(reclaim,IrGraph){
+    read IrGraph {
+        var root:IrNode=graph_root(read storage);
+        var regions:IrRegions=ir_regions(read root);
+        return move regions;
+    }
+}
+"""
+    )
+    emit("escape-regions", diagnostic=b"scoped")
+
+    # A nested package must not change the policy of an earlier source.
+    client.write_text(CONFLICT)
+    package.write_text(
+        'stage_source(stage,"client.crs");stage_include(stage,"stages/ownership/package.crs");stage_export(stage,"main");'
+    )
+    emit("caller", diagnostic=b"active payload loan")
+    package.write_text(
+        'stage_source_with_option(stage,"stages/ownership/live_end.crs","raw");stage_include(stage,"stages/ownership/package.crs");'
+    )
+    emit("downgrade", diagnostic=b"conflicting stage source options")
+
+    # A proof failure in either pass must stop the rebuild.
+    for name in ("live_checked", "live_end"):
+        source = work / f"stages/ownership/{name}.crs"
+        original = source.read_text()
+        source.write_text(original + CONFLICT.replace("fn main(", "fn bad_loan("))
+        emit("broken-" + name, bootstrap / "checked.crs", b"active payload loan")
+        source.write_text(original)

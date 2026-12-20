@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn os_live_candidate(check: *OsCheck, syntax: *CrustTypeSyntax) -> bool {
+    return (*syntax).kind == CRUST_T_POINTER || os_view_mode(check, syntax) >= rs_kind(
+        (*(*check).stage).resources,
+        RS_READ
+    );
+}
+
+fn os_live_register(check: *OsCheck, statement: *CrustStmt) -> unit {
+    var names: *CrustMap = &check -> liveness -> names;
+    if (*statement).kind == CRUST_S_VAR && os_live_candidate(
+        check,
+        (*statement).syntax_type
+    ) && crust_map_get(names, (*statement).name as usize) == null(*u8) {
+        rs_put(
+            (*(*check).stage).resources,
+            names,
+            (*statement).name as usize,
+            ((*names).count + 1usize) as *u8
+        );
+    }
+}
+
+fn os_live_index(check: *OsCheck, name: *CrustName) -> usize {
+    return crust_map_get(&(*(*check).liveness).names, name as usize) as usize;
+}
+
+fn os_live_expression(check: *OsCheck, expression: *CrustExpr, point: *OsLivePoint) -> unit {
+    if expression == null(*CrustExpr) || !os_enter(check, &(*expression).loc) {
+        return;
+    }
+    if (*expression).kind == CRUST_E_NAME {
+        var local: usize = os_live_index(check, expression -> name);
+        if local != 0usize {
+            var use: *OsLiveUse = os_alloc(check, sizeof(OsLiveUse), alignof(OsLiveUse)) as *OsLiveUse;
+            if use != null(*OsLiveUse) {
+                use -> index = local;
+                use -> next = point -> uses;
+                point -> uses = use;
+            }
+        }
+    }
+    os_live_expression(check, (*expression).left, point);
+    os_live_expression(check, (*expression).right, point);
+    var index: usize = 0usize;
+    while index < (*expression).arg_count && !os_failed(check) {
+        os_live_expression(check, (*expression).args[index], point);
+        index = index + 1usize;
+    }
+    var field: *CrustInit = (*expression).inits;
+    while field != null(*CrustInit) && !os_failed(check) {
+        os_live_expression(check, (*field).value, point);
+        field = (*field).next;
+    }
+    (*check).depth = (*check).depth - 1usize;
+}
+
+fn os_live_point(check: *OsCheck, op: *IrOp) -> *OsLivePoint {
+    if (*check).liveness == null(*OsLivePlan) {
+        return null(*OsLivePoint);
+    }
+    return &check -> liveness -> points[op -> index];
+}

@@ -3,4 +3,6 @@
 stage_include(stage, "../../generics/ownership/compiler-sources.crs");
 stage_include(stage, "../extension-sources.crs");
 stage_source(stage, "translate.crs");
+stage_source(stage, "unavailable.crs");
 stage_export(stage, "cf_bootstrap_compile");
+stage_source(stage, "../../resources/transfers.crs");

@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Generation zero cannot verify bodies. Stop on any attempt to enter the checker.
+fn os_live_prepare(check: *OsCheck, body: *IrOp) -> unit {
+    trap;
+}
+fn os_live_end(check: *OsCheck, state: *OsState, bits: *u64, location: *CrustLoc) -> unit {
+    trap;
+}

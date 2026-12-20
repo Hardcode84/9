@@ -132,20 +132,22 @@ fail. The ownership compiler accepts these options:
 | `trusted` | Trust bodies; retain the source's explicit record contracts |
 | `raw` | Trust bodies and expose records as opaque representations |
 
-Select trust at the point where the package captures the source. For example,
-a package that adds a new provider can use:
+Use `stage_source_with_option` to select the option for a path. This call
+also applies the option if another package captured the path first.
+Use an explicit empty string to require checking.
 
 ```crust
-stage_source(stage, "provider.crs");
-stage_source_option(stage, stage->sources.items[stage->sources.count - 1usize], "trusted");
-stage_source(stage, "client.crs");
+stage_source_with_option(stage, "provider.crs", "trusted");
+stage_source_with_option(stage, "client.crs", "");
 ```
 
-Use the source's existing entry when it was already captured. The
-[union package](../union/sources.crs) uses these calls to check its layout
-algorithms and select its pointer provider. It bootstraps its checker from
-source on a cache miss. Compiler dependency nesting has a limit of 64; a cycle
-produces a diagnostic.
+To select one option for a group of new sources, save `stage->sources.count`
+before the include. Pass the saved count to `stage_sources_since` after
+the include. This preserves the options of earlier sources.
+The [union package](../union/sources.crs) uses these calls to check its
+layout algorithms and select its pointer provider. It bootstraps the
+checker from source on a cache miss. Compiler dependency nesting has a limit
+of 64. A cycle produces a diagnostic.
 
 ## Select an object toolchain
 

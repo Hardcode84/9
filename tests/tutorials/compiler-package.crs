@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-stage_include(stage, "../../stages/conditional/compiler-package.crs");
+var raw_begin: usize = stage -> sources.count;
+stage_include(stage, "../../stages/generics/ownership/compiler-sources.crs");
+stage_include(stage, "../../stages/conditional/extension-sources.crs");
+stage_source(stage, "../../stages/conditional/compiler.crs");
 stage_include(stage, "../../stages/llvm/compiler-sources.crs");
 stage_source(stage, "../../stages/llvm/build.crs");
 stage_source(stage, "compiler.crs");
 stage_export(stage, "tutorial_stage_compile");
 stage_export(stage, "llvm_stage_toolchain");
 stage_export(stage, "llvm_backend_build");
+stage_sources_since(stage, raw_begin, "raw");
+stage_include(stage, "../../stages/ownership/compile.crs");

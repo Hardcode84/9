@@ -67,7 +67,6 @@ HIGHLIGHT = $(or $(shell python3 tests/prepare.py --build $(BUILD) --sources hig
 CCN = $(or $(shell python3 tests/prepare.py --build $(BUILD) --sources ccn/package.crs),$(error Stage package query failed))
 SOURCE = $(or $(shell python3 tests/prepare.py --build $(BUILD) --sources source/package.crs),$(error Stage package query failed))
 RESOURCE_LIBRARY = $(or $(shell python3 tests/prepare.py --build $(BUILD) --sources resources/package.crs),$(error Stage package query failed))
-OWNERSHIP_LIBRARY = $(or $(shell python3 tests/prepare.py --build $(BUILD) --sources ownership/package.crs),$(error Stage package query failed))
 OVERLOAD = $(or $(shell python3 tests/prepare.py --build $(BUILD) --sources overload/local-sources.crs),$(error Stage package query failed))
 OVERLOAD_LIBRARY = $(or $(shell python3 tests/prepare.py --build $(BUILD) --sources overload/package.crs),$(error Stage package query failed))
 OVERLOAD_RESOURCE_LIBRARY = $(or $(shell python3 tests/prepare.py --build $(BUILD) --sources overload/resources-package.crs),$(error Stage package query failed))
@@ -165,7 +164,6 @@ $(BUILD)/windows_cache_fixture.dll: tests/windows_cache_fixture.c $(API_ROOT)/in
 $(BUILD)/libcrust_asm.a: $(BUILD)/crust-asm-library.o
 	$(AR) rcs $@ $^
 
-GENERIC_OWNERSHIP = $(or $(shell python3 tests/prepare.py --build $(BUILD) --sources generics/ownership/package.crs),$(error Stage package query failed))
 
 # Native test drivers embed stage sources. Rebuild after source package preparation.
 $(BUILD)/crust-ownership-generics-test$(EXE): tests/ownership_generics_driver-package.crs test-tools
@@ -255,7 +253,7 @@ check-ownership-ergonomics: all test-tools $(BUILD)/crust-ownership-test$(EXE)
 	python3 tests/ownership_ergonomics.py --build $(BUILD)
 
 check-ownership-alloc: all test-tools
-	python3 tests/ownership_alloc.py --build $(BUILD) --amalgamation $(AMALGAMATION) --sources $(OWNERSHIP_LIBRARY) tests/ownership_input.crs tests/ownership_alloc.crs
+	python3 tests/ownership_alloc.py --build $(BUILD) --amalgamation $(AMALGAMATION)
 
 $(BUILD)/intrusive.s: $(BUILD)/crust0$(EXE) examples/intrusive/raw.crs
 	$(BUILD)/crust0$(EXE) -S -o $@ examples/intrusive/raw.crs
@@ -396,8 +394,8 @@ clean:
 $(BUILD)/ownership-clock.o: benchmarks/ownership/clock_linux_x64.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(STRICT) -c $< -o $@
 
-$(BUILD)/ownership-cost$(EXE): $(BUILD)/crust-c$(EXE) tests/ownership_input.crs benchmarks/ownership/driver.crs $(BUILD)/ownership-clock.o test-tools
-	$< -o $@ $(OWNERSHIP_LIBRARY) tests/ownership_input.crs benchmarks/ownership/driver.crs $(foreach flag,$(CFLAGS),--cflag $(flag)) --ldflag $(BUILD)/ownership-clock.o --ldflag $(BUILD)/libcrust0.a --ldflag $(BUILD)/libcrust0_host.a $(foreach flag,$(LDFLAGS),--ldflag $(flag))
+$(BUILD)/ownership-cost$(EXE): benchmarks/ownership/driver-package.crs $(BUILD)/ownership-clock.o test-tools
+	python3 tests/prepare.py --build $(BUILD) --compile-package $< --output $@ --cflags='$(CFLAGS)' --ldflags='$(BUILD)/ownership-clock.o $(BUILD)/libcrust0.a $(BUILD)/libcrust0_host.a $(HOST_LIBS) $(LDFLAGS)'
 
 .PHONY: ownership-benchmark-config
 ownership-benchmark-config:

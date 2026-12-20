@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The provider must keep the entire body live for the duration of a traversal.
-domain IrGraph(IrCursor, IrNode, IrStorage, IrDefinition);
+domain IrGraph(IrCursor, IrNode, IrRegions, IrBlocks, IrStorage, IrDefinition);
 record IrCursor {
     root: *IrOp;
     current: *IrOp;
@@ -11,6 +11,81 @@ record IrNode {
     op: *IrOp;
 }
 opaque scoped;
+
+record IrRegions {
+    region: *IrRegion;
+}
+opaque scoped;
+record IrBlocks {
+    block: *IrBlock;
+}
+opaque scoped;
+
+fn ir_current(cursor: read IrCursor) -> IrNode access(read, IrGraph) {
+    return make IrNode {
+        op: cursor.current
+    };
+}
+
+fn ir_present(node: read IrNode) -> bool access(read, IrGraph) {
+    return node.op != null(*IrOp);
+}
+
+fn ir_previous(node: mut IrNode) -> unit access(read, IrGraph) {
+    if node.op == null(*IrOp) {
+        trap;
+    }
+    node.op = node.op -> previous;
+}
+
+fn ir_regions(node: read IrNode) -> IrRegions access(read, IrGraph) {
+    if node.op == null(*IrOp) {
+        trap;
+    }
+    return make IrRegions {
+        region: node.op -> regions
+    };
+}
+
+fn ir_has_region(regions: read IrRegions) -> bool access(read, IrGraph) {
+    return regions.region != null(*IrRegion);
+}
+
+fn ir_next_region(regions: mut IrRegions) -> unit access(read, IrGraph) {
+    if regions.region == null(*IrRegion) {
+        trap;
+    }
+    regions.region = regions.region -> next;
+}
+
+fn ir_blocks(regions: read IrRegions) -> IrBlocks access(read, IrGraph) {
+    if regions.region == null(*IrRegion) {
+        trap;
+    }
+    return make IrBlocks {
+        block: regions.region -> first
+    };
+}
+
+fn ir_has_block(blocks: read IrBlocks) -> bool access(read, IrGraph) {
+    return blocks.block != null(*IrBlock);
+}
+
+fn ir_next_block(blocks: mut IrBlocks) -> unit access(read, IrGraph) {
+    if blocks.block == null(*IrBlock) {
+        trap;
+    }
+    blocks.block = blocks.block -> next;
+}
+
+fn ir_last(blocks: read IrBlocks) -> IrNode access(read, IrGraph) {
+    if blocks.block == null(*IrBlock) {
+        trap;
+    }
+    return make IrNode {
+        op: blocks.block -> last
+    };
+}
 
 fn ir_more(cursor: read IrCursor) -> bool access(read, IrGraph) {
     return cursor.current != null(*IrOp);

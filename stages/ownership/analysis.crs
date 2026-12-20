@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+
+stage_source_with_option(stage, "../../lib/ir/handles.crs", "trusted");
+stage_source_with_option(stage, "live_handles.crs", "trusted");
+stage_source_with_option(stage, "live_state.crs", "trusted");
+stage_source_with_option(stage, "../resources/transfers.crs", "");
+stage_source_with_option(stage, "live_checked.crs", "");
+stage_source_with_option(stage, "live_end.crs", "");

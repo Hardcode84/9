@@ -14,6 +14,7 @@ from pathlib import Path
 
 from generics_cost import fingerprint, run
 from ownership_support import execute
+from prepare import sources as package_sources
 from source_order import ROOT
 
 PHASES = (
@@ -42,12 +43,8 @@ INPUTS = {
 
 
 def prepare(args, work):
-    rule = "ownership-generic-cost-sources: ; @echo $(GENERIC_OWNERSHIP)"
-    result = run(
-        ["make", "--no-print-directory", "-s", "--eval", rule, "ownership-generic-cost-sources"]
-    )
-    sources = [ROOT / path for path in result.stdout.split()]
-    sources.append(ROOT / "tests/ownership_generics_cost.crs")
+    manifest = ROOT / "tests/ownership_generics_cost-package.crs"
+    sources = [manifest, *package_sources(args.build, manifest)]
     clock_source = ROOT / "benchmarks/ownership/clock_linux_x64.c"
     clock = work / "clock.o"
     binary = work / "ownership-generics-cost"
@@ -68,14 +65,20 @@ def prepare(args, work):
         ]
     ]
     links = [clock, args.build / "libcrust0.a", args.build / "libcrust0_host.a"]
-    compiler = [str(args.build / "crust-c"), "-o", str(binary), *map(str, sources)]
-    compiler += [item for flag in cflags for item in ("--cflag", flag)]
-    compiler += [
-        item
-        for flag in [*map(str, links), *shlex.split(args.ldflags)]
-        for item in ("--ldflag", flag)
-    ]
-    commands.append(compiler)
+    commands.append(
+        [
+            "python3",
+            "tests/prepare.py",
+            "--build",
+            str(args.build),
+            "--compile-package",
+            str(manifest),
+            "--output",
+            str(binary),
+            "--cflags=" + args.cflags,
+            "--ldflags=" + shlex.join([*map(str, links), *shlex.split(args.ldflags)]),
+        ]
+    )
     start = time.perf_counter_ns()
     for command in commands:
         run(command)

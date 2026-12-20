@@ -16,7 +16,6 @@ from ownership_native import REQUIRED, REQUIRED_CLIENT
 from ownership_origins import RECORDS
 from ownership_transfers import PROVIDER as TRANSFER_PROVIDER
 from ownership_transfers import VALID as TRANSFER_CLIENT
-from prepare import sources
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,15 +25,8 @@ def main():
     parser.add_argument("--build", type=Path, default=ROOT / "build")
     parser.add_argument("--cc", default=sanitizer_compiler())
     parser.add_argument("--amalgamation", type=int, choices=(0, 1), default=1)
-    parser.add_argument("--sources", nargs="+")
     args = parser.parse_args()
     args.build = args.build.resolve()
-    if args.sources is None:
-        args.sources = [
-            *sources(args.build, "ownership/package.crs"),
-            ROOT / "tests/ownership_input.crs",
-            ROOT / "tests/ownership_alloc.crs",
-        ]
     environment = sanitizer_environment()
 
     def run(argv):
@@ -56,16 +48,11 @@ def main():
         symbols = work / "stage.rsp"
         run(
             [
-                args.build / "crust-c",
-                "--library",
-                "--emit",
-                "--export",
-                "ownership_alloc_verify",
-                "--symbols",
-                symbols,
-                "-o",
+                args.build / "crust",
+                ROOT / "stages/build/emit.crs",
+                ROOT / "tests/ownership_alloc-package.crs",
                 generated,
-                *args.sources,
+                symbols,
             ]
         )
         flags = ["-std=c99", "-pedantic-errors", *sanitizer_flags()]

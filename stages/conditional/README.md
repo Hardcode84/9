@@ -234,9 +234,10 @@ compiler package. See the [LLVM example](../../tests/tutorials/compiler.crs).
 
 ## Bootstrap the compiler
 
-To use the rebuilt compiler, select [generation 3](bootstrap/rebuilt.crs)
-with the entry point `cf_stage_compile`. The ordinary package still
-builds directly from raw Crust. Both packages use the same transfer rules.
+The [standard compiler package](compiler-package.crs) uses generation 3.
+Select `cf_stage_compile` for conditional fields or `og_stage_compile` for
+generic ownership. Generation 2 checks the selected analysis sources in
+each [ownership package](../ownership/package.crs).
 
 | Generation | Input compiler | Result |
 |---|---|---|
@@ -249,20 +250,24 @@ Generation 0 uses the [raw IR library](../../lib/ir/README.md) to lower
 moves, drops, and deferred calls. It can build the checked interface
 without using that interface itself. It skips ownership proofs.
 Use it only for trusted bootstrap inputs. It cannot issue a verified
-receipt. A later check failure stops the build.
+receipt. An attempt to run the liveness checker in generation 0 traps.
+A check failure in a later generation stops the build.
 
-The [compiler manifest](bootstrap/compiler.crs) selects full checking for
-the [transfer rules](../resources/transfers.crs) and the
-[liveness traversal](../ownership/live_checked.crs). It trusts the
-[handle provider](../../lib/ir/handles.crs) and the
-[collector adapter](../ownership/live_handles.crs). The other compiler
-sources, including graph construction and the checker itself, remain raw.
-The compiler checks client packages according to their own source options.
+The [analysis manifest](../ownership/analysis.crs) selects full checking for
+the [transfer rules](../resources/transfers.crs), the
+[backward liveness pass](../ownership/live_checked.crs), and
+[loan expiration](../ownership/live_end.crs). It trusts the
+[graph handles](../../lib/ir/handles.crs), the
+[liveness table accessors](../ownership/live_handles.crs), and the
+[loan and slot accessors](../ownership/live_state.crs).
+Graph construction, source expression inspection, and the rest of the
+checker use raw Crust. Each client package selects its own source options.
 
 Run `make check-ownership-generics`. The [bootstrap test](../../tests/ir_bootstrap.py)
 starts with an empty dependency cache for each generation. It compares
 the generated C and symbol maps. It also checks last use, cleanup order,
-handle lifetimes, and rejection of a loan conflict in the compiler itself.
+handle lifetimes, and rejection of a loan conflict in each liveness pass.
+It verifies that a repeated source cannot change the selected check policy.
 
 ## Checks
 

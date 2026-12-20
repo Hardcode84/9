@@ -150,5 +150,4 @@ fn main(argc: i32, argv: **u8) -> i32 {
         }
         fail_at = fail_at + 1usize;
     }
-    trap;
 }

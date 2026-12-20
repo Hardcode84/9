@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+
+var raw_begin: usize = stage -> sources.count;
+stage_include(stage, "../../stages/ownership/sources.crs");
+stage_source(stage, "../../tests/ownership_input.crs");
+stage_source(stage, "driver.crs");
+stage_sources_since(stage, raw_begin, "raw");
+stage_include(stage, "../../stages/ownership/compile.crs");
+stage_export(stage, "main");

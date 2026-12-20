@@ -27,7 +27,24 @@ def program(body):
     return HELPERS + "fn main(argc:i32,argv:**u8)->i32{" + body + "return 0i32;}"
 
 
+def wide_loans():
+    return "".join(f"var a{i}:i64=65i64;var r{i}:read i64=read a{i};" for i in range(65))
+
+
+WIDE_LOOP = """
+var i:i32=0i32;
+while i<1i32 {
+    while true {
+        if argc>0i32 {observe(read r64);} else {observe(read r63);}
+        break;
+    }
+    i=i+1i32;
+}
+"""
+
+
 def good_cases():
+    yield "wide-loop", wide_loans() + WIDE_LOOP + "a64=66i64;a63=67i64;", b"A"
     yield "scalar", "var x:i64=1i64;var r:read i64=read x;var y:i64=r;x=2i64;if x+y!=3i64 {trap;}", b""
     yield "unused", "var x:i64=1i64;var r:mut i64=mut x;x=2i64;", b""
     yield "child", "var x:i64=1i64;var parent:mut i64=mut x;var child:mut i64=mut parent;child=2i64;x=3i64;", b""
@@ -61,6 +78,8 @@ def good_cases():
 
 
 def bad_cases():
+    for index in (63, 64):
+        yield f"wide-loop-{index}", wide_loans() + f"a{index}=66i64;" + WIDE_LOOP, "active"
     yield "later-read", "var x:i64=1i64;var r:read i64=read x;x=2i64;observe(read r);", "active"
     yield "later-child", "var x:i64=1i64;var p:mut i64=mut x;var c:read i64=read p;x=2i64;observe(read c);", "active"
     yield "later-parent", "var x:i64=1i64;var p:mut i64=mut x;var c:read i64=read p;var n:i64=c;x=2i64;p=3i64;", "active"

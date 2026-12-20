@@ -8,6 +8,7 @@ import json
 import os
 import random
 import re
+import shlex
 import statistics
 import subprocess
 import sys
@@ -177,7 +178,7 @@ def prepare(experiment, sources, raw_stage):
     return dependencies, target, dependency_paths, exports
 
 
-def compile_driver(experiment, sources):
+def compile_driver(experiment):
     clock = experiment.output / "clock.o"
     experiment.run(
         [
@@ -195,20 +196,24 @@ def compile_driver(experiment, sources):
         ]
     )
     driver = experiment.output / "driver"
+    # Resolve relative imports and the bootstrap compiler from the same snapshot.
+    for folder in ("api", "stages", "lib/ir"):
+        for path in sorted((ROOT / folder).rglob("*.crs")):
+            experiment.capture(path)
+    experiment.capture(HERE / "driver.crs")
+    manifest = experiment.capture(HERE / "driver-package.crs")
     experiment.run(
         [
-            ROOT / "build/crust-c",
-            "-o",
+            "python3",
+            ROOT / "tests/prepare.py",
+            "--build",
+            ROOT / "build",
+            "--compile-package",
+            manifest,
+            "--output",
             driver,
-            *[experiment.capture(p) for p in sources],
-            experiment.capture(HERE / "driver.crs"),
-            "--cflag=-O2",
-            "--ldflag",
-            clock,
-            "--ldflag",
-            ROOT / "build/libcrust0.a",
-            "--ldflag",
-            ROOT / "build/libcrust0_host.a",
+            "--cflags=-O2",
+            "--ldflags=" + shlex.join([str(clock), "build/libcrust0.a", "build/libcrust0_host.a"]),
         ]
     )
     return driver
@@ -394,7 +399,7 @@ def main():
     dependencies, target, paths, exports = prepare(
         experiment, packages.sources(ROOT / "build", "union/package.crs"), raw_stage
     )
-    driver = compile_driver(experiment, packages.sources(ROOT / "build", "conditional/package.crs"))
+    driver = compile_driver(experiment)
     for mode in MODES:
         compile_mode(experiment, driver, mode)
     attempts = {}

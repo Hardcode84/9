@@ -26,24 +26,31 @@ fn stage_init(package: *StagePackage, root: *CrustRun, base: *u8) -> unit {
     package -> toolchain = null(*u8);
 }
 
-fn stage_capture(package: *StagePackage, path: *u8, inputs: *CacheInputs) -> bool {
+fn stage_capture_source(package: *StagePackage, path: *u8, inputs: *CacheInputs) -> *CrustSource {
     var context: *CrustContext = package -> root -> context;
     var selected: *u8 = stage_path(package -> root, package -> base, path);
     if selected == null(*u8) {
-        return false;
+        return null(*CrustSource);
     }
     var owned: *u8 = stage_resolve(context, selected);
     if owned == null(*u8) {
-        return false;
+        return null(*CrustSource);
     }
     var index: usize = 0usize;
     while index < inputs -> count {
         if cache_strcmp(inputs -> items[index] -> path, owned) == 0i32 {
-            return true;
+            return inputs -> items[index];
         }
         index = index + 1usize;
     }
-    return cache_input(context, inputs, owned);
+    if !cache_input(context, inputs, owned) {
+        return null(*CrustSource);
+    }
+    return inputs -> items[index];
+}
+
+fn stage_capture(package: *StagePackage, path: *u8, inputs: *CacheInputs) -> bool {
+    return stage_capture_source(package, path, inputs) != null(*CrustSource);
 }
 
 // Add one declaration source. Repeated paths contribute one captured unit.

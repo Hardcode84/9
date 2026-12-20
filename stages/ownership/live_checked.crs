@@ -1,14 +1,205 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn os_live_collect(collector: mut OsLiveCollector, node: read IrNode) -> unit access(
-    read,
-    IrGraph
-) {
-    var cursor: IrCursor = ir_visit(read node);
+// Each operation has one result row. The two scratch rows expire before descent into a loop.
+const OS_LIVE_EMPTY: usize = 0usize;
+const OS_LIVE_USES: usize = 1usize;
+const OS_LIVE_DEFS: usize = 2usize;
+const OS_LIVE_BASE: usize = 3usize;
+
+record OsLiveLoop {
+    header: usize;
+    exit: usize;
+}
+
+fn os_live_analyze(plan: mut OsLiveCollector, root: read IrNode) -> unit access(read, IrGraph) {
+    var cursor: IrCursor = ir_visit(read root);
     while ir_more(read cursor) {
-        if !os_live_record(mut collector, read cursor) {
+        var node: IrNode = ir_current(read cursor);
+        os_live_register_node(mut plan, read node);
+        if os_live_failed(read plan) {
             return;
         }
         ir_advance(mut cursor);
     }
+    if !os_live_allocate(mut plan, read root, OS_LIVE_BASE) {
+        return;
+    }
+    var effects: IrCursor = ir_visit(read root);
+    while ir_more(read effects) {
+        var current: IrNode = ir_current(read effects);
+        os_live_effects(mut plan, read current);
+        if os_live_failed(read plan) {
+            return;
+        }
+        ir_advance(mut effects);
+    }
+    var outer: OsLiveLoop = make OsLiveLoop {
+        header: OS_LIVE_EMPTY,
+        exit: OS_LIVE_EMPTY
+    };
+    os_live_visit(mut plan, read root, OS_LIVE_EMPTY, outer);
+}
+
+fn os_live_copy(plan: mut OsLiveCollector, target: usize, source: usize) -> unit {
+    var word: usize = 0usize;
+    while word < os_live_words(read plan) {
+        var value: u64 = os_live_load(read plan, source, word);
+        os_live_store(mut plan, target, word, value);
+        word = word + 1usize;
+    }
+}
+
+fn os_live_merge(plan: mut OsLiveCollector, target: usize, source: usize, excluded: usize) -> unit {
+    var word: usize = 0usize;
+    while word < os_live_words(read plan) {
+        var value: u64 = os_live_load(read plan, source, word) & ~os_live_load(
+            read plan,
+            excluded,
+            word
+        );
+        value = value | os_live_load(read plan, target, word);
+        os_live_store(mut plan, target, word, value);
+        word = word + 1usize;
+    }
+}
+
+fn os_live_mark(plan: mut OsLiveCollector, row: usize, local: usize, used: bool) -> unit {
+    if local == 0usize {
+        return;
+    }
+    var index: usize = local - 1usize;
+    var word: usize = index / 64usize;
+    var mask: u64 = 1u64 << ((index % 64usize) as u64);
+    var value: u64 = os_live_load(read plan, row, word);
+    if used {
+        value = value | mask;
+    } else {
+        value = value & ~mask;
+    }
+    os_live_store(mut plan, row, word, value);
+}
+
+fn os_live_sequence(
+    plan: mut OsLiveCollector,
+    regions: read IrRegions,
+    after: usize,
+    loop: OsLiveLoop
+) -> usize access(read, IrGraph) {
+    var blocks: IrBlocks = ir_blocks(read regions);
+    var node: IrNode = ir_last(read blocks);
+    var current: usize = after;
+    while ir_present(read node) && !os_live_failed(read plan) {
+        current = os_live_visit(mut plan, read node, current, loop);
+        ir_previous(mut node);
+    }
+    return current;
+}
+
+fn os_live_branch(
+    plan: mut OsLiveCollector,
+    node: read IrNode,
+    before: usize,
+    after: usize,
+    loop: OsLiveLoop
+) -> unit access(read, IrGraph) {
+    var arms: IrRegions = ir_regions(read node);
+    var yes: usize = os_live_sequence(mut plan, read arms, after, loop);
+    ir_next_region(mut arms);
+    var no: usize = after;
+    if ir_has_region(read arms) {
+        no = os_live_sequence(mut plan, read arms, after, loop);
+    }
+    os_live_copy(mut plan, before, yes);
+    os_live_merge(mut plan, before, no, OS_LIVE_EMPTY);
+}
+
+fn os_live_loop_uses(plan: mut OsLiveCollector, regions: read IrRegions) -> unit access(
+    read,
+    IrGraph
+) {
+    os_live_copy(mut plan, OS_LIVE_USES, OS_LIVE_EMPTY);
+    os_live_copy(mut plan, OS_LIVE_DEFS, OS_LIVE_EMPTY);
+    var blocks: IrBlocks = ir_blocks(read regions);
+    var root: IrNode = ir_last(read blocks);
+    var cursor: IrCursor = ir_visit(read root);
+    while ir_more(read cursor) {
+        var op: IrNode = ir_current(read cursor);
+        os_live_inputs(mut plan, read op, OS_LIVE_USES);
+        var local: usize = os_live_definition(read plan, read op);
+        os_live_mark(mut plan, OS_LIVE_DEFS, local, true);
+        ir_advance(mut cursor);
+    }
+}
+
+fn os_live_while(plan: mut OsLiveCollector, node: read IrNode, before: usize, after: usize) -> unit access(
+    read,
+    IrGraph
+) {
+    var region: IrRegions = ir_regions(read node);
+    var next: usize = after;
+    if (os_live_exits(read plan, read node) & RS_NEXT) == 0u32 {
+        next = OS_LIVE_EMPTY;
+    }
+    os_live_copy(mut plan, before, next);
+    os_live_inputs(mut plan, read node, before);
+    os_live_loop_uses(mut plan, read region);
+    os_live_merge(mut plan, before, OS_LIVE_USES, OS_LIVE_DEFS);
+    var loop: OsLiveLoop = make OsLiveLoop {
+        header: before,
+        exit: next
+    };
+    os_live_sequence(mut plan, read region, before, loop);
+}
+
+fn os_live_statement(
+    plan: mut OsLiveCollector,
+    node: read IrNode,
+    after: usize,
+    loop: OsLiveLoop
+) -> usize access(read, IrGraph) {
+    var kind: u32 = os_live_kind(read plan, read node);
+    if kind == CRUST_S_BLOCK {
+        var body: IrRegions = ir_regions(read node);
+        return os_live_sequence(mut plan, read body, after, loop);
+    }
+    var before: usize = os_live_index_of(read plan, read node) + OS_LIVE_BASE;
+    if kind == CRUST_S_WHILE {
+        os_live_while(mut plan, read node, before, after);
+        return before;
+    }
+    if kind == CRUST_S_IF {
+        os_live_branch(mut plan, read node, before, after, loop);
+    } else {
+        var exits: u32 = os_live_exits(read plan, read node);
+        if exits == RS_BREAK || exits == RS_CONTINUE {
+            if loop.header == OS_LIVE_EMPTY {
+                os_live_bad_jump(mut plan, read node);
+            }
+            if exits == RS_BREAK {
+                return loop.exit;
+            }
+            return loop.header;
+        }
+        if (exits & RS_NEXT) != 0u32 {
+            os_live_copy(mut plan, before, after);
+        }
+        var local: usize = os_live_definition(read plan, read node);
+        os_live_mark(mut plan, before, local, false);
+    }
+    os_live_inputs(mut plan, read node, before);
+    return before;
+}
+
+fn os_live_visit(
+    plan: mut OsLiveCollector,
+    node: read IrNode,
+    after: usize,
+    loop: OsLiveLoop
+) -> usize access(read, IrGraph) {
+    if !os_live_enter(mut plan, read node) {
+        return OS_LIVE_EMPTY;
+    }
+    var before: usize = os_live_statement(mut plan, read node, after, loop);
+    os_live_leave(mut plan, read node, before, after);
+    return before;
 }

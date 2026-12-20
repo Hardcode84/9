@@ -1,9 +1,0 @@
-// SPDX-License-Identifier: Apache-2.0
-
-fn os_live_names(check: *OsCheck, root: *IrOp) -> unit {
-    var op: *IrOp = root;
-    while op != null(*IrOp) && !os_failed(check) {
-        os_live_register(check, rs_source(op));
-        op = ir_next_inside(root, op);
-    }
-}

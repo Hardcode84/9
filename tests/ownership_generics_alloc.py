@@ -9,7 +9,6 @@ from pathlib import Path
 
 from host import WINDOWS, host_sources, sanitizer_compiler, sanitizer_environment, sanitizer_flags
 from host import run as host_run
-from prepare import sources
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -21,7 +20,6 @@ def main():
     parser.add_argument("--amalgamation", type=int, choices=(0, 1), default=1)
     args = parser.parse_args()
     args.build = args.build.resolve()
-    stage_sources = sources(args.build, "union/ownership/sources.crs")
     environment = sanitizer_environment()
 
     def run(command):
@@ -42,14 +40,11 @@ def main():
         symbols = work / "stage.rsp"
         run(
             [
-                args.build / "crust-c",
-                "--emit",
-                "--symbols",
-                symbols,
-                "-o",
+                args.build / "crust",
+                ROOT / "stages/build/emit.crs",
+                ROOT / "tests/ownership_generics_alloc-package.crs",
                 generated,
-                *stage_sources,
-                ROOT / "tests/ownership_generics_alloc.crs",
+                symbols,
             ]
         )
         flags = ["-std=c99", "-pedantic-errors", *sanitizer_flags()]

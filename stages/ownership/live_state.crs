@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// The state and arena remain live throughout both passes. Only facts and stamps change.
+domain OsLifetime(OsScan, OsSlots, OsHeld, OsLender, OsPayload, OsAlternatives);
+record OsScan {
+    check: *OsCheck;
+    state: *OsState;
+    bits: *u64;
+    location: *CrustLoc;
+}
+opaque;
+record OsSlots {
+    scope: *OsScope;
+    slot: *OsSlot;
+}
+opaque scoped;
+record OsHeld {
+    value: *OsValue;
+}
+opaque scoped;
+record OsLender {
+    loan: *OsLoan;
+}
+opaque scoped;
+record OsPayload {
+    object: *OsObject;
+}
+opaque scoped;
+record OsAlternatives {
+    choice: *OsChoice;
+}
+opaque scoped;
+
+fn os_live_end(check: *OsCheck, state: *OsState, bits: *u64, location: *CrustLoc) -> unit {
+    if check -> liveness == null(*OsLivePlan) || check -> loans == null(*OsLoan) || os_failed(
+        check
+    ) {
+        return;
+    }
+    check -> liveness -> stamp = check -> liveness -> stamp + 1usize;
+    domain OsLifetime {
+        edit OsLifetime {
+            var scan: OsScan = make OsScan {
+                check: check,
+                state: state,
+                bits: bits,
+                location: location
+            };
+            os_live_expire(mut scan);
+        }
+    }
+}
+
+fn os_scan_failed(scan: read OsScan) -> bool access(read, OsLifetime) {
+    return os_failed(scan.check);
+}
+fn os_scan_leave(scan: mut OsScan) -> unit access(edit, OsLifetime) {
+    scan.check -> depth = scan.check -> depth - 1usize;
+}
+
+fn os_scan_seek(slots: *OsSlots) -> unit {
+    while slots -> slot == null(*OsSlot) && slots -> scope != null(*OsScope) {
+        slots -> slot = slots -> scope -> locals;
+        slots -> scope = slots -> scope -> parent;
+    }
+}
+fn os_scan_locals(scan: read OsScan) -> OsSlots access(read, OsLifetime) {
+    var slots: OsSlots = make OsSlots {
+        scope: scan.state -> scope,
+        slot: null(*OsSlot)
+    };
+    os_scan_seek(&slots);
+    return move slots;
+}
+fn os_scan_fields(scan: read OsScan, payload: read OsPayload) -> OsSlots access(read, OsLifetime) {
+    if payload.object == null(*OsObject) {
+        trap;
+    }
+    return make OsSlots {
+        scope: null(*OsScope),
+        slot: os_fields(scan.state, payload.object)
+    };
+}
+fn os_scan_more(slots: read OsSlots) -> bool access(read, OsLifetime) {
+    return slots.slot != null(*OsSlot);
+}
+fn os_scan_advance(slots: mut OsSlots) -> unit access(read, OsLifetime) {
+    if slots.slot == null(*OsSlot) {
+        trap;
+    }
+    slots.slot = slots.slot -> next;
+    os_scan_seek(&slots);
+}
+fn os_scan_slot(slots: read OsSlots) -> *OsSlot access(read, OsLifetime) {
+    if slots.slot == null(*OsSlot) {
+        trap;
+    }
+    return slots.slot;
+}
+fn os_scan_bound(scan: read OsScan, slots: read OsSlots) -> OsHeld access(read, OsLifetime) {
+    return make OsHeld {
+        value: os_bound(scan.state, os_scan_slot(read slots))
+    };
+}
+fn os_scan_arg(slots: read OsSlots) -> bool access(read, OsLifetime) {
+    return os_scan_slot(read slots) -> argument;
+}
+fn os_scan_index(slots: read OsSlots) -> usize access(read, OsLifetime) {
+    return os_scan_slot(read slots) -> live_index;
+}
+fn os_scan_word(scan: read OsScan, index: usize) -> u64 access(read, OsLifetime) {
+    if index >= scan.check -> liveness -> words {
+        trap;
+    }
+    return scan.bits[index];
+}
+fn os_scan_deferred(slots: read OsSlots) -> usize access(read, OsLifetime) {
+    var deferred: *OsDeferred = os_scan_slot(read slots) -> deferred;
+    if deferred == null(*OsDeferred) {
+        return 0usize;
+    }
+    return deferred -> count;
+}
+fn os_scan_capture(slots: read OsSlots, index: usize) -> OsHeld access(read, OsLifetime) {
+    var deferred: *OsDeferred = os_scan_slot(read slots) -> deferred;
+    if deferred == null(*OsDeferred) || index >= deferred -> count {
+        trap;
+    }
+    return make OsHeld {
+        value: deferred -> arguments[index]
+    };
+}
+fn os_scan_present(held: read OsHeld) -> bool access(read, OsLifetime) {
+    return held.value != null(*OsValue);
+}
+fn os_scan_value(held: read OsHeld) -> *OsValue access(read, OsLifetime) {
+    if held.value == null(*OsValue) {
+        trap;
+    }
+    return held.value;
+}
+fn os_scan_pointer(held: read OsHeld) -> bool access(read, OsLifetime) {
+    return os_scan_value(read held) -> pointer;
+}
+fn os_scan_view(scan: read OsScan, held: read OsHeld) -> bool access(read, OsLifetime) {
+    return os_borrowed(scan.check, os_scan_value(read held) -> syntax);
+}
+fn os_scan_loan(held: read OsHeld) -> OsLender access(read, OsLifetime) {
+    return make OsLender {
+        loan: os_scan_value(read held) -> loan
+    };
+}
+fn os_scan_payload(held: read OsHeld) -> OsPayload access(read, OsLifetime) {
+    return make OsPayload {
+        object: os_scan_value(read held) -> object
+    };
+}
+
+fn os_scan_has_loan(lender: read OsLender) -> bool access(read, OsLifetime) {
+    return lender.loan != null(*OsLoan);
+}
+fn os_scan_loan_marked(scan: read OsScan, lender: read OsLender) -> bool access(read, OsLifetime) {
+    return lender.loan != null(*OsLoan) && lender.loan -> live_stamp == scan.check -> liveness -> stamp;
+}
+fn os_scan_mark_loan(scan: mut OsScan, lender: read OsLender) -> bool access(edit, OsLifetime) {
+    if lender.loan == null(*OsLoan) {
+        trap;
+    }
+    if !os_enter(scan.check, &scan.check -> function -> declaration -> loc) {
+        return false;
+    }
+    lender.loan -> live_stamp = scan.check -> liveness -> stamp;
+    return true;
+}
+fn os_scan_parent(lender: read OsLender) -> OsLender access(read, OsLifetime) {
+    if lender.loan == null(*OsLoan) {
+        trap;
+    }
+    return make OsLender {
+        loan: lender.loan -> parent
+    };
+}
+fn os_scan_via(lender: read OsLender) -> OsLender access(read, OsLifetime) {
+    if lender.loan == null(*OsLoan) {
+        trap;
+    }
+    return make OsLender {
+        loan: lender.loan -> via
+    };
+}
+fn os_scan_storage(lender: read OsLender) -> OsPayload access(read, OsLifetime) {
+    if lender.loan == null(*OsLoan) {
+        trap;
+    }
+    return make OsPayload {
+        object: lender.loan -> object
+    };
+}
+fn os_scan_choices(lender: read OsLender) -> OsAlternatives access(read, OsLifetime) {
+    if lender.loan == null(*OsLoan) {
+        trap;
+    }
+    var selection: *OsSelection = lender.loan -> selection;
+    var first: *OsChoice = null(*OsChoice);
+    if selection != null(*OsSelection) {
+        first = selection -> sources;
+    }
+    return make OsAlternatives {
+        choice: first
+    };
+}
+fn os_scan_has_choice(choices: read OsAlternatives) -> bool access(read, OsLifetime) {
+    return choices.choice != null(*OsChoice);
+}
+fn os_scan_next_choice(choices: mut OsAlternatives) -> OsLender access(read, OsLifetime) {
+    if choices.choice == null(*OsChoice) {
+        trap;
+    }
+    var loan: *OsLoan = choices.choice -> value -> loan;
+    choices.choice = choices.choice -> next;
+    return make OsLender {
+        loan: loan
+    };
+}
+
+fn os_scan_stored_view(scan: read OsScan, payload: read OsPayload) -> bool access(
+    read,
+    OsLifetime
+) {
+    return payload.object != null(*OsObject) && os_view_mode(
+        scan.check,
+        payload.object -> syntax
+    ) >= rs_kind(scan.check -> stage -> resources, RS_READ);
+}
+fn os_scan_marked(scan: read OsScan, payload: read OsPayload) -> bool access(read, OsLifetime) {
+    return payload.object != null(*OsObject) && payload.object -> live_stamp == scan.check -> liveness -> stamp;
+}
+fn os_scan_enter(scan: mut OsScan, payload: read OsPayload) -> bool access(edit, OsLifetime) {
+    if payload.object == null(*OsObject) {
+        trap;
+    }
+    return os_enter(scan.check, &payload.object -> syntax -> loc);
+}
+fn os_scan_mark(scan: mut OsScan, payload: read OsPayload) -> unit access(edit, OsLifetime) {
+    if payload.object == null(*OsObject) {
+        trap;
+    }
+    payload.object -> live_stamp = scan.check -> liveness -> stamp;
+}
+fn os_scan_slot_view(scan: read OsScan, slots: read OsSlots) -> bool access(read, OsLifetime) {
+    return os_borrowed(scan.check, os_scan_slot(read slots) -> syntax);
+}
+fn os_scan_owns(slots: read OsSlots) -> bool access(read, OsLifetime) {
+    return os_scan_slot(read slots) -> owns;
+}
+fn os_scan_resource(scan: read OsScan, slots: read OsSlots) -> bool access(read, OsLifetime) {
+    return rs_owns(scan.check -> stage -> resources, os_scan_slot(read slots) -> syntax);
+}
+fn os_scan_record(scan: read OsScan, slots: read OsSlots) -> bool access(read, OsLifetime) {
+    return os_view_mode(scan.check, os_scan_slot(read slots) -> syntax) >= rs_kind(
+        scan.check -> stage -> resources,
+        RS_READ
+    );
+}
+fn os_scan_initialized(scan: read OsScan, held: read OsHeld) -> bool access(read, OsLifetime) {
+    return os_initialized(scan.check, scan.state, os_scan_value(read held) -> object);
+}
+fn os_scan_release(scan: mut OsScan, held: read OsHeld) -> unit access(edit, OsLifetime) {
+    os_loan_end(scan.check, scan.state, os_scan_value(read held));
+}
+fn os_scan_expire(scan: mut OsScan, held: read OsHeld) -> unit access(edit, OsLifetime) {
+    os_expire_owned(
+        scan.check,
+        scan.state,
+        os_scan_value(read held) -> object,
+        scan.location
+    );
+}
+fn os_scan_clear(scan: mut OsScan, slots: read OsSlots) -> unit access(edit, OsLifetime) {
+    os_set(
+        scan.check,
+        scan.state,
+        os_scan_slot(read slots) as *u8,
+        null(*OsValue),
+        0u32
+    );
+}

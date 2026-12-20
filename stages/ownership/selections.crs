@@ -96,17 +96,6 @@ fn os_selection_conflict(
     return conflict;
 }
 
-fn os_selection_live(check: *OsCheck, state: *OsState, selection: *OsSelection) -> unit {
-    if selection == null(*OsSelection) {
-        return;
-    }
-    var source: *OsChoice = (*selection).sources;
-    while source != null(*OsChoice) && !os_failed(check) {
-        os_live_loan(check, state, (*(*source).value).loan);
-        source = (*source).next;
-    }
-}
-
 fn os_selection_end(check: *OsCheck, state: *OsState, loan: *OsLoan) -> unit {
     if (*loan).selection == null(*OsSelection) {
         return;

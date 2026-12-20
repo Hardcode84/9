@@ -2,30 +2,162 @@
 
 record OsLiveCollector {
     check: *OsCheck;
+    body: *IrBody;
 }
 opaque;
 
-fn os_live_names(check: *OsCheck, root: *IrOp) -> unit {
+fn os_live_prepare(check: *OsCheck, root: *IrOp) -> unit {
+    check -> liveness = os_alloc(check, sizeof(OsLivePlan), alignof(OsLivePlan)) as *OsLivePlan;
+    if check -> liveness == null(*OsLivePlan) {
+        return;
+    }
     domain IrGraph {
         read IrGraph {
             var node: IrNode = make IrNode {
                 op: root
             };
             var collector: OsLiveCollector = make OsLiveCollector {
-                check: check
+                check: check,
+                body: root -> body
             };
-            os_live_collect(mut collector, read node);
+            os_live_analyze(mut collector, read node);
         }
     }
 }
 
-fn os_live_record(collector: mut OsLiveCollector, cursor: read IrCursor) -> bool access(
+fn os_live_op(plan: read OsLiveCollector, node: read IrNode) -> *IrOp access(read, IrGraph) {
+    if node.op == null(*IrOp) || node.op -> body != plan.body {
+        trap;
+    }
+    return node.op;
+}
+
+fn os_live_register_node(plan: mut OsLiveCollector, node: read IrNode) -> unit access(
     read,
     IrGraph
 ) {
-    if cursor.current == null(*IrOp) {
+    os_live_register(plan.check, rs_source(os_live_op(read plan, read node)));
+}
+
+// Resolve both source operands once per statement before the backward walk.
+fn os_live_effects(plan: mut OsLiveCollector, node: read IrNode) -> unit access(read, IrGraph) {
+    var op: *IrOp = os_live_op(read plan, read node);
+    var statement: *CrustStmt = rs_source(op);
+    var point: *OsLivePoint = os_live_point(plan.check, op);
+    if statement -> kind == CRUST_S_VAR {
+        point -> definition = os_live_index(plan.check, statement -> name);
+    }
+    os_live_expression(plan.check, statement -> expr, point);
+    os_live_expression(plan.check, statement -> value, point);
+}
+
+fn os_live_allocate(plan: mut OsLiveCollector, root: read IrNode, extra: usize) -> bool access(
+    read,
+    IrGraph
+) {
+    var check: *OsCheck = plan.check;
+    var table: *OsLivePlan = check -> liveness;
+    if table -> names.count == 0usize {
+        check -> liveness = null(*OsLivePlan);
+        return false;
+    }
+    table -> words = (table -> names.count - 1usize) / 64usize + 1usize;
+    var count: usize = plan.body -> count;
+    if extra > ~0usize / sizeof(u64) / table -> words || count > ~0usize / sizeof(u64) / table -> words - extra {
+        os_error(
+            check,
+            &rs_source(os_live_op(read plan, read root)) -> loc,
+            "liveness table size overflow"
+        );
+        return false;
+    }
+    table -> rows = count + extra;
+    table -> points = os_alloc(check, count * sizeof(OsLivePoint), alignof(OsLivePoint)) as *OsLivePoint;
+    table -> bits = os_alloc(
+        check,
+        table -> rows * table -> words * sizeof(u64),
+        alignof(u64)
+    ) as *u64;
+    return !os_failed(check);
+}
+
+fn os_live_failed(plan: read OsLiveCollector) -> bool {
+    return os_failed(plan.check);
+}
+fn os_live_words(plan: read OsLiveCollector) -> usize {
+    return plan.check -> liveness -> words;
+}
+fn os_live_row(table: *OsLivePlan, row: usize) -> *u64 {
+    if row >= table -> rows {
         trap;
     }
-    os_live_register(collector.check, rs_source(cursor.current));
-    return !os_failed(collector.check);
+    return table -> bits + (row * table -> words) as isize;
+}
+
+fn os_live_load(plan: read OsLiveCollector, row: usize, index: usize) -> u64 {
+    var table: *OsLivePlan = plan.check -> liveness;
+    if index >= table -> words {
+        trap;
+    }
+    return os_live_row(table, row)[index];
+}
+fn os_live_store(plan: mut OsLiveCollector, row: usize, index: usize, value: u64) -> unit {
+    var table: *OsLivePlan = plan.check -> liveness;
+    if index >= table -> words {
+        trap;
+    }
+    os_live_row(table, row)[index] = value;
+}
+fn os_live_inputs(plan: mut OsLiveCollector, node: read IrNode, row: usize) -> unit access(
+    read,
+    IrGraph
+) {
+    var info: *OsLivePoint = os_live_point(plan.check, os_live_op(read plan, read node));
+    var bits: *u64 = os_live_row(plan.check -> liveness, row);
+    var use: *OsLiveUse = info -> uses;
+    while use != null(*OsLiveUse) {
+        var index: usize = use -> index - 1usize;
+        var word: usize = index / 64usize;
+        bits[word] = bits[word] | (1u64 << ((index % 64usize) as u64));
+        use = use -> next;
+    }
+}
+fn os_live_definition(plan: read OsLiveCollector, node: read IrNode) -> usize access(
+    read,
+    IrGraph
+) {
+    return os_live_point(plan.check, os_live_op(read plan, read node)) -> definition;
+}
+fn os_live_index_of(plan: read OsLiveCollector, node: read IrNode) -> usize access(read, IrGraph) {
+    return os_live_op(read plan, read node) -> index;
+}
+fn os_live_kind(plan: read OsLiveCollector, node: read IrNode) -> u32 access(read, IrGraph) {
+    var kind: u32 = rs_source(os_live_op(read plan, read node)) -> kind;
+    if rs_is_block(plan.check -> stage -> resources, kind) {
+        return CRUST_S_BLOCK;
+    }
+    return kind;
+}
+fn os_live_exits(plan: read OsLiveCollector, node: read IrNode) -> u32 access(read, IrGraph) {
+    return rs_transfer_info(os_live_op(read plan, read node)) -> exits;
+}
+fn os_live_enter(plan: mut OsLiveCollector, node: read IrNode) -> bool access(read, IrGraph) {
+    return os_enter(plan.check, &rs_source(os_live_op(read plan, read node)) -> loc);
+}
+fn os_live_leave(plan: mut OsLiveCollector, node: read IrNode, before: usize, after: usize) -> unit access(
+    read,
+    IrGraph
+) {
+    var table: *OsLivePlan = plan.check -> liveness;
+    var point: *OsLivePoint = os_live_point(plan.check, os_live_op(read plan, read node));
+    point -> before = os_live_row(table, before);
+    point -> after = os_live_row(table, after);
+    plan.check -> depth = plan.check -> depth - 1usize;
+}
+fn os_live_bad_jump(plan: mut OsLiveCollector, node: read IrNode) -> unit access(read, IrGraph) {
+    os_error(
+        plan.check,
+        &rs_source(os_live_op(read plan, read node)) -> loc,
+        "loop exit outside a loop"
+    );
 }

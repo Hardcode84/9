@@ -142,6 +142,7 @@ record OsSlot {
     original: *OsSlot;
     deferred: *OsDeferred;
     loan: *OsLoan;
+    live_index: usize;
     owns: bool;
     authority: bool;
     argument: bool;
@@ -243,14 +244,18 @@ record OsLoop {
 record OsLivePlan {
     names: CrustMap;
     points: *OsLivePoint;
+    bits: *u64;
+    rows: usize;
     words: usize;
     stamp: usize;
 }
-record OsLivePoint {
-    before: *u64;
-    after: *u64;
+record OsLiveUse {
+    next: *OsLiveUse;
+    index: usize;
 }
-record OsLiveLoop {
+record OsLivePoint {
+    uses: *OsLiveUse;
+    definition: usize;
     before: *u64;
     after: *u64;
 }

@@ -5,7 +5,8 @@
 The [first implementation](../../lib/ir/README.md) shares statement exits
 between resource lowering, liveness, and ownership. Expressions stay in
 the source tree. The [bootstrap](../../stages/conditional/README.md#bootstrap-the-compiler)
-checks the transfer rules and the liveness traversal. The remaining
+checks the transfer rules, backward liveness analysis, and loan expiration.
+The stage still trusts the graph and ownership state accessors. The remaining
 sections specify the design and the criteria for wider use.
 The [ownership contract](../ownership-model.md) applies.
 

@@ -60,6 +60,24 @@ fn stage_source_option(stage: *StagePackage, source: *CrustSource, option: *u8) 
     return cache_add(stage -> root -> context, &stage -> options, captured);
 }
 
+// Apply the option to the specified source even if another manifest captured it first.
+fn stage_source_with_option(stage: *StagePackage, path: *u8, option: *u8) -> bool {
+    var source: *CrustSource = stage_capture_source(stage, path, &stage -> sources);
+    return source != null(*CrustSource) && stage_source_option(stage, source, option);
+}
+
+// Apply the option only to sources added since the saved count.
+fn stage_sources_since(stage: *StagePackage, first: usize, option: *u8) -> bool {
+    var index: usize = first;
+    while index < stage -> sources.count {
+        if !stage_source_option(stage, stage -> sources.items[index], option) {
+            return false;
+        }
+        index = index + 1usize;
+    }
+    return true;
+}
+
 // Select a toolchain factory exported by the selected compiler package.
 fn stage_toolchain(stage: *StagePackage, entry: *u8) -> bool {
     if stage -> compiler == null(*u8) {

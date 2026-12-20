@@ -63,7 +63,17 @@ Use a fresh `IrGraph` domain for each body. For independent storage, call
 scope to release the initialized context. A stage that already owns a
 compilation context can lend its body for one access scope.
 
-Use `ir_visit`, `ir_more`, and `ir_advance` under read access.
+Under read access, start a preorder walk with `ir_visit(root)`. While
+`ir_more` is true, use `ir_current` to get the node. Call `ir_advance` to
+go to the next node in the subtree.
+
+For a reverse walk through a block, get the regions with `ir_regions`.
+Use `ir_has_region` before `ir_blocks` and `ir_has_block` before `ir_last`.
+Use `ir_next_region` and `ir_next_block` to advance each cursor.
+An empty block gives an absent node. While `ir_present` is true,
+call `ir_previous` to move the node to its predecessor in the same block.
+Advancing an absent region, block, or node traps.
+
 Use `ir_substitute` under edit access after the stage permits replacement
 at every use. The provider rejects a replacement from another body.
 Handles expire at the end of the access scope. Destruction requires

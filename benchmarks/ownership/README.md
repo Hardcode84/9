@@ -92,13 +92,9 @@ The commands below use the default optimization and debug flags.
 ```sh
 cc -std=c99 -pedantic-errors -Wall -Wextra -Werror -Iinclude -O2 \
     -c benchmarks/ownership/counts.c -o build/ownership-counts.o
-build/crust-c -o build/ownership-flow \
-    $(python3 tests/prepare.py --build build --sources ownership/package.crs) \
-    tests/ownership_input.crs benchmarks/ownership/driver.crs \
-    --cflag -O2 --cflag -g --ldflag build/ownership-clock.o \
-    --ldflag build/ownership-counts.o --ldflag build/libcrust0.a \
-    --ldflag build/libcrust0_host.a \
-    --ldflag -Wl,--wrap=crust_try_alloc,--wrap=crust_map_get,--wrap=ownership_clock_ns
+python3 tests/prepare.py --build build --output build/ownership-flow \
+    --compile-package benchmarks/ownership/driver-package.crs --cflags='-O2 -g' \
+    --ldflags='build/ownership-clock.o build/ownership-counts.o build/libcrust0.a build/libcrust0_host.a -Wl,--wrap=crust_try_alloc,--wrap=crust_map_get,--wrap=ownership_clock_ns'
 build/ownership-flow flow examples/ownership-basics/last-use.crs
 build/ownership-flow flow trusted examples/intrusive/links.crs examples/intrusive/program.crs
 ```

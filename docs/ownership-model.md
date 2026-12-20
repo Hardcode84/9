@@ -35,6 +35,14 @@ with a constant true condition and no break cannot reach that use.
 Parameters retain their declared loan contracts. Resource cleanup keeps
 its scope order.
 
+The stage records local uses and definitions once per statement. It walks
+the [statement graph](../lib/ir/README.md) in reverse order within each
+block. At a statement boundary, it keeps loans that live values and
+deferred calls require. It follows parent loans and stored views before
+it ends any loan. The [bootstrap](../stages/conditional/README.md#bootstrap-the-compiler)
+checks these decisions. It trusts the accessors for the graph, local
+values, and loans.
+
 Direct fields of an ordinary record can be borrowed separately. A loan of the
 whole record covers all its fields. Moving, replacing, or destroying a record
 requires every conflicting field loan to have ended.

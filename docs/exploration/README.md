@@ -23,6 +23,7 @@ architecture. Use the [language specification](../crust0-spec.md) and
 | [Native host-stage experiment](source-stages.md) | The removed native host-block launcher and its measured preparation cost |
 | [Source-order compilation study](source-order-compilation.md) | Action boundaries, execution choices, and the experiment that led to the current runner |
 | [Resource stage design](resource-metastage.md) | Ownership and cleanup design, implementation evidence, and the separate intrusive observer requirement |
+| [Structured IR and ownership bootstrap](structured-ir.md) | Proposed library for nested regions, stage-defined control flow, checked graph edits, and compiler self-compilation |
 | [Syntax highlighting](syntax-highlighting.md) | Reader token probe, stage-owned classifications, HTML output, and VS Code interfaces |
 
 The [benchmark guide](../../benchmarks/README.md) lists the maintained tools.

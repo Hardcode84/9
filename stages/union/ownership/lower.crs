@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record OuLower {
+    reader: CrustReader;
+    seen: CrustMap;
+    resources: *RsStage;
+    sum: *OuUnion;
+    application: *CrustTypeSyntax;
+    temporary: *CrustName;
+}
+
+fn ou_name(reader: *CrustReader, prefix: *u8, first: u64, second: u64) -> *CrustName {
+    var text: *u8 = gs_number_name((*reader).context, prefix, first, second);
+    if text == null(*u8) {
+        rr_allocation_failed(reader);
+        return null(*CrustName);
+    }
+    var name: *CrustName = crust_try_intern((*reader).context, text, gs_length(text));
+    if name == null(*CrustName) {
+        rr_allocation_failed(reader);
+    }
+    return name;
+}
+
+fn ou_call(lower: *OuLower, prefix: *u8, index: usize, arg: *CrustExpr) -> *CrustExpr {
+    var reader: *CrustReader = &(*lower).reader;
+    var offset: usize = (*reader).token.offset;
+    var call: *CrustExpr = rr_new_expr(reader, CRUST_E_CALL, offset);
+    var callee: *CrustExpr = rr_new_expr(reader, CRUST_E_NAME, offset);
+    if (*reader).failed {
+        return null(*CrustExpr);
+    }
+    (*callee).name = ou_name(reader, prefix, (*(*lower).sum).index, index as u64);
+    (*call).left = callee;
+    if (*(*lower).application).param_count != 0usize {
+        var syntax: *CrustTypeSyntax = rr_new_type(reader, CRUST_T_NAME, offset);
+        if syntax == null(*CrustTypeSyntax) {
+            return null(*CrustExpr);
+        }
+        * syntax = *(*lower).application;
+        (*syntax).name = (*callee).name;
+        (*callee).syntax_type = syntax;
+    }
+    if arg != null(*CrustExpr) {
+        (*call).args = rr_alloc(reader, sizeof(*CrustExpr), alignof(*CrustExpr)) as **CrustExpr;
+        if (*reader).failed {
+            return null(*CrustExpr);
+        }
+        (*call).args[0usize] = arg;
+        (*call).arg_count = 1usize;
+    }
+    return call;
+}
+
+fn ou_construct(lower: *OuLower, op: *OuOperation) -> unit {
+    var stmt: *CrustStmt = (*op).statement;
+    var field: *CrustField = crust_map_get(
+        &(*(*lower).sum).variants,
+        (*op).variant as usize
+    ) as *CrustField;
+    if field == null(*CrustField) {
+        rr_error(
+            &(*lower).reader,
+            (*stmt).loc.offset,
+            "unknown owned union variant"
+        );
+        return;
+    }
+    if ((*(*field).syntax_type).kind == CRUST_T_UNIT) != (
+        (*stmt).value == null(*CrustExpr)
+    ) {
+        rr_error(
+            &(*lower).reader,
+            (*stmt).loc.offset,
+            "construction payload does not match variant"
+        );
+        return;
+    }
+    (*stmt).kind = CRUST_S_ASSIGN;
+    (*stmt).value = ou_call(lower, "__ou_make_", (*field).index, (*stmt).value);
+}
+
+fn ou_borrow(lower: *OuLower, mode: u32) -> *CrustExpr {
+    var reader: *CrustReader = &(*lower).reader;
+    var name: *CrustExpr = rr_new_expr(reader, CRUST_E_NAME, (*reader).token.offset);
+    var borrow: *CrustExpr = rr_new_expr(
+        reader,
+        rs_kind((*lower).resources, mode),
+        (*reader).token.offset
+    );
+    if (*reader).failed {
+        return null(*CrustExpr);
+    }
+    (*name).name = (*lower).temporary;
+    (*borrow).left = name;
+    return borrow;
+}
+
+fn ou_binding_type(lower: *OuLower, syntax: *CrustTypeSyntax) -> *CrustTypeSyntax {
+    var index: usize = 0usize;
+    var params: *GpParameters = (*(*lower).sum).parameters;
+    while index < (*(*lower).application).param_count {
+        if (*syntax).name == (*params).names[index] {
+            return (*(*lower).application).params[index];
+        }
+        index = index + 1usize;
+    }
+    return syntax;
+}
+
+fn ou_arm(lower: *OuLower, arm: *OuArm) -> *CrustField {
+    var reader: *CrustReader = &(*lower).reader;
+    var offset: usize = (*(*arm).block).loc.offset;
+    (*reader).token.offset = offset;
+    var field: *CrustField = crust_map_get(
+        &(*(*lower).sum).variants,
+        (*arm).name as usize
+    ) as *CrustField;
+    if field == null(*CrustField) {
+        rr_error(reader, offset, "unknown owned union variant");
+        return null(*CrustField);
+    }
+    if crust_map_get(&(*lower).seen, field as usize) != null(*u8) {
+        rr_error(reader, offset, "duplicate owned union arm");
+        return null(*CrustField);
+    }
+    if !crust_try_map_set(
+        (*reader).context,
+        &(*lower).seen,
+        field as usize,
+        arm as *u8
+    ) {
+        rr_allocation_failed(reader);
+        return null(*CrustField);
+    }
+    if (*arm).binding != null(*CrustName) {
+        if (*(*field).syntax_type).kind == CRUST_T_UNIT {
+            rr_error(reader, offset, "unit variant has no payload to bind");
+            return null(*CrustField);
+        }
+        var bind: *CrustStmt = rr_new_stmt(reader, CRUST_S_VAR, offset);
+        if bind == null(*CrustStmt) {
+            return null(*CrustField);
+        }
+        (*bind).name = (*arm).binding;
+        (*bind).syntax_type = ou_binding_type(lower, (*field).syntax_type);
+        (*bind).value = ou_call(
+            lower,
+            "__ou_take_",
+            (*field).index,
+            ou_borrow(lower, RS_MUT)
+        );
+        (*bind).next = (*(*arm).block).body;
+        (*(*arm).block).body = bind;
+    }
+    return field;
+}
+
+fn ou_condition(lower: *OuLower, field: *CrustField) -> *CrustExpr {
+    var reader: *CrustReader = &(*lower).reader;
+    var offset: usize = (*reader).token.offset;
+    var test: *CrustExpr = rr_new_expr(reader, CRUST_E_BINARY, offset);
+    var tag: *CrustExpr = rr_new_expr(reader, CRUST_E_INTEGER, offset);
+    if (*reader).failed {
+        return null(*CrustExpr);
+    }
+    (*test).op = CRUST_OP_EQ;
+    (*test).left = ou_call(lower, "__ou_tag_", 0usize, ou_borrow(lower, RS_READ));
+    (*test).right = tag;
+    (*tag).integer = (*field).index as u64 + 1u64;
+    (*tag).literal_type = CRUST_T_U32;
+    return test;
+}
+
+fn ou_match(lower: *OuLower, op: *OuOperation, serial: u64) -> unit {
+    var reader: *CrustReader = &(*lower).reader;
+    var stmt: *CrustStmt = (*op).statement;
+    var tmp: *CrustStmt = rr_new_stmt(reader, CRUST_S_VAR, (*stmt).loc.offset);
+    if tmp == null(*CrustStmt) {
+        return;
+    }
+    var branch: *CrustStmt = (*stmt).body;
+    (*tmp).next = branch;
+    (*stmt).body = tmp;
+    (*tmp).value = (*stmt).value;
+    (*stmt).value = null(*CrustExpr);
+    (*tmp).syntax_type = (*lower).application;
+    (*lower).temporary = ou_name(reader, "$match_", serial, 0u64);
+    (*tmp).name = (*lower).temporary;
+    var arm: *OuArm = (*op).arms;
+    while arm != null(*OuArm) &&!(*reader).failed {
+        var field: *CrustField = ou_arm(lower, arm);
+        if (*reader).failed {
+            return;
+        }
+        if (*arm).next != null(*OuArm) {
+            (*branch).expr = ou_condition(lower, field);
+            branch = (*branch).otherwise;
+        }
+        arm = (*arm).next;
+    }
+    if (*lower).seen.count != (*(*lower).sum).variants.count {
+        rr_error(reader, (*stmt).loc.offset, "owned match must cover every variant");
+    }
+}
+
+fn ou_lower(program: *OgProgram, stage: *OuStage, op: *OuOperation, serial: u64) -> bool {
+    var lower: OuLower = uninit;
+    var loc: CrustLoc = (*(*op).statement).loc;
+    if !rr_init(
+        &lower.reader,
+        &(*program).generics.syntax,
+        loc.source,
+        loc.offset,
+        loc.offset,
+        null(*CrustReaderHooks)
+    ) {
+        return false;
+    }
+    lower.resources = &(*program).parsed_resources;
+    lower.application = (*op).application;
+    lower.sum = crust_map_get(&(*stage).unions, (*lower.application).name as usize) as *OuUnion;
+    if lower.sum == null(*OuUnion) {
+        rr_error(&lower.reader, loc.offset, "expected an owned union declaration");
+        return false;
+    }
+    var count: usize = 0usize;
+    if (*lower.sum).parameters != null(*GpParameters) {
+        count = (*(*lower.sum).parameters).count;
+    }
+    if count != (*lower.application).param_count {
+        rr_error(&lower.reader, loc.offset, "wrong number of owned union arguments");
+        return false;
+    }
+    if (*op).variant != null(*CrustName) {
+        ou_construct(&lower, op);
+    } else {
+        lower.seen = make CrustMap {
+            entries: null(*CrustMapEntry),
+            count: 0usize,
+            capacity: 0usize
+        };
+        ou_match(&lower, op, serial);
+    }
+    return !lower.reader.failed;
+}

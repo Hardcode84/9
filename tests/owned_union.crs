@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn emit(c: i32) -> i32 foreign(scalar) = "putchar";
+resource Token {
+    id: i32;
+}
+drop finish;
+fn finish(x: mut Token) -> unit {
+    emit(x.id);
+}
+union Choice {
+    Some: Token;
+    Number: i32;
+    None: unit;
+}
+union Result!(T, E) {
+    Ok: T;
+    Err: E;
+}
+
+fn wrap!(T, E)(value: T) -> Result!(T, E) {
+    var result: Result!(T, E) = uninit;
+    construct Result!(T, E).Ok(result, move value);
+    return move result;
+}
+fn flip!(T, E)(value: Result!(T, E)) -> Result!(E, T) {
+    var output: Result!(E, T) = uninit;
+    match Result!(T, E)(move value) {
+        Err(e) {
+            construct Result!(E, T).Ok(output, move e);
+            return move output;
+        }
+        Ok(t) {
+            construct Result!(E, T).Err(output, move t);
+            return move output;
+        }
+    }
+}
+fn consume(x: Choice) -> unit {
+    match Choice(move x) {
+        Number(n) {
+            emit(n);
+        }
+        None {}
+        Some(t) {
+            return;
+        }
+    }
+}
+fn main(argc: i32, argv: **u8) -> i32 {
+    var a: Choice = uninit;
+    construct Choice.Some(
+        a,
+        make Token {
+            id: 65i32
+        }
+    );
+    consume(move a);
+    construct Choice.Number(a, 66i32);
+    consume(move a);
+    construct Choice.None(a);
+    consume(move a);
+    var r: Result!(Token, i32) = wrap!(Token, i32)(
+        make Token {
+            id: 67i32
+        }
+    );
+    var q: Result!(i32, Token) = flip!(Token, i32)(move r);
+    match Result!(i32, Token)(move q) {
+        Err {}
+        Ok {
+            trap;
+        }
+    }
+    var nested: Result!(Result!(Token, i32), Token) = wrap!(Result!(Token, i32), Token)(
+        wrap!(Token, i32)(
+            make Token {
+                id: 68i32
+            }
+        )
+    );
+    match Result!(Result!(Token, i32), Token)(move nested) {
+        Ok(inner) {
+            match Result!(Token, i32)(move inner) {
+                Ok(t) {
+                    drop t;
+                }
+                Err {
+                    trap;
+                }
+            }
+        }
+        Err {
+            trap;
+        }
+    }
+    var last: Result!(Token, Token) = uninit;
+    construct Result!(Token, Token).Err(
+        last,
+        make Token {
+            id: 69i32
+        }
+    );
+    drop last;
+    return 0i32;
+}

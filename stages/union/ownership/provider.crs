@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Only interned identifiers and scalar keywords can enter the trusted source.
+fn ou_payload(out: *CBuffer, field: *CrustField) -> unit {
+    var syntax: *CrustTypeSyntax = (*field).syntax_type;
+    if (*syntax).kind == CRUST_T_NAME {
+        c_buffer_text(out, (*(*syntax).name).text);
+        return;
+    }
+    var keywords: [*u8; 13] = make [*u8; 13] {
+        "i8",
+        "u8",
+        "i16",
+        "u16",
+        "i32",
+        "u32",
+        "i64",
+        "u64",
+        "isize",
+        "usize",
+        "f32",
+        "bool",
+        "unit"
+    };
+    c_buffer_text(out, keywords[(*syntax).kind as usize]);
+}
+
+fn ou_parameters(out: *CBuffer, sum: *OuUnion) -> unit {
+    var params: *GpParameters = (*sum).parameters;
+    if params == null(*GpParameters) {
+        return;
+    }
+    c_buffer_text(out, "!(");
+    var index: usize = 0usize;
+    while index < (*params).count {
+        if index != 0usize {
+            c_buffer_text(out, ",");
+        }
+        c_buffer_text(out, (*(*params).names[index]).text);
+        index = index + 1usize;
+    }
+    c_buffer_text(out, ")");
+}
+
+fn ou_type(out: *CBuffer, sum: *OuUnion) -> unit {
+    c_buffer_text(out, (*(*(*sum).declaration).name).text);
+    ou_parameters(out, sum);
+}
+
+fn ou_helper(out: *CBuffer, sum: *OuUnion, prefix: *u8, index: usize) -> unit {
+    c_buffer_text(out, prefix);
+    c_buffer_number(out, (*sum).index);
+    c_buffer_text(out, "_");
+    c_buffer_number(out, index as u64);
+    ou_parameters(out, sum);
+}
+
+fn ou_tag(out: *CBuffer, field: *CrustField) -> unit {
+    c_buffer_number(out, (*field).index as u64 + 1u64);
+    c_buffer_text(out, "u32");
+}
+
+fn ou_record(out: *CBuffer, sum: *OuUnion) -> unit {
+    c_buffer_text(out, "resource ");
+    ou_type(out, sum);
+    c_buffer_text(out, "{__ou_tag:u32;");
+    var field: *CrustField = (*(*sum).declaration).fields;
+    while field != null(*CrustField) {
+        if (*(*field).syntax_type).kind != CRUST_T_UNIT {
+            c_buffer_text(out, (*(*field).name).text);
+            c_buffer_text(out, ":__ou_slot!(");
+            ou_payload(out, field);
+            c_buffer_text(out, ");");
+        }
+        field = (*field).next;
+    }
+    c_buffer_text(out, "} opaque manual drop ");
+    ou_helper(out, sum, "__ou_drop_", 0usize);
+    c_buffer_text(out, ";\nfn ");
+    ou_helper(out, sum, "__ou_init_", 0usize);
+    c_buffer_text(out, "(__ou_p:*");
+    ou_type(out, sum);
+    c_buffer_text(out, ")->unit initializes(__ou_p){__ou_p->__ou_tag=0u32;}\nfn ");
+    ou_helper(out, sum, "__ou_tag_", 0usize);
+    c_buffer_text(out, "(__ou_r:read ");
+    ou_type(out, sum);
+    c_buffer_text(out, ")->u32{return __ou_r.__ou_tag;}\n");
+}
+
+fn ou_address(out: *CBuffer, field: *CrustField) -> unit {
+    c_buffer_text(out, "var __ou_p:*");
+    ou_payload(out, field);
+    c_buffer_text(out, "=&__ou_r.");
+    c_buffer_text(out, (*(*field).name).text);
+    c_buffer_text(out, ".value;");
+}
+
+fn ou_destructor(out: *CBuffer, sum: *OuUnion) -> unit {
+    c_buffer_text(out, "fn ");
+    ou_helper(out, sum, "__ou_drop_", 0usize);
+    c_buffer_text(out, "(__ou_r:mut ");
+    ou_type(out, sum);
+    c_buffer_text(out, ")->unit{");
+    var field: *CrustField = (*(*sum).declaration).fields;
+    while field != null(*CrustField) {
+        if (*(*field).syntax_type).kind != CRUST_T_UNIT {
+            c_buffer_text(out, "if __ou_r.__ou_tag==");
+            ou_tag(out, field);
+            c_buffer_text(out, "{");
+            ou_address(out, field);
+            c_buffer_text(out, "drop *__ou_p;}");
+        }
+        field = (*field).next;
+    }
+    c_buffer_text(out, "}\n");
+}
+
+fn ou_constructor(out: *CBuffer, sum: *OuUnion, field: *CrustField) -> unit {
+    var payload: bool = (*(*field).syntax_type).kind != CRUST_T_UNIT;
+    c_buffer_text(out, "fn ");
+    ou_helper(out, sum, "__ou_make_", (*field).index);
+    c_buffer_text(out, "(");
+    if payload {
+        c_buffer_text(out, "__ou_v:");
+        ou_payload(out, field);
+    }
+    c_buffer_text(out, ")->");
+    ou_type(out, sum);
+    c_buffer_text(out, "{var __ou_r:");
+    ou_type(out, sum);
+    c_buffer_text(out, "=uninit;");
+    ou_helper(out, sum, "__ou_init_", 0usize);
+    c_buffer_text(out, "(&__ou_r);");
+    if payload {
+        ou_address(out, field);
+        c_buffer_text(out, "*__ou_p=move __ou_v;");
+    }
+    c_buffer_text(out, "__ou_r.__ou_tag=");
+    ou_tag(out, field);
+    c_buffer_text(out, ";return move __ou_r;}\n");
+    if payload {
+        c_buffer_text(out, "fn ");
+        ou_helper(out, sum, "__ou_take_", (*field).index);
+        c_buffer_text(out, "(__ou_r:mut ");
+        ou_type(out, sum);
+        c_buffer_text(out, ")->");
+        ou_payload(out, field);
+        c_buffer_text(out, "{__ou_r.__ou_tag=0u32;");
+        ou_address(out, field);
+        c_buffer_text(out, "return move *__ou_p;}\n");
+    }
+}
+
+fn ou_provider(program: *OgProgram, sum: *OuUnion) -> bool {
+    var buffers: CStage = uninit;
+    c_stage_init(&buffers, &(*program).generics.syntax);
+    var out: *CBuffer = &buffers.header;
+    // The slot parameter enforces closed ownership even for concrete variants.
+    c_buffer_text(out, "record __ou_slot!(__ou_T){value:__ou_T;}\n");
+    while sum != null(*OuUnion) {
+        ou_record(out, sum);
+        ou_destructor(out, sum);
+        var field: *CrustField = (*(*sum).declaration).fields;
+        while field != null(*CrustField) {
+            ou_constructor(out, sum, field);
+            field = (*field).next;
+        }
+        sum = (*sum).next;
+    }
+    var source: CrustSource = make CrustSource {
+        path: "<owned union storage>",
+        bytes: c_buffer_end(out),
+        size: (*out).size,
+        identity: (*program).generics.namespace
+    };
+    var ok: bool = source.bytes != null(*u8) && og_read(program, &source, true);
+    c_stage_destroy(&buffers);
+    return ok && og_driver_namespace(program);
+}

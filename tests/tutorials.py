@@ -34,6 +34,7 @@ CASES = (
     ("generics/ownership", "generics-ownership", b"HFBFOK\n"),
     ("composition", "composition", b"!B"),
     ("union", "union", b"union: OK\n"),
+    ("owned-result", "owned-result", b"FF"),
 )
 
 

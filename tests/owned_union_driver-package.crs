@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
+stage_include(stage, "../stages/union/ownership/sources.crs");
+stage_source(stage, "owned_union_driver.crs");
+stage_export(stage, "main");

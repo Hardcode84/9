@@ -134,6 +134,24 @@ fn og_read_range(
     end: usize,
     trusted: bool
 ) -> bool {
+    return og_read_extended(
+        program,
+        source,
+        begin,
+        end,
+        trusted,
+        null(*CrustReaderHooks)
+    );
+}
+
+fn og_read_extended(
+    program: *OgProgram,
+    source: *CrustSource,
+    begin: usize,
+    end: usize,
+    trusted: bool,
+    extension: *CrustReaderHooks
+) -> bool {
     var hooks: CrustReaderHooks = make CrustReaderHooks {
         next: null(*CrustReaderHooks),
         function_end: null(fn(*CrustReader, *CrustDecl, *u8) -> bool),
@@ -143,7 +161,21 @@ fn og_read_range(
         prefix: og_read_prefix,
         type_syntax: og_read_type
     };
-    if !gp_read_range_with_hooks(&(*program).generics, source, begin, end, &hooks) {
+    var first: *CrustReaderHooks = &hooks;
+    var outer: CrustReaderHooks = uninit;
+    if extension != null(*CrustReaderHooks) {
+        outer = *extension;
+        outer.next = &hooks;
+        first = &outer;
+    }
+    var parsed: bool = gp_read_range_with_hooks(
+        &(*program).generics,
+        source,
+        begin,
+        end,
+        first
+    );
+    if !parsed {
         return false;
     }
     if (*program).parsed_resources.failed {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Use the ownership and generics reader productions. Root actions remain data.
+// Read ownership, generics, and owned unions. Root actions remain data.
 fn ccn_ownership_action(
     context: *CrustContext,
     source: *CrustSource,
@@ -19,8 +19,12 @@ fn ccn_ownership_action(
         prefix: og_read_prefix,
         type_syntax: og_read_type
     };
+    var owned: OuStage = uninit;
+    var extension: OgExtension = uninit;
+    ou_extension(&owned, &extension);
+    extension.hooks.next = &hooks;
     var reader: CrustReader = uninit;
-    if !rr_init(&reader, context, source, begin, end, &hooks) {
+    if !rr_init(&reader, context, source, begin, end, &extension.hooks) {
         return false;
     }
     * action = make CrustAction {
@@ -31,7 +35,10 @@ fn ccn_ownership_action(
     if reader.token.kind == RR_EOF {
         return true;
     }
-    action -> declaration = og_read_declaration(&reader, user);
+    action -> declaration = ou_declaration(&reader, &owned as *u8);
+    if action -> declaration == null(*CrustDecl) && !reader.failed {
+        action -> declaration = og_read_declaration(&reader, user);
+    }
     if action -> declaration == null(*CrustDecl) && !reader.failed {
         if reader.token.kind == RR_CONST {
             action -> declaration = rr_standard_declaration(&reader);

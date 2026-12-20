@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+
+stage_include(stage, "../../generics/ownership/sources.crs");
+stage_source(stage, "read.crs");
+stage_source(stage, "provider.crs");
+stage_source(stage, "lower.crs");
+stage_source(stage, "program.crs");

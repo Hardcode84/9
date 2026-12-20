@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: Apache-2.0
+
+resource File {
+    handle: i32;
+}
+owns(handle = -1i32) drop file_drop;
+extern fn acquire_fd(fd: i32) -> i32 foreign(acquire File.handle) = "dup";
+extern fn close_fd(fd: i32) -> i32 foreign(move fd: File.handle) = "close";
+extern fn put(c: i32) -> i32 foreign(scalar) = "putchar";
+
+fn file_drop(file: mut File) -> unit {
+    if file.handle != -1i32 {
+        var status: i32 = close_fd(move file.handle);
+        if status != 0i32 {
+            trap;
+        }
+        put(70i32);
+    }
+}
+
+union Result!(T, E) {
+    Ok: T;
+    Err: E;
+}
+
+fn open_file(fd: i32) -> Result!(File, i32) {
+    var raw: i32 = acquire_fd(fd);
+    var file: File = make File {
+        handle: move raw
+    };
+    var result: Result!(File, i32) = uninit;
+    if file.handle == -1i32 {
+        construct Result!(File, i32).Err(result, 1i32);
+        return move result;
+    }
+    construct Result!(File, i32).Ok(result, move file);
+    return move result;
+}
+
+fn use_file(result: Result!(File, i32)) -> i32 {
+    match Result!(File, i32)(move result) {
+        Ok(file) {
+            if file.handle == -1i32 {
+                trap;
+            }
+            return 0i32;
+        }
+        Err(code) {
+            return code;
+        }
+    }
+}
+fn main(argc: i32, argv: **u8) -> i32 {
+    if use_file(open_file(-1i32)) != 1i32 {
+        trap;
+    }
+    var result: Result!(File, i32) = open_file(1i32);
+    drop result;
+    result = open_file(1i32);
+    return use_file(move result);
+}

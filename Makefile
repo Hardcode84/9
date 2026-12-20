@@ -171,16 +171,20 @@ GENERIC_OWNERSHIP = $(or $(shell python3 tests/prepare.py --build $(BUILD) --sou
 $(BUILD)/crust-ownership-generics-test$(EXE): tests/ownership_generics_driver-package.crs test-tools
 	python3 tests/prepare.py --build $(BUILD) --compile-package tests/ownership_generics_driver-package.crs --output $@ --cflags='$(CFLAGS)' --ldflags='$(BUILD)/libcrust0.a $(BUILD)/libcrust0_host.a $(HOST_LIBS) $(LDFLAGS)'
 
+$(BUILD)/crust-owned-union-test$(EXE): tests/owned_union_driver-package.crs test-tools
+	python3 tests/prepare.py --build $(BUILD) --compile-package tests/owned_union_driver-package.crs --output $@ --cflags='$(CFLAGS)' --ldflags='$(BUILD)/libcrust0.a $(BUILD)/libcrust0_host.a $(HOST_LIBS) $(LDFLAGS)'
+
 .PHONY: test-tools check-ownership-generics
 
 $(BUILD)/crust-ownership-generics-clone$(EXE): tests/ownership_generics_clone-package.crs test-tools
 	python3 tests/prepare.py --build $(BUILD) --compile-package tests/ownership_generics_clone-package.crs --output $@ --cflags='$(CFLAGS)' --ldflags='$(BUILD)/libcrust0.a $(BUILD)/libcrust0_host.a $(HOST_LIBS) $(LDFLAGS)'
 
-check-ownership-generics: all test-tools $(BUILD)/crust-ownership-generics-test$(EXE) $(BUILD)/crust-ownership-generics-clone$(EXE)
+check-ownership-generics: all test-tools $(BUILD)/crust-ownership-generics-test$(EXE) $(BUILD)/crust-ownership-generics-clone$(EXE) $(BUILD)/crust-owned-union-test$(EXE)
+	python3 tests/owned_union.py --build $(BUILD)
 	$(BUILD)/crust-ownership-generics-clone$(EXE)
 	python3 tests/ownership_generics.py --build $(BUILD) --sanitize
 	python3 tests/generics_ownership_imports.py --build $(BUILD) --cc '$(CC)' --cflags='$(CFLAGS)' --ldflags='$(LDFLAGS)'
-	python3 tests/ownership_generics_alloc.py --build $(BUILD) --amalgamation $(AMALGAMATION) --sources $(GENERIC_OWNERSHIP)
+	python3 tests/ownership_generics_alloc.py --build $(BUILD) --amalgamation $(AMALGAMATION)
 
 .PHONY: test-tools check-generics
 

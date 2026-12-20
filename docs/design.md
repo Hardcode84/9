@@ -310,14 +310,16 @@ The supplied semantic combinations are bounded to these entries:
 | Overloads with resources | [Overload resource adapter](../stages/overload/resource_program.crs): `ov_prepare` through resource query providers, `rs_prepare`, resource emission | `make check-overload` |
 | Overloads with ownership and resources | [Composition example](../examples/composition/README.md): `ov_prepare` through ownership and resource providers, `os_lower`, `os_verify`, resource emission | `make check-overload` |
 | Generics with ownership and resources | [Generic ownership adapter](../stages/generics/ownership/README.md): check abstract definitions, specialize syntax and contracts, lower concrete resources, validate arguments and ownership, resource emission | `make check-ownership-generics` |
+| Owned unions with generics, ownership, and resources | [Owned union adapter](../stages/union/ownership/README.md) resolves variants, creates a trusted storage provider, and passes checked clients to the generic ownership adapter | `make check-ownership-generics` |
 
 Standalone generics, overloads, and tagged unions have their own entry points.
 The generic ownership adapter derives closed-value and indirect parameter
 contracts from declaration signatures. See its argument rules in the linked guide.
-Generics with overloads, unions with generics, and unions with ownership have
-no supplied adapter. Combining all three also has no supplied adapter. In
-particular, union payload copies and replacement have no checked resource
-transfer or cleanup contract. Use the listed combinations for checked programs.
+The owned union adapter requires a move or a fresh value for a match.
+It rejects replacement of a live owner. The standalone union stage keeps its
+raw copy and replacement rules. Use separate compilation inputs for overloads
+and generic or owned union code. The supplied adapters have no combined
+overload selection and generic specialization pass.
 
 An adapter must meet these requirements:
 

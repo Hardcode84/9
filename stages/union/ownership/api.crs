@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Include stages/c/api.crs for BackendOptions.
+// Require an empty initialized context and source bytes live through context destruction.
+// Check owned unions and generic ownership, then run the selected backend output mode.
+extern fn owned_union_program(
+    request: *CrustBuild,
+    emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
+) -> i32 = "owned_union_program";

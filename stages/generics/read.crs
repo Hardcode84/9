@@ -131,13 +131,9 @@ fn gp_reader_parameter_list(
     return rr_expect(reader, 41u32, "expected ')'");
 }
 
-fn gp_reader_parameters(
-    reader: *CrustReader,
-    program: *GsProgram,
-    declaration: *CrustDecl
-) -> bool {
+fn gp_reader_parameters(reader: *CrustReader, declaration: *CrustDecl) -> *GpParameters {
     if !rr_take(reader, 33u32) {
-        return!(*reader).failed;
+        return null(*GpParameters);
     }
     if (*declaration).kind == CRUST_D_EXTERN {
         rr_error(
@@ -145,10 +141,10 @@ fn gp_reader_parameters(
             (*declaration).loc.offset,
             "extern functions cannot have generic parameters"
         );
-        return false;
+        return null(*GpParameters);
     }
     if !rr_expect(reader, 40u32, "expected '(' after '!'") {
-        return false;
+        return null(*GpParameters);
     }
     if (*reader).token.kind == 41u32 {
         rr_error(
@@ -156,7 +152,7 @@ fn gp_reader_parameters(
             (*reader).token.offset,
             "generic declaration requires a type parameter"
         );
-        return false;
+        return null(*GpParameters);
     }
     var parameters: *GpParameters = rr_alloc(
         reader,
@@ -168,18 +164,9 @@ fn gp_reader_parameters(
         declaration,
         parameters
     ) {
-        return false;
+        return null(*GpParameters);
     }
-    if !crust_try_map_set(
-        (*reader).context,
-        &(*program).parameters,
-        declaration as usize,
-        parameters as *u8
-    ) {
-        rr_allocation_failed(reader);
-        return false;
-    }
-    return true;
+    return parameters;
 }
 
 // Read the declaration kind, name, and optional generic parameter list.
@@ -200,7 +187,17 @@ fn gp_reader_header(reader: *CrustReader, program: *GsProgram) -> *CrustDecl {
         return null(*CrustDecl);
     }
     (*declaration).name = rr_name(reader);
-    if (*reader).failed || !gp_reader_parameters(reader, program, declaration) {
+    var parameters: *GpParameters = gp_reader_parameters(reader, declaration);
+    if (*reader).failed {
+        return null(*CrustDecl);
+    }
+    if parameters != null(*GpParameters) && !crust_try_map_set(
+        (*reader).context,
+        &(*program).parameters,
+        declaration as usize,
+        parameters as *u8
+    ) {
+        rr_allocation_failed(reader);
         return null(*CrustDecl);
     }
     return declaration;

@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record OuUnion {
+    variants: CrustMap;
+    declaration: *CrustDecl;
+    parameters: *GpParameters;
+    next: *OuUnion;
+    index: u64;
+}
+
+record OuArm {
+    name: *CrustName;
+    binding: *CrustName;
+    block: *CrustStmt;
+    next: *OuArm;
+}
+
+record OuOperation {
+    statement: *CrustStmt;
+    application: *CrustTypeSyntax;
+    variant: *CrustName;
+    arms: *OuArm;
+    next: *OuOperation;
+}
+
+record OuStage {
+    unions: CrustMap;
+    definitions: *OuUnion;
+    operations: *OuOperation;
+}
+
+fn ou_variant(reader: *CrustReader, sum: *OuUnion, field: *CrustField) -> bool {
+    var syntax: *CrustTypeSyntax = (*field).syntax_type;
+    if (*syntax).kind > CRUST_T_UNIT && (
+        (*syntax).kind != CRUST_T_NAME || (*syntax).param_count != 0usize
+    ) {
+        rr_error(
+            reader,
+            (*syntax).loc.offset,
+            "owned variant requires a scalar, unit, record name or type parameter"
+        );
+        return false;
+    }
+    if crust_map_get(&(*sum).variants, (*field).name as usize) != null(*u8) {
+        rr_error(reader, (*field).loc.offset, "duplicate union variant");
+        return false;
+    }
+    if !crust_try_map_set(
+        (*reader).context,
+        &(*sum).variants,
+        (*field).name as usize,
+        field as *u8
+    ) {
+        rr_allocation_failed(reader);
+        return false;
+    }
+    return true;
+}
+
+fn ou_declaration(reader: *CrustReader, user: *u8) -> *CrustDecl {
+    if !rr_is_name(reader, "union") {
+        return null(*CrustDecl);
+    }
+    var stage: *OuStage = user as *OuStage;
+    var decl: *CrustDecl = rr_new_decl(reader, CRUST_D_RECORD, (*reader).token.offset);
+    if decl == null(*CrustDecl) || !rr_next(reader) {
+        return null(*CrustDecl);
+    }
+    (*decl).name = rr_name(reader);
+    var parameters: *GpParameters = gp_reader_parameters(reader, decl);
+    if (*reader).failed || rr_record_body(reader, decl) == null(*CrustDecl) {
+        return null(*CrustDecl);
+    }
+    if crust_map_get(&(*stage).unions, (*decl).name as usize) != null(*u8) {
+        rr_error(reader, (*decl).loc.offset, "duplicate owned union");
+        return null(*CrustDecl);
+    }
+    if (*decl).field_count > 4294967295usize {
+        rr_error(reader, (*decl).loc.offset, "too many owned variants");
+        return null(*CrustDecl);
+    }
+    var sum: *OuUnion = rr_alloc(reader, sizeof(OuUnion), alignof(OuUnion)) as *OuUnion;
+    if sum == null(*OuUnion) {
+        return null(*CrustDecl);
+    }
+    (*sum).declaration = decl;
+    (*sum).parameters = parameters;
+    (*sum).index = (*stage).unions.count as u64;
+    (*sum).next = (*stage).definitions;
+    (*stage).definitions = sum;
+    var field: *CrustField = (*decl).fields;
+    while field != null(*CrustField) {
+        if !ou_variant(reader, sum, field) {
+            return null(*CrustDecl);
+        }
+        field = (*field).next;
+    }
+    if !crust_try_map_set(
+        (*reader).context,
+        &(*stage).unions,
+        (*decl).name as usize,
+        sum as *u8
+    ) {
+        rr_allocation_failed(reader);
+        return null(*CrustDecl);
+    }
+    return decl;
+}
+
+fn ou_read_construct(reader: *CrustReader, op: *OuOperation) -> bool {
+    if !rr_expect(reader, 46u32, "expected '.' after construct type") {
+        return false;
+    }
+    (*op).variant = rr_name(reader);
+    if !rr_expect(reader, 40u32, "expected '('") {
+        return false;
+    }
+    (*(*op).statement).expr = rr_expression(reader);
+    if rr_take(reader, 44u32) {
+        (*(*op).statement).value = rr_expression(reader);
+    }
+    return rr_expect(reader, 41u32, "expected ')'") && rr_expect(reader, 59u32, "expected ';'");
+}
+
+// Keep the arm bodies and decisions visible to source tools before type resolution.
+fn ou_branches(reader: *CrustReader, op: *OuOperation) -> bool {
+    var arm: *OuArm = (*op).arms;
+    var tail: **CrustStmt = &(*(*op).statement).body;
+    while arm != null(*OuArm) {
+        if (*arm).next == null(*OuArm) {
+            *tail = (*arm).block;
+            return true;
+        }
+        var branch: *CrustStmt = rr_new_stmt(
+            reader,
+            CRUST_S_IF,
+            (*(*arm).block).loc.offset
+        );
+        if branch == null(*CrustStmt) {
+            return false;
+        }
+        (*branch).body = (*arm).block;
+        *tail = branch;
+        tail = &(*branch).otherwise;
+        arm = (*arm).next;
+    }
+    rr_error(
+        reader,
+        (*(*op).statement).loc.offset,
+        "owned match must cover every variant"
+    );
+    return false;
+}
+
+fn ou_read_match(reader: *CrustReader, op: *OuOperation) -> bool {
+    if !rr_expect(reader, 40u32, "expected '('") {
+        return false;
+    }
+    (*(*op).statement).value = rr_expression(reader);
+    if !rr_expect(reader, 41u32, "expected ')'") || !rr_expect(reader, 123u32, "expected '{'") {
+        return false;
+    }
+    var tail: **OuArm = &(*op).arms;
+    while (*reader).token.kind != 125u32 &&!(*reader).failed {
+        var arm: *OuArm = rr_alloc(reader, sizeof(OuArm), alignof(OuArm)) as *OuArm;
+        if arm == null(*OuArm) {
+            return false;
+        }
+        (*arm).name = rr_name(reader);
+        if rr_take(reader, 40u32) {
+            (*arm).binding = rr_name(reader);
+            if !rr_expect(reader, 41u32, "expected ')'") {
+                return false;
+            }
+        }
+        (*arm).block = rr_block(reader);
+        *tail = arm;
+        tail = &(*arm).next;
+    }
+    return rr_expect(reader, 125u32, "expected '}'") && ou_branches(reader, op);
+}
+
+fn ou_statement(reader: *CrustReader, user: *u8) -> *CrustStmt {
+    var construct: bool = rr_is_name(reader, "construct");
+    if !construct && !rr_is_name(reader, "match") {
+        return null(*CrustStmt);
+    }
+    var stage: *OuStage = user as *OuStage;
+    var op: *OuOperation = rr_alloc(reader, sizeof(OuOperation), alignof(OuOperation)) as *OuOperation;
+    if op == null(*OuOperation) {
+        return null(*CrustStmt);
+    }
+    (*op).statement = rr_new_stmt(reader, CRUST_S_BLOCK, (*reader).token.offset);
+    if (*reader).failed || !rr_next(reader) {
+        return null(*CrustStmt);
+    }
+    (*op).application = gp_reader_type(reader, user);
+    if (*op).application == null(*CrustTypeSyntax) {
+        rr_error(reader, (*reader).token.offset, "expected an owned union type");
+        return null(*CrustStmt);
+    }
+    if construct {
+        if !ou_read_construct(reader, op) {
+            return null(*CrustStmt);
+        }
+    } else {
+        if !ou_read_match(reader, op) {
+            return null(*CrustStmt);
+        }
+    }
+    (*op).next = (*stage).operations;
+    (*stage).operations = op;
+    return (*op).statement;
+}

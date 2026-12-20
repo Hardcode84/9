@@ -19,11 +19,9 @@ def main():
     parser.add_argument("--build", type=Path, default=ROOT / "build")
     parser.add_argument("--cc", default=sanitizer_compiler())
     parser.add_argument("--amalgamation", type=int, choices=(0, 1), default=1)
-    parser.add_argument("--sources", nargs="+")
     args = parser.parse_args()
     args.build = args.build.resolve()
-    if args.sources is None:
-        args.sources = sources(args.build, "generics/ownership/package.crs")
+    stage_sources = sources(args.build, "union/ownership/package.crs")
     environment = sanitizer_environment()
 
     def run(command):
@@ -50,7 +48,7 @@ def main():
                 symbols,
                 "-o",
                 generated,
-                *args.sources,
+                *stage_sources,
                 ROOT / "tests/ownership_generics_alloc.crs",
             ]
         )

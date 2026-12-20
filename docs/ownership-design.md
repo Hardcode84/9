@@ -176,8 +176,8 @@ generation number is needed.
 A trusted container consists of opaque types, exported contracts, and their
 implementation. The compilation program explicitly selects that implementation
 as trusted. An implementation annotation or an imported artifact cannot grant
-itself that status. The root can select a definition in the same source file;
-the boundary is a compilation policy, not a file boundary.
+itself that status. The root can select individual definitions in a file that
+also contains checked code.
 
 The guarantee assumes that the root selects the checker and the stated trusted
 dependencies. A root that selects only the raw seed provides no such guarantee.
@@ -214,6 +214,31 @@ That operation requires reclamation authority. All ways to invalidate the
 resource must go through it: explicit destruction, scope cleanup, replacement,
 containing-object destruction, and allocation reuse. Clients cannot extract an
 owned allocation and bypass retirement with a raw release call.
+
+### Why trust applies to declarations
+
+Keep trust at declaration scope. If only part of a function needs raw pointer
+access, put that operation in a small helper. Give the helper a contract that
+specifies the required access, ownership transfers, and origins of returned
+views. Let the root trust the helper. The ownership stage checks the caller
+against that contract.
+
+For example, the [union reader](../stages/union/read_checked.crs) keeps the
+loop over variants in `su_checked_union`. The trusted helper
+[`su_reader_variant`](../stages/union/read.crs) allocates a variant and
+links it into the list. The
+[stage package](../stages/union/sources.crs) selects which bodies to trust.
+
+A trusted block would need rules for each exit, including early returns and
+loop exits. The checker would need to know which values remain initialized,
+which loans remain valid, and which cleanup operations must still run.
+At a call, the checker uses the function contract and its local rules to
+track these facts.
+
+Reconsider block-scoped trust only if a production example shows that a
+helper cannot express the required contract or leaves substantially more
+code to trust. Include any new opaque types, accessors, and destructors
+when comparing the two designs.
 
 ### Internal retention
 

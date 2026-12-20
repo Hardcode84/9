@@ -255,6 +255,12 @@ cannot grant trust. Every selected body still passes syntax, type, and resource
 lowering checks. Its pointer algorithm is not checked by the ownership pass.
 All other bodies are checked from their own source and published interfaces.
 
+Trust applies to a whole declaration. To keep the caller checked, isolate
+the operation in a helper and select that helper with `os_trust`. If you
+supply a trusted source to `ownership_program`, the root trusts every
+declaration in that source. Keep checked callers in a separate source. See
+[why trust applies to declarations](ownership-design.md#why-trust-applies-to-declarations).
+
 ```crust
 domain Graph(Node, Owner, Head, Cursor);
 record Node { prev: *Node; next: *Node; value: i64; } opaque;

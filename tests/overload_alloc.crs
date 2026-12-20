@@ -213,21 +213,12 @@ fn oa_read(stage: *OvStage, sources: *CrustSource, count: usize, composed: bool)
     var index: usize = 0usize;
     while index < count && success {
         if composed {
-            var resources: *RsStage = (*(*stage).hooks).user as *RsStage;
-            var source_hooks: CrustReaderHooks = uninit;
-            ov_reader_hooks(&source_hooks, null(*CrustReaderHooks));
-            var reader_hooks: CrustReaderHooks = uninit;
-            rs_reader_hooks(resources, &reader_hooks, &source_hooks);
-            success = rr_read(
-                (*stage).context,
+            success = ov_resource_read(
+                stage,
                 &sources[index],
                 0usize,
-                sources[index].size,
-                &reader_hooks
-            ) != null(*CrustUnit);
-            if !success {
-                (*stage).failed = true;
-            }
+                sources[index].size
+            );
         } else {
             success = ov_read(stage, &sources[index], 0usize, sources[index].size);
         }

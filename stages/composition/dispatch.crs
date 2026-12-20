@@ -1,0 +1,327 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record RcReader {
+    hooks: CrustReaderHooks;
+    providers: **RcProvider;
+    candidates: **RcProvider;
+    count: usize;
+    resolve: fn(*RcInput, **RcProvider, usize) -> *RcProvider;
+}
+
+// Match a complete identifier against a zero-terminated word.
+fn rc_word(input: *RcInput, word: *u8) -> bool {
+    if input -> kind != RR_NAME {
+        return false;
+    }
+    var i: usize = 0usize;
+    while i < input -> length {
+        if word[i] == 0u8 || word[i] != input -> text[i] {
+            return false;
+        }
+        i = i + 1usize;
+    }
+    return word[i] == 0u8;
+}
+
+fn rc_compare(a: *u8, b: *u8) -> i32 {
+    var i: usize = 0usize;
+    while a[i] != 0u8 && a[i] == b[i] {
+        i = i + 1usize;
+    }
+    return (a[i] as i32) - (b[i] as i32);
+}
+
+fn rc_insert(
+    context: *CrustContext,
+    ordered: **RcProvider,
+    index: usize,
+    provider: *RcProvider
+) -> bool {
+    if provider -> name == null(*u8) || provider -> name[0usize] == 0u8 || provider -> hooks == null(
+        *CrustReaderHooks
+    ) || provider -> hooks -> next != null(*CrustReaderHooks) || provider -> matches == null(
+        fn(*RcInput) -> bool
+    ) {
+        crust_set_error(
+            context,
+            null(*CrustSource),
+            0usize,
+            "reader provider requires a name, selector and one hook set"
+        );
+        return false;
+    }
+    while index > 0usize {
+        var previous: *RcProvider = ordered[index - 1usize];
+        var order: i32 = rc_compare(previous -> name, provider -> name);
+        if order == 0i32 {
+            crust_set_error(
+                context,
+                null(*CrustSource),
+                0usize,
+                "duplicate reader provider name"
+            );
+            return false;
+        }
+        if order < 0i32 {
+            break;
+        }
+        ordered[index] = previous;
+        index = index - 1usize;
+    }
+    ordered[index] = provider;
+    return true;
+}
+
+fn rc_error(reader: *CrustReader, offset: usize, message: *u8) -> unit {
+    reader -> failed = true;
+    crust_set_error(reader -> context, reader -> source, offset, message);
+}
+
+fn rc_production_name(production: u32) -> *u8 {
+    if production == RC_DECLARATION {
+        return "declaration";
+    }
+    if production == RC_STATEMENT {
+        return "statement";
+    }
+    if production == RC_TYPE {
+        return "type";
+    }
+    if production == RC_FUNCTION_END {
+        return "function ending";
+    }
+    return "prefix expression";
+}
+
+fn rc_append(message: *u8, at: usize, limit: usize, text: *u8) -> usize {
+    var i: usize = 0usize;
+    while at < limit && text[i] != 0u8 {
+        message[at] = text[i];
+        at = at + 1usize;
+        i = i + 1usize;
+    }
+    return at;
+}
+
+fn rc_ambiguous(
+    reader: *CrustReader,
+    input: *RcInput,
+    candidates: **RcProvider,
+    count: usize
+) -> unit {
+    var message: [u8; 512] = uninit;
+    var limit: usize = sizeof([u8; 512]) - 1usize;
+    var buffer: *u8 = &message[0usize];
+    var at: usize = rc_append(buffer, 0usize, limit, "ambiguous ");
+    at = rc_append(buffer, at, limit, rc_production_name(input -> production));
+    at = rc_append(buffer, at, limit, " from ");
+    var i: usize = 0usize;
+    while i < count && at < limit {
+        if i != 0usize {
+            at = rc_append(buffer, at, limit, ", ");
+        }
+        at = rc_append(buffer, at, limit, candidates[i] -> name);
+        i = i + 1usize;
+    }
+    buffer[at] = 0u8;
+    rc_error(reader, input -> offset, buffer);
+}
+
+fn rc_resolve(reader: *CrustReader, stage: *RcReader, input: *RcInput, count: usize) -> *CrustReaderHooks {
+    if stage -> resolve != null(fn(*RcInput, **RcProvider, usize) -> *RcProvider) {
+        var selected: *RcProvider = stage -> resolve(input, stage -> candidates, count);
+        if selected != null(*RcProvider) {
+            var i: usize = 0usize;
+            while i < count {
+                if selected == stage -> candidates[i] {
+                    return selected -> hooks;
+                }
+                i = i + 1usize;
+            }
+            rc_error(
+                reader,
+                input -> offset,
+                "reader resolver returned a provider outside the matches"
+            );
+            return null(*CrustReaderHooks);
+        }
+    }
+    rc_ambiguous(reader, input, stage -> candidates, count);
+    return null(*CrustReaderHooks);
+}
+
+// Selectors and resolvers must finish before a parser can start a nested production.
+fn rc_select(reader: *CrustReader, user: *u8, production: u32, declaration_kind: u32) -> *CrustReaderHooks {
+    var stage: *RcReader = user as *RcReader;
+    var input: RcInput = make RcInput {
+        text: reader -> token.text,
+        length: reader -> token.length,
+        available: reader -> end - reader -> token.offset,
+        offset: reader -> token.offset,
+        kind: reader -> token.kind,
+        production: production,
+        declaration_kind: declaration_kind
+    };
+    var count: usize = 0usize;
+    var i: usize = 0usize;
+    while i < stage -> count {
+        var provider: *RcProvider = stage -> providers[i];
+        if provider -> matches(&input) {
+            stage -> candidates[count] = provider;
+            count = count + 1usize;
+        }
+        i = i + 1usize;
+    }
+    if count == 0usize {
+        return null(*CrustReaderHooks);
+    }
+    if count == 1usize {
+        return stage -> candidates[0usize] -> hooks;
+    }
+    return rc_resolve(reader, stage, &input, count);
+}
+
+fn rc_declined(reader: *CrustReader, offset: usize) -> unit {
+    if !reader -> failed && reader -> context -> error_count == 0usize {
+        rc_error(reader, offset, "selected reader provider did not parse its production");
+    }
+}
+
+fn rc_declaration(reader: *CrustReader, user: *u8) -> *CrustDecl {
+    var hooks: *CrustReaderHooks = rc_select(reader, user, RC_DECLARATION, 0u32);
+    if hooks == null(*CrustReaderHooks) {
+        return null(*CrustDecl);
+    }
+    var offset: usize = reader -> token.offset;
+    if hooks -> declaration != null(fn(*CrustReader, *u8) -> *CrustDecl) {
+        var result: *CrustDecl = hooks -> declaration(reader, hooks -> user);
+        if result != null(*CrustDecl) {
+            return result;
+        }
+    }
+    rc_declined(reader, offset);
+    return null(*CrustDecl);
+}
+
+fn rc_statement(reader: *CrustReader, user: *u8) -> *CrustStmt {
+    var hooks: *CrustReaderHooks = rc_select(reader, user, RC_STATEMENT, 0u32);
+    if hooks == null(*CrustReaderHooks) {
+        return null(*CrustStmt);
+    }
+    var offset: usize = reader -> token.offset;
+    if hooks -> statement != null(fn(*CrustReader, *u8) -> *CrustStmt) {
+        var result: *CrustStmt = hooks -> statement(reader, hooks -> user);
+        if result != null(*CrustStmt) {
+            return result;
+        }
+    }
+    rc_declined(reader, offset);
+    return null(*CrustStmt);
+}
+
+fn rc_prefix(reader: *CrustReader, user: *u8) -> *CrustExpr {
+    var hooks: *CrustReaderHooks = rc_select(reader, user, RC_PREFIX, 0u32);
+    if hooks == null(*CrustReaderHooks) {
+        return null(*CrustExpr);
+    }
+    var offset: usize = reader -> token.offset;
+    if hooks -> prefix != null(fn(*CrustReader, *u8) -> *CrustExpr) {
+        var result: *CrustExpr = hooks -> prefix(reader, hooks -> user);
+        if result != null(*CrustExpr) {
+            return result;
+        }
+    }
+    rc_declined(reader, offset);
+    return null(*CrustExpr);
+}
+
+fn rc_type_syntax(reader: *CrustReader, user: *u8) -> *CrustTypeSyntax {
+    var hooks: *CrustReaderHooks = rc_select(reader, user, RC_TYPE, 0u32);
+    if hooks == null(*CrustReaderHooks) {
+        return null(*CrustTypeSyntax);
+    }
+    var offset: usize = reader -> token.offset;
+    if hooks -> type_syntax != null(fn(*CrustReader, *u8) -> *CrustTypeSyntax) {
+        var result: *CrustTypeSyntax = hooks -> type_syntax(reader, hooks -> user);
+        if result != null(*CrustTypeSyntax) {
+            return result;
+        }
+    }
+    rc_declined(reader, offset);
+    return null(*CrustTypeSyntax);
+}
+
+fn rc_function_end(reader: *CrustReader, declaration: *CrustDecl, user: *u8) -> bool {
+    var hooks: *CrustReaderHooks = rc_select(
+        reader,
+        user,
+        RC_FUNCTION_END,
+        declaration -> kind
+    );
+    if hooks == null(*CrustReaderHooks) {
+        return false;
+    }
+    var offset: usize = reader -> token.offset;
+    if hooks -> function_end != null(fn(*CrustReader, *CrustDecl, *u8) -> bool) {
+        var result: bool = hooks -> function_end(reader, declaration, hooks -> user);
+        if result {
+            return true;
+        }
+    }
+    rc_declined(reader, offset);
+    return false;
+}
+
+// Return context-owned hooks. Keep the provider array live and unchanged.
+// Selectors and resolvers borrow their inputs for one call. Use one reader at a time.
+fn rc_compose(
+    context: *CrustContext,
+    providers: *RcProvider,
+    count: usize,
+    resolve: fn(*RcInput, **RcProvider, usize) -> *RcProvider
+) -> *CrustReaderHooks {
+    if count == 0usize || providers == null(*RcProvider) {
+        crust_set_error(
+            context,
+            null(*CrustSource),
+            0usize,
+            "reader composition requires providers"
+        );
+        return null(*CrustReaderHooks);
+    }
+    var stage: *RcReader = crust_try_alloc(context, sizeof(RcReader), alignof(RcReader)) as *RcReader;
+    if stage == null(*RcReader) {
+        return null(*CrustReaderHooks);
+    }
+    stage -> providers = crust_try_grow_array(
+        context,
+        null(*u8),
+        0usize,
+        count,
+        sizeof([*RcProvider; 2]),
+        alignof(*RcProvider)
+    ) as **RcProvider;
+    if stage -> providers == null(**RcProvider) {
+        return null(*CrustReaderHooks);
+    }
+    stage -> candidates = &stage -> providers[count];
+    stage -> count = count;
+    stage -> resolve = resolve;
+    var i: usize = 0usize;
+    while i < count {
+        if !rc_insert(context, stage -> providers, i, &providers[i]) {
+            return null(*CrustReaderHooks);
+        }
+        i = i + 1usize;
+    }
+    stage -> hooks = make CrustReaderHooks {
+        next: null(*CrustReaderHooks),
+        function_end: rc_function_end,
+        user: stage as *u8,
+        declaration: rc_declaration,
+        statement: rc_statement,
+        prefix: rc_prefix,
+        type_syntax: rc_type_syntax
+    };
+    return &stage -> hooks;
+}

@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn test_names(input: *RcInput) -> bool {
+    return input -> production == RC_PREFIX && input -> kind == RR_NAME;
+}
+
+fn test_extra(input: *RcInput) -> bool {
+    return input -> production == RC_PREFIX && rc_word(input, "move") && input -> length < input -> available && input -> text[
+        input -> length
+    ] == 40u8;
+}
+
+fn test_unreachable(reader: *CrustReader, user: *u8) -> *CrustExpr {
+    trap;
+}
+
+fn test_choose(input: *RcInput, candidates: **RcProvider, count: usize) -> *RcProvider {
+    if !test_extra(input) || count != 3usize || !c_equal(candidates[0usize] -> name, "extra") || !c_equal(
+        candidates[1usize] -> name,
+        "generics"
+    ) || !c_equal(candidates[2usize] -> name, "resources") {
+        trap;
+    }
+    return candidates[2usize];
+}
+
+fn test_refuse(input: *RcInput, candidates: **RcProvider, count: usize) -> *RcProvider {
+    return null(*RcProvider);
+}
+
+fn test_outside(input: *RcInput, candidates: **RcProvider, count: usize) -> *RcProvider {
+    return candidates[0usize] -> hooks -> user as *RcProvider;
+}
+
+fn test_error(
+    context: *CrustContext,
+    source: *CrustSource,
+    unit_value: *CrustUnit,
+    offset: usize,
+    diagnostic: *u8
+) -> bool {
+    return unit_value == null(*CrustUnit) && context -> units == null(*CrustUnit) && context -> error_count == 1usize && context -> error_loc.source == source && context -> error_loc.offset == offset && c_equal(
+        &context -> error[0usize],
+        diagnostic
+    );
+}
+
+fn test_expression(context: *CrustContext, unit_value: *CrustUnit, resources: *RsStage) -> bool {
+    if unit_value == null(*CrustUnit) || context -> error_count != 0usize {
+        return false;
+    }
+    var expr: *CrustExpr = unit_value -> declarations -> body -> body -> expr;
+    return expr -> kind == CRUST_E_CALL && expr -> arg_count == 2usize && expr -> args[0usize] -> kind == rs_kind(
+        resources,
+        RS_MOVE
+    ) && expr -> args[0usize] -> left -> kind == CRUST_E_GROUP && expr -> args[0usize] -> left -> left -> kind == CRUST_E_NAME && expr -> args[
+        1usize
+    ] -> kind == CRUST_E_INTEGER;
+}
+
+fn test_prefix(
+    reverse: bool,
+    resolve: fn(*RcInput, **RcProvider, usize) -> *RcProvider,
+    diagnostic: *u8
+) -> bool {
+    var program: GsProgram = uninit;
+    gp_init(&program, null(*CrustAllocator), 2u64);
+    var context: *CrustContext = &program.syntax;
+    var resources: RsStage = uninit;
+    rs_init(&resources, context);
+    var hooks: CrustReaderHooks = uninit;
+    rs_reader_hooks(&resources, &hooks, null(*CrustReaderHooks));
+    var names: CrustReaderHooks = make CrustReaderHooks {
+        next: null(*CrustReaderHooks),
+        function_end: null(fn(*CrustReader, *CrustDecl, *u8) -> bool),
+        user: &program as *u8,
+        declaration: null(fn(*CrustReader, *u8) -> *CrustDecl),
+        statement: null(fn(*CrustReader, *u8) -> *CrustStmt),
+        prefix: gp_reader_prefix,
+        type_syntax: null(fn(*CrustReader, *u8) -> *CrustTypeSyntax)
+    };
+    var extra: CrustReaderHooks = names;
+    extra.prefix = test_unreachable;
+    var outside: RcProvider = make RcProvider {
+        name: "outside",
+        hooks: &hooks,
+        matches: rs_matches
+    };
+    extra.user = &outside as *u8;
+    var providers: [RcProvider; 3] = make [RcProvider; 3] {
+        make RcProvider {
+            name: "resources",
+            matches: rs_matches,
+            hooks: &hooks
+        },
+        make RcProvider {
+            name: "generics",
+            matches: test_names,
+            hooks: &names
+        },
+        make RcProvider {
+            name: "extra",
+            matches: test_extra,
+            hooks: &extra
+        }
+    };
+    if reverse {
+        var temp: RcProvider = providers[0usize];
+        providers[0usize] = providers[2usize];
+        providers[2usize] = temp;
+    }
+    var reader: *CrustReaderHooks = rc_compose(
+        context,
+        &providers[0usize],
+        3usize,
+        resolve
+    );
+    if reader == null(*CrustReaderHooks) {
+        gp_destroy(&program);
+        return false;
+    }
+    var text: *u8 = "!!fn f(x:i32)->i32{return foo(move(x),7i32);}!!";
+    var source: CrustSource = make CrustSource {
+        path: "nested",
+        bytes: text,
+        size: c_length(text),
+        identity: 1u64
+    };
+    var parsed: *CrustUnit = rr_read(
+        context,
+        &source,
+        2usize,
+        source.size - 2usize,
+        reader
+    );
+    var ok: bool = false;
+    if diagnostic == null(*u8) {
+        ok = test_expression(context, parsed, &resources);
+    } else {
+        ok = test_error(
+            context,
+            &source,
+            parsed,
+            c_length("!!fn f(x:i32)->i32{return foo("),
+            diagnostic
+        );
+    }
+    if !ok {
+        c_driver_diagnostic(context, source.path);
+    }
+    gp_destroy(&program);
+    return ok;
+}
+
+fn test_resource_syntax(input: *RcInput) -> bool {
+    return input -> kind != RR_FN && rs_matches(input);
+}
+
+fn test_conflict(text: *u8, start: *u8, expected: *u8) -> bool {
+    var context: CrustContext = uninit;
+    crust_context_init(&context, null(*CrustAllocator));
+    var resources: RsStage = uninit;
+    rs_init(&resources, &context);
+    var a: CrustReaderHooks = uninit;
+    var b: CrustReaderHooks = uninit;
+    rs_reader_hooks(&resources, &a, null(*CrustReaderHooks));
+    ov_reader_hooks(&b, null(*CrustReaderHooks));
+    var providers: [RcProvider; 4] = make [RcProvider; 4] {
+        make RcProvider {
+            name: "a",
+            matches: rs_matches,
+            hooks: &a
+        },
+        make RcProvider {
+            name: "b",
+            matches: ov_matches,
+            hooks: &b
+        },
+        make RcProvider {
+            name: "c",
+            matches: test_resource_syntax,
+            hooks: &a
+        },
+        make RcProvider {
+            name: "d",
+            matches: ov_matches,
+            hooks: &b
+        }
+    };
+    var reader: *CrustReaderHooks = rc_compose(
+        &context,
+        &providers[0usize],
+        4usize,
+        null(fn(*RcInput, **RcProvider, usize) -> *RcProvider)
+    );
+    var source: CrustSource = make CrustSource {
+        path: "conflict",
+        bytes: text,
+        size: c_length(text),
+        identity: 1u64
+    };
+    if reader == null(*CrustReaderHooks) {
+        crust_context_destroy(&context);
+        return false;
+    }
+    var parsed: *CrustUnit = rr_read(&context, &source, 0usize, source.size, reader);
+    var ok: bool = test_error(&context, &source, parsed, c_length(start), expected);
+    if !ok {
+        c_driver_diagnostic(&context, source.path);
+    }
+    crust_context_destroy(&context);
+    return ok;
+}
+
+fn test_decline() -> bool {
+    var context: CrustContext = uninit;
+    crust_context_init(&context, null(*CrustAllocator));
+    var resources: RsStage = uninit;
+    rs_init(&resources, &context);
+    var hooks: CrustReaderHooks = uninit;
+    rs_reader_hooks(&resources, &hooks, null(*CrustReaderHooks));
+    var provider: RcProvider = make RcProvider {
+        name: "overbroad",
+        matches: test_names,
+        hooks: &hooks
+    };
+    var reader: *CrustReaderHooks = rc_compose(
+        &context,
+        &provider,
+        1usize,
+        null(fn(*RcInput, **RcProvider, usize) -> *RcProvider)
+    );
+    var text: *u8 = "fn f()->i32{return x;}";
+    var source: CrustSource = make CrustSource {
+        path: "declined",
+        bytes: text,
+        size: c_length(text),
+        identity: 1u64
+    };
+    if reader == null(*CrustReaderHooks) {
+        crust_context_destroy(&context);
+        return false;
+    }
+    var parsed: *CrustUnit = rr_read(&context, &source, 0usize, source.size, reader);
+    var ok: bool = test_error(
+        &context,
+        &source,
+        parsed,
+        c_length("fn f()->i32{return "),
+        "selected reader provider did not parse its production"
+    );
+    if !ok {
+        c_driver_diagnostic(&context, source.path);
+    }
+    crust_context_destroy(&context);
+    return ok;
+}
+
+fn test_invalid(chain: bool) -> bool {
+    var context: CrustContext = uninit;
+    crust_context_init(&context, null(*CrustAllocator));
+    var hooks: CrustReaderHooks = uninit;
+    ov_reader_hooks(&hooks, null(*CrustReaderHooks));
+    if chain {
+        hooks.next = &hooks;
+    }
+    var providers: [RcProvider; 2] = make [RcProvider; 2] {
+        make RcProvider {
+            name: "overloads",
+            matches: ov_matches,
+            hooks: &hooks
+        },
+        make RcProvider {
+            name: "overloads",
+            matches: ov_matches,
+            hooks: &hooks
+        }
+    };
+    var expected: *u8 = "duplicate reader provider name";
+    if chain {
+        providers[1usize].name = "another";
+        expected = "reader provider requires a name, selector and one hook set";
+    }
+    var result: *CrustReaderHooks = rc_compose(
+        &context,
+        &providers[0usize],
+        2usize,
+        null(fn(*RcInput, **RcProvider, usize) -> *RcProvider)
+    );
+    var ok: bool = result == null(*CrustReaderHooks) && context.error_count == 1usize && c_equal(
+        &context.error[0usize],
+        expected
+    );
+    crust_context_destroy(&context);
+    return ok;
+}
+
+fn test_prefix_orders() -> i32 {
+    var ambiguous: *u8 = "ambiguous prefix expression from extra, generics, resources";
+    var index: usize = 0usize;
+    while index < 2usize {
+        var reverse: bool = index != 0usize;
+        if !test_prefix(
+            reverse,
+            null(fn(*RcInput, **RcProvider, usize) -> *RcProvider),
+            ambiguous
+        ) {
+            return 1i32;
+        }
+        if !test_prefix(reverse, test_choose, null(*u8)) {
+            return 2i32;
+        }
+        if !test_prefix(reverse, test_refuse, ambiguous) {
+            return 3i32;
+        }
+        if !test_prefix(
+            reverse,
+            test_outside,
+            "reader resolver returned a provider outside the matches"
+        ) {
+            return 4i32;
+        }
+        index = index + 1usize;
+    }
+    return 0i32;
+}
+
+fn main(argc: i32, argv: **u8) -> i32 {
+    var result: i32 = test_prefix_orders();
+    if result != 0i32 {
+        return result;
+    }
+    if !test_conflict("resource T{x:i32;} drop finish;", "", "ambiguous declaration from a, c") {
+        return 5i32;
+    }
+    if !test_conflict("record T{x:read U;}", "record T{x:", "ambiguous type from a, c") {
+        return 6i32;
+    }
+    if !test_conflict("fn f()->unit{drop x;}", "fn f()->unit{", "ambiguous statement from a, c") {
+        return 7i32;
+    }
+    if !test_conflict("fn f()->unit;", "fn f()->unit", "ambiguous function ending from b, d") {
+        return 8i32;
+    }
+    if !test_decline() {
+        return 9i32;
+    }
+    if !test_invalid(true) || !test_invalid(false) {
+        return 10i32;
+    }
+    return 0i32;
+}

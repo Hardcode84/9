@@ -306,6 +306,13 @@ ifeq ($(PROFILE),windows_x64)
 	python3 tests/c_generations.py --build $(BUILD) --cc '$(CC)' --ldflags='$(LDFLAGS)'
 endif
 
+.PHONY: check-reader-composition
+check-reader-composition: all test-tools
+	python3 tests/prepare.py --build $(BUILD) --compile-package tests/reader_composition-package.crs --output $(BUILD)/reader-composition$(EXE) --cflags='$(CFLAGS)' --ldflags='$(BUILD)/libcrust0.a $(BUILD)/libcrust0_host.a $(HOST_LIBS) $(LDFLAGS)'
+	$(BUILD)/reader-composition$(EXE)
+
+check-stage check-reader: check-reader-composition
+
 check-reader: all test-tools
 	python3 stages/reader/test.py --build $(BUILD) --cc '$(CC)' --ldflags='$(LDFLAGS)'
 

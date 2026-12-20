@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn os_matches(input: *RcInput) -> bool = "os_matches";
+extern fn ov_matches(input: *RcInput) -> bool = "ov_matches";

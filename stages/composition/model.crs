@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const RC_DECLARATION: u32 = 1u32;
+const RC_STATEMENT: u32 = 2u32;
+const RC_PREFIX: u32 = 3u32;
+const RC_TYPE: u32 = 4u32;
+const RC_FUNCTION_END: u32 = 5u32;
+
+// The token starts at text. The available bytes end at the reader range limit.
+// Only a function ending has a declaration kind. Borrow this view during selection.
+record RcInput {
+    text: *u8;
+    length: usize;
+    available: usize;
+    offset: usize;
+    kind: u32;
+    production: u32;
+    declaration_kind: u32;
+}
+
+// Each match selects the corresponding typed parser in one unchained hook set.
+// Keep the provider, name, hooks and user data live through the last read.
+record RcProvider {
+    name: *u8;
+    matches: fn(*RcInput) -> bool;
+    hooks: *CrustReaderHooks;
+}

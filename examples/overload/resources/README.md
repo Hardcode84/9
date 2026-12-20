@@ -49,6 +49,6 @@ source distinction. Drop selection also needs the exact `mut Output` or
 The [resource provider](../../../stages/resources/source.crs) supplies source
 query services and marks source ABI imports. The
 [compilation driver](../../../stages/overload/resource_program.crs) selects
-those services and the reader chain. `make check-overload` checks output and
+those services and the [composed reader](../../../stages/overload/resource_read.crs). `make check-overload` checks output and
 rejection paths. The [composition tutorial](../../composition/README.md) adds
 field ownership checks through the same query interface.

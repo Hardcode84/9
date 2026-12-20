@@ -2,6 +2,7 @@
 
 stage_include(stage, "../stages/ownership/sources.crs");
 stage_include(stage, "../stages/overload/local-sources.crs");
+stage_include(stage, "../examples/composition/reader-package.crs");
 stage_source(stage, "../examples/composition/build.crs");
 stage_source(stage, "composition_driver.crs");
 stage_export(stage, "main");

@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn rs_matches(input: *RcInput) -> bool {
+    if input -> production == RC_DECLARATION {
+        return input -> kind == RR_FN || input -> kind == RR_EXTERN || rc_word(input, "resource") || rc_word(
+            input,
+            "unsafe"
+        );
+    }
+    if input -> production == RC_STATEMENT {
+        return rc_word(input, "defer") || rc_word(input, "unsafe") || rc_word(input, "forget") || rc_word(
+            input,
+            "drop"
+        );
+    }
+    if input -> production == RC_PREFIX && rc_word(input, "move") {
+        return true;
+    }
+    return (input -> production == RC_PREFIX || input -> production == RC_TYPE) && (
+        rc_word(input, "read") || rc_word(input, "mut")
+    );
+}

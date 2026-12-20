@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn ov_matches(input: *RcInput) -> bool {
+    return input -> production == RC_FUNCTION_END && input -> declaration_kind == CRUST_D_FUNCTION && input -> kind == 59u32;
+}

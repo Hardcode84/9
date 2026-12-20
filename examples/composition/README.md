@@ -23,10 +23,11 @@ from the destructor after the mutable overload changes the ticket value from
 ## Select the stages
 
 [main.crs](main.crs) is the compilation program. It loads [setup.crs](setup.crs),
-calls `composition_stages(run)`, and loads [build.crs](build.crs). The setup
-loads the public models and interfaces, then links the C backend, ownership,
-and overload libraries. The build helper takes a context, source, and output
-options. Call it once for the complete target source.
+calls `composition_stages(run, stages, &backend)`, and loads
+[build.crs](build.crs). The setup loads the public models and interfaces, then loads the ownership, overload,
+and [reader composition](reader-package.crs) libraries. The build helper takes
+a context, source, output options, and an emitter callback. Call it once for
+the complete target source.
 
 Keep the source descriptor and bytes live through context destruction. Check
 the returned Boolean before using the target. On failure, the context retains
@@ -70,32 +71,20 @@ selection and typed function values.
 
 ## How the compilation program works
 
-The build helper makes two caller-owned chains. The reader chain combines
-ownership declarations with overload function endings. The source query chain
-combines ownership contracts with resource type and traversal rules.
+The build helper passes the ownership and overload hook sets to the
+[reader composition stage](../../stages/composition/README.md). The
+ownership selector recognizes resource declarations, access blocks, and
+loan syntax. The overload selector recognizes a semicolon after an ordinary
+function signature. The root supplies a null resolver. If two selectors match
+the same production, the reader reports the conflict at that token.
 
-```crust
-var resource_rules:CsHooks=uninit;
-rs_source_hooks(&resources,&resource_rules,null(*CsHooks));
-var ownership_rules:CsHooks=uninit;
-os_source_hooks(&ownership,&ownership_rules,&resource_rules);
-var overloads:OvStage=uninit;
-ov_init(&overloads,context,"checked_x64_v1",&ownership_rules);
-
-var interfaces:CrustReaderHooks=uninit;
-ov_reader_hooks(&interfaces,null(*CrustReaderHooks));
-var reader:CrustReaderHooks=uninit;
-os_reader_hooks(&ownership,&reader,&interfaces);
-```
-
-`rr_read` tries reader callbacks in chain order. The first callback that handles
-the syntax wins. An unhandled callback preserves the input. A diagnostic stops
-the read.
+The source query chain combines ownership contracts with resource type and
+traversal rules. The build helper sets up the chain before it reads the source.
 
 After reading, the helper calls `ov_prepare`, `os_lower`, and `os_verify` in that
 order. Overload selection needs the original `read` and `mut` types. Ownership
 checking then validates the selected calls. Cleanup is explicit in the lowered
-seed bodies. The final call to `c_backend_build` uses ordinary C emission.
+seed bodies. The default emitter is `c_backend_build`.
 
 Each stage supplies its own rules through the shared
 [source query interface](../../stages/source/README.md). The root selects the

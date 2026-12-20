@@ -154,9 +154,11 @@ Load the reader and [source query models](../source/model.crs), then
 an optional `CsHooks` chain. Keep the context, sources, stages, and hook sets
 live through their use. Operations on one context are serial.
 
-For overload syntax alone, call `ov_read` for each range. To combine readers,
-call `ov_reader_hooks` to construct its hook set, add other sets with `next`,
-and pass the head to `rr_read`.
+For overload syntax alone, call `ov_read` for each range. To combine independent
+readers, call `ov_reader_hooks` with a null next pointer. Pair the hooks with
+[ov_matches](select.crs) and use the [composition stage](../composition/README.md).
+The [resource adapter](resource_read.crs) selects this rule. A direct chain
+through `next` still uses the first handled result.
 
 After reading, call `ov_prepare` once. It runs these public operations:
 

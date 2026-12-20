@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn os_matches(input: *RcInput) -> bool {
+    if input -> production == RC_DECLARATION {
+        return input -> kind == RR_RECORD || input -> kind == RR_FN || input -> kind == RR_EXTERN || rc_word(
+            input,
+            "domain"
+        ) || rc_word(input, "resource");
+    }
+    if input -> production == RC_STATEMENT && (
+        rc_word(input, "domain") || rc_word(input, "edit") || rc_word(input, "read")
+    ) {
+        return true;
+    }
+    return rs_matches(input);
+}

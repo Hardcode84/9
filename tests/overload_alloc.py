@@ -49,6 +49,11 @@ STAGE = [
         f"stages/overload/{name}.crs"
         for name in ("model", "base", "types", "collect", "read", "resolve", "source")
     ],
+    "stages/composition/model.crs",
+    "stages/composition/dispatch.crs",
+    "stages/resources/select.crs",
+    "stages/overload/select.crs",
+    "stages/overload/resource_read.crs",
     "tests/overload_alloc.crs",
 ]
 

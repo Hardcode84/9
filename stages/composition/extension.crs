@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Supply distinct provider names. Callbacks must leave their inputs unchanged.
+// A null resolver rejects ambiguity. Otherwise return one candidate or null.
+// On failure return null and retain the context diagnostic.
+extern fn rc_compose(
+    context: *CrustContext,
+    providers: *RcProvider,
+    count: usize,
+    resolve: fn(*RcInput, **RcProvider, usize) -> *RcProvider
+) -> *CrustReaderHooks = "rc_compose";
+extern fn rc_word(input: *RcInput, word: *u8) -> bool = "rc_word";

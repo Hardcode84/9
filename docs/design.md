@@ -254,9 +254,17 @@ data, and user state live through execution. The callbacks receive the captured
 user pointer as an explicit argument. A change to `run.user` selects state for
 the next action. The captured operations and state finish the current action.
 
-Reader chains use the first handled result. Unhandled callbacks preserve input;
-a diagnostic stops the chain. Source query providers use the same rule for type,
-binding, expression, and statement queries. Every selected contract callback
+The optional [reader composition stage](../stages/composition/README.md)
+checks each provider's selection callback before parsing. The standard grammar
+handles an input with no matches. A single match selects its parser. Multiple
+matches require a root-selected resolver or cause a diagnostic at the token.
+The resolver receives all matches in name order. Nested productions use the
+same rule. The root can also use an ordered reader chain directly. That chain
+uses the first handled result. Unhandled callbacks preserve input and a
+diagnostic stops the chain.
+
+Source query providers use the first handled result for type, binding,
+expression, and statement queries. Every selected contract callback
 contributes to function identity. The root selects providers and explicitly calls
 passes in dependency order. See the [query contract](../stages/source/README.md).
 

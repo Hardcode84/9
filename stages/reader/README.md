@@ -30,6 +30,11 @@ expression, type, or function ending. Each set has its own `user` pointer and
 handled result wins. A null callback or an unhandled result tries the next set.
 The standard production runs when every set returns unhandled.
 
+For independent extensions, use the optional
+[composition stage](../composition/README.md). It checks selection callbacks
+before parsing. An ambiguous token requires an explicit resolver. The root
+passes one composed hook set to the reader.
+
 A null node or false ending result means unhandled and must leave the token,
 cursor, and supplied declaration unchanged. A handled hook consumes its complete
 production. A new context diagnostic or `reader.failed` stops dispatch. A handled

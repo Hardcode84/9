@@ -60,8 +60,32 @@ fn composition_build(
     var interfaces: CrustReaderHooks = uninit;
     ov_reader_hooks(&interfaces, null(*CrustReaderHooks));
     var reader: CrustReaderHooks = uninit;
-    os_reader_hooks(&ownership, &reader, &interfaces);
-    if rr_read(context, source, 0usize, (*source).size, &reader) == null(*CrustUnit) {
+    os_reader_hooks(&ownership, &reader, null(*CrustReaderHooks));
+    var providers: [RcProvider; 2] = make [RcProvider; 2] {
+        make RcProvider {
+            name: "ownership",
+            matches: os_matches,
+            hooks: &reader
+        },
+        make RcProvider {
+            name: "overloads",
+            matches: ov_matches,
+            hooks: &interfaces
+        }
+    };
+    var composed: *CrustReaderHooks = rc_compose(
+        context,
+        &providers[0usize],
+        2usize,
+        null(fn(*RcInput, **RcProvider, usize) -> *RcProvider)
+    );
+    if composed == null(*CrustReaderHooks) || rr_read(
+        context,
+        source,
+        0usize,
+        (*source).size,
+        composed
+    ) == null(*CrustUnit) {
         return false;
     }
     if !ov_prepare(&overloads) || !os_lower(&ownership) || !os_verify(&ownership) {

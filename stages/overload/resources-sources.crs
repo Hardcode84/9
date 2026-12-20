@@ -2,4 +2,8 @@
 
 stage_include(stage, "../resources/sources.crs");
 stage_include(stage, "sources.crs");
+stage_include(stage, "../composition/sources.crs");
+stage_source(stage, "../resources/select.crs");
+stage_source(stage, "select.crs");
+stage_source(stage, "resource_read.crs");
 stage_source(stage, "resource_program.crs");

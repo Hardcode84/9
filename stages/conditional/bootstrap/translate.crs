@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Only translate the captured bootstrap inputs. Keep the program in the lowered state.
+// The bootstrap compiler cannot publish a checked library.
+fn cf_bootstrap_lower(program: *OgProgram) -> bool {
+    return og_prepare_check(program) && gp_lower_registered(&program -> generics, true) && !program -> resources.failed && os_lower(
+        &program -> ownership
+    );
+}
+
+fn cf_bootstrap_compile(request: *StageCompile) -> bool {
+    var stage: CfStage = uninit;
+    var extension: OgExtension = uninit;
+    cf_extension(&stage, &extension, null(fn(*CrustReader) -> *RsRecordLayout));
+    return og_stage_translate(cf_bootstrap_lower, request, &extension, c_backend_build);
+}

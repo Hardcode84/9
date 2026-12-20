@@ -27,10 +27,13 @@ STAGE = [
     "stages/source/model.crs",
     "stages/source/base.crs",
     *[f"stages/reader/{name}.crs" for name in ("model", "lex", "parse")],
+    *[f"lib/ir/{name}.crs" for name in ("model", "body", "links", "erase")],
     *[
         f"stages/resources/{name}.crs"
         for name in (
             "model",
+            "flow",
+            "transfers",
             "base",
             "read",
             "types",

@@ -28,7 +28,6 @@ fn os_state_init(state: *OsState, contract: *OsFunction) -> unit {
         (*state).domain = (*contract).domain;
         (*state).effect = (*contract).effect;
     }
-    (*state).flow = OS_NORMAL;
 }
 
 fn os_pointer_parameter(

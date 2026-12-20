@@ -45,6 +45,7 @@ record RsShape {
 
 record RsGlobal {
     fields: CrustMap;
+    flow: *IrOp;
     source: *CrustDecl;
     lowered: *CrustDecl;
     syntax: *CrustTypeSyntax;

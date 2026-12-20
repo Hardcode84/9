@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 from host import sanitizer_compiler, sanitizer_flags
+from ir_bootstrap import check_bootstrap
 from ownership_support import ROOT, command, execute, rejected
 
 PAYLOADS = """
@@ -98,6 +99,10 @@ def emit_c(compiler, directory, name, sources, trusted=None):
 
 def rejection_cases():
     return {
+        "unused-unreachable": (
+            "fn bad!(T)(x:T)->i32{return 1i32;return 0i32;}",
+            "statement is unreachable",
+        ),
         "local-shadows-definition": (
             "fn bad()->unit{var transfer:i32=0i32;}",
             "local name conflicts with a top-level declaration",
@@ -601,6 +606,7 @@ def main():
         check_indirect(compiler, directory, options.sanitize)
         check_rejections(compiler, directory)
         check_intrusive(compiler, directory, options.sanitize)
+        check_bootstrap(build, directory, options.sanitize)
     print(
         "ownership generics: abstract definitions, equal-layout payloads, helper interfaces, "
         f"O0/O2, exact-address reuse, {len(rejection_cases()) + 5} rejections"

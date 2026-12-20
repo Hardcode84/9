@@ -4,6 +4,7 @@ stage_api_from(stage, "../../..", "crust0.crs");
 stage_source(stage, "../../ascii.crs");
 stage_source(stage, "../../reader/model.crs");
 stage_source(stage, "../../reader/lex.crs");
+stage_source(stage, "../../../lib/ir/model.crs");
 stage_source(stage, "../../resources/model.crs");
 stage_source(stage, "../../resources/base.crs");
 stage_source(stage, "layout.crs");

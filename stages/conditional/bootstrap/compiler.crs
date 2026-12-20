@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: Apache-2.0
+
+stage_source(stage, "../../resources/transfers.crs");
+stage_source(stage, "../../ownership/live_checked.crs");
+var raw_index: usize = stage -> sources.count;
+stage_include(stage, "../../ownership/core-sources.crs");
+stage_include(stage, "../../generics/ownership/core-sources.crs");
+stage_include(stage, "../../generics/ownership/compiler-inputs.crs");
+stage_include(stage, "../extension-sources.crs");
+stage_source(stage, "../compiler.crs");
+while raw_index < stage -> sources.count {
+    if !stage_source_option(stage, stage -> sources.items[raw_index], "raw") {
+        return 1i32;
+    }
+    raw_index = raw_index + 1usize;
+};
+stage_source(stage, "../../../lib/ir/handles.crs");
+stage_source(stage, "../../ownership/live_handles.crs");
+while raw_index < stage -> sources.count {
+    if !stage_source_option(stage, stage -> sources.items[raw_index], "trusted") {
+        return 1i32;
+    }
+    raw_index = raw_index + 1usize;
+};
+stage_export(stage, "cf_stage_compile");

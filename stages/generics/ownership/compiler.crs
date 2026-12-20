@@ -55,7 +55,8 @@ fn og_stage_inputs(program: *OgProgram, request: *StageCompile) -> bool {
 
 // Compile captured inputs with explicit source trust and emit backend text plus symbols.
 // Diagnostics outlive the temporary checker and its arena.
-fn og_stage_emit(
+fn og_stage_translate(
+    translate: fn(*OgProgram) -> bool,
     request: *StageCompile,
     extension: *OgExtension,
     emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
@@ -67,7 +68,7 @@ fn og_stage_emit(
         request -> sources.count as u64 + 1u64,
         extension
     );
-    var success: bool = og_stage_inputs(&program, request) && og_check(&program) && stage_names(
+    var success: bool = og_stage_inputs(&program, request) && translate(&program) && stage_names(
         request -> exports,
         &program.generics.context
     );
@@ -92,6 +93,14 @@ fn og_stage_emit(
     og_driver_diagnostic(request -> context, &program.generics.context);
     og_destroy(&program);
     return success;
+}
+
+fn og_stage_emit(
+    request: *StageCompile,
+    extension: *OgExtension,
+    emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
+) -> bool {
+    return og_stage_translate(og_check, request, extension, emit);
 }
 
 fn og_stage_compile(request: *StageCompile) -> bool {

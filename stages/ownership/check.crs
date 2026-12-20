@@ -383,15 +383,19 @@ fn os_check_function(stage: *OsStage, global: *RsGlobal, contract: *OsFunction) 
         os_parameter(&check, &state, parameter);
         parameter = (*parameter).next;
     }
-    os_live_prepare(&check, (*declaration).body);
     if os_failed(&check) {
         return;
     }
-    os_statement(&check, &state, (*declaration).body);
+    var op: *IrOp = rs_flow(stage -> resources, global);
+    if op == null(*IrOp) {
+        return;
+    }
+    os_live_prepare(&check, op);
+    os_statement(&check, &state, op);
     if os_failed(&check) {
         return;
     }
-    if state.flow == OS_NORMAL {
+    if rs_falls(op) {
         os_function_fallthrough(&check, &state, declaration);
     }
 }

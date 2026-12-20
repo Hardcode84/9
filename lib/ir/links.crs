@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn ir_links(op: *IrOp) -> *IrLinks {
+    if op -> links == null(*IrLinks) {
+        op -> links = crust_try_alloc(
+            op -> body -> context,
+            sizeof(IrLinks),
+            alignof(IrLinks)
+        ) as *IrLinks;
+    }
+    return op -> links;
+}
+
+fn ir_define(body: *IrBody, values: *IrValues, type: *u8) -> *IrValue {
+    var value: *IrValue = crust_try_alloc(
+        body -> context,
+        sizeof(IrValue),
+        alignof(IrValue)
+    ) as *IrValue;
+    if value != null(*IrValue) {
+        value -> type = type;
+        if values -> last == null(*IrValue) {
+            values -> first = value;
+        } else {
+            values -> last -> next = value;
+        }
+        values -> last = value;
+    }
+    return value;
+}
+
+fn ir_argument(block: *IrBlock, type: *u8) -> *IrValue {
+    var value: *IrValue = ir_define(block -> body, &block -> arguments, type);
+    if value != null(*IrValue) {
+        value -> argument = block;
+    }
+    return value;
+}
+
+fn ir_result(op: *IrOp, type: *u8) -> *IrValue {
+    var links: *IrLinks = ir_links(op);
+    if links == null(*IrLinks) {
+        return null(*IrValue);
+    }
+    var value: *IrValue = ir_define(op -> body, &links -> results, type);
+    if value != null(*IrValue) {
+        value -> result = op;
+    }
+    return value;
+}
+
+fn ir_value_body(value: *IrValue) -> *IrBody {
+    if value -> result != null(*IrOp) {
+        return value -> result -> body;
+    }
+    return value -> argument -> body;
+}
+
+fn ir_unlink_use(use: *IrUse) -> unit {
+    *use -> back = use -> next_use;
+    if use -> next_use != null(*IrUse) {
+        use -> next_use -> back = use -> back;
+    }
+}
+
+fn ir_link_use(use: *IrUse, value: *IrValue) -> unit {
+    use -> value = value;
+    use -> back = &value -> uses;
+    use -> next_use = value -> uses;
+    if value -> uses != null(*IrUse) {
+        value -> uses -> back = &use -> next_use;
+    }
+    value -> uses = use;
+}
+
+fn ir_input(owner: *IrOp, inputs: *IrInputs, value: *IrValue) -> *IrUse {
+    if owner -> body != ir_value_body(value) {
+        crust_set_error(
+            owner -> body -> context,
+            null(*CrustSource),
+            0usize,
+            "IR operand belongs to another body"
+        );
+        return null(*IrUse);
+    }
+    var use: *IrUse = crust_try_alloc(
+        owner -> body -> context,
+        sizeof(IrUse),
+        alignof(IrUse)
+    ) as *IrUse;
+    if use != null(*IrUse) {
+        use -> owner = owner;
+        if inputs -> last == null(*IrUse) {
+            inputs -> first = use;
+        } else {
+            inputs -> last -> next = use;
+        }
+        inputs -> last = use;
+        ir_link_use(use, value);
+    }
+    return use;
+}
+
+fn ir_operand(op: *IrOp, value: *IrValue) -> *IrUse {
+    var links: *IrLinks = ir_links(op);
+    if links == null(*IrLinks) {
+        return null(*IrUse);
+    }
+    return ir_input(op, &links -> operands, value);
+}
+
+fn ir_replace(use: *IrUse, value: *IrValue) -> bool {
+    if use -> owner -> body != ir_value_body(value) {
+        return false;
+    }
+    ir_unlink_use(use);
+    ir_link_use(use, value);
+    return true;
+}
+
+fn ir_replace_all(old: *IrValue, value: *IrValue) -> bool {
+    if ir_value_body(old) != ir_value_body(value) {
+        return false;
+    }
+    if old != value {
+        while old -> uses != null(*IrUse) {
+            var use: *IrUse = old -> uses;
+            ir_unlink_use(use);
+            ir_link_use(use, value);
+        }
+    }
+    return true;
+}
+
+fn ir_unlink_edge(edge: *IrEdge) -> unit {
+    *edge -> back = edge -> next_incoming;
+    if edge -> next_incoming != null(*IrEdge) {
+        edge -> next_incoming -> back = edge -> back;
+    }
+}
+
+fn ir_link_edge(edge: *IrEdge, target: *IrBlock) -> unit {
+    edge -> target = target;
+    edge -> next_incoming = target -> incoming;
+    edge -> back = &target -> incoming;
+    if target -> incoming != null(*IrEdge) {
+        target -> incoming -> back = &edge -> next_incoming;
+    }
+    target -> incoming = edge;
+}
+
+fn ir_successor(op: *IrOp, target: *IrBlock) -> *IrEdge {
+    if op -> body != target -> body {
+        crust_set_error(
+            op -> body -> context,
+            null(*CrustSource),
+            0usize,
+            "IR successor belongs to another body"
+        );
+        return null(*IrEdge);
+    }
+    var links: *IrLinks = ir_links(op);
+    if links == null(*IrLinks) {
+        return null(*IrEdge);
+    }
+    var edge: *IrEdge = crust_try_alloc(
+        op -> body -> context,
+        sizeof(IrEdge),
+        alignof(IrEdge)
+    ) as *IrEdge;
+    if edge != null(*IrEdge) {
+        edge -> owner = op;
+        edge -> next = links -> successors;
+        links -> successors = edge;
+        ir_link_edge(edge, target);
+    }
+    return edge;
+}
+
+fn ir_forward(edge: *IrEdge, value: *IrValue) -> *IrUse {
+    return ir_input(edge -> owner, &edge -> arguments, value);
+}
+
+fn ir_redirect(edge: *IrEdge, target: *IrBlock) -> bool {
+    if edge -> owner -> body != target -> body {
+        return false;
+    }
+    ir_unlink_edge(edge);
+    ir_link_edge(edge, target);
+    return true;
+}

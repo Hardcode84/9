@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn ir_first_nested(region: *IrRegion) -> *IrOp {
+    while region != null(*IrRegion) {
+        var block: *IrBlock = region -> first;
+        while block != null(*IrBlock) {
+            if block -> first != null(*IrOp) {
+                return block -> first;
+            }
+            block = block -> next;
+        }
+        region = region -> next;
+    }
+    return null(*IrOp);
+}
+
+// Return the next operation within root in preorder, or null at the end.
+fn ir_next_inside(root: *IrOp, op: *IrOp) -> *IrOp {
+    var child: *IrOp = ir_first_nested(op -> regions);
+    if child != null(*IrOp) {
+        return child;
+    }
+    while op != root {
+        if op -> next != null(*IrOp) {
+            return op -> next;
+        }
+        var block: *IrBlock = op -> block -> next;
+        while block != null(*IrBlock) {
+            if block -> first != null(*IrOp) {
+                return block -> first;
+            }
+            block = block -> next;
+        }
+        child = ir_first_nested(op -> block -> region -> next);
+        if child != null(*IrOp) {
+            return child;
+        }
+        op = ir_parent(op -> block);
+    }
+    return null(*IrOp);
+}
+
+fn ir_contains(root: *IrOp, op: *IrOp) -> bool {
+    while op != null(*IrOp) && op != root {
+        op = ir_parent(op -> block);
+    }
+    return op == root;
+}
+
+fn ir_internal_uses(root: *IrOp, value: *IrValue) -> bool {
+    while value != null(*IrValue) {
+        var use: *IrUse = value -> uses;
+        while use != null(*IrUse) {
+            if !ir_contains(root, use -> owner) {
+                return false;
+            }
+            use = use -> next_use;
+        }
+        value = value -> next;
+    }
+    return true;
+}
+
+fn ir_internal_blocks(root: *IrOp, region: *IrRegion) -> bool {
+    while region != null(*IrRegion) {
+        var block: *IrBlock = region -> first;
+        while block != null(*IrBlock) {
+            if !ir_internal_uses(root, block -> arguments.first) {
+                return false;
+            }
+            var edge: *IrEdge = block -> incoming;
+            while edge != null(*IrEdge) {
+                if !ir_contains(root, edge -> owner) {
+                    return false;
+                }
+                edge = edge -> next_incoming;
+            }
+            block = block -> next;
+        }
+        region = region -> next;
+    }
+    return true;
+}
+
+fn ir_disconnect(use: *IrUse) -> unit {
+    while use != null(*IrUse) {
+        ir_unlink_use(use);
+        use = use -> next;
+    }
+}
+
+// Erase an attached subtree. Reject external references without changing it.
+// After success discard all handles into the erased subtree.
+fn ir_erase(root: *IrOp) -> bool {
+    if root -> block == null(*IrBlock) {
+        return false;
+    }
+    var op: *IrOp = root;
+    while op != null(*IrOp) {
+        if op -> links != null(*IrLinks) && !ir_internal_uses(
+            root,
+            op -> links -> results.first
+        ) {
+            return false;
+        }
+        if !ir_internal_blocks(root, op -> regions) {
+            return false;
+        }
+        op = ir_next_inside(root, op);
+    }
+    op = root;
+    while op != null(*IrOp) {
+        if op -> links != null(*IrLinks) {
+            ir_disconnect(op -> links -> operands.first);
+            var edge: *IrEdge = op -> links -> successors;
+            while edge != null(*IrEdge) {
+                ir_disconnect(edge -> arguments.first);
+                ir_unlink_edge(edge);
+                edge = edge -> next;
+            }
+        }
+        op = ir_next_inside(root, op);
+    }
+    ir_detach(root);
+    return true;
+}

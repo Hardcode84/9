@@ -4,7 +4,7 @@
 
 import os
 
-from host import run
+from host import WINDOWS, run, sanitizer_compiler, sanitizer_flags
 from ownership_support import command
 
 
@@ -50,20 +50,26 @@ def check_runtime(
     execute_allocations(generated, symbols, root, sanitize, outputs, arguments)
 
 
-def execute_allocations(generated, symbols, root, sanitize, outputs, arguments=()):
+def execute_allocations(
+    generated, symbols, root, sanitize, outputs, arguments=(), *, cell_order=None
+):
     directory = generated.parent
     for optimization in ("-O0", "-O2"):
-        flags = ["-std=c99", "-pedantic-errors", optimization]
-        if sanitize:
-            flags += ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-no-pie"]
+        compiler = sanitizer_compiler() if sanitize else "gcc"
+        flags = sanitizer_flags() if sanitize else []
+        flags += ["-std=c99", "-pedantic-errors", optimization]
+        if sanitize and not WINDOWS:
+            flags.append("-no-pie")
         original = directory / "allocator-input.o"
         renamed = directory / "allocator.o"
         executable = directory / f"allocator{optimization}"
-        command(["gcc", *flags, "-c", generated, "-o", original])
+        command([compiler, *flags, "-c", generated, "-o", original])
         command(["objcopy", f"@{symbols}", original, renamed])
-        command(["gcc", *flags, renamed, root / "tests/ownership_runtime.c", "-o", executable])
+        command([compiler, *flags, renamed, root / "tests/ownership_runtime.c", "-o", executable])
         for failure, output in enumerate(outputs):
             environment = dict(os.environ, CRUST_TEST_ALLOCATION_FAILURE=str(failure))
+            if cell_order is not None:
+                environment["CRUST_TEST_CELL_ORDER"] = cell_order[failure]
             result = run(
                 [executable, *arguments],
                 env=environment,

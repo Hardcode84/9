@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+
+var ir_index: usize = stage -> sources.count;
+stage_api_from(stage, "../..", "crust0.crs");
+stage_include(stage, "sources.crs");
+while ir_index < stage -> sources.count {
+    if !stage_source_option(stage, stage -> sources.items[ir_index], "raw") {
+        return 1i32;
+    }
+    ir_index = ir_index + 1usize;
+};
+stage_source(stage, "handles.crs");
+if ir_index < stage -> sources.count {
+    if !stage_source_option(stage, stage -> sources.items[ir_index], "trusted") {
+        return 1i32;
+    }
+};

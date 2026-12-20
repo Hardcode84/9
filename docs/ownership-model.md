@@ -29,9 +29,11 @@ rejected by the ownership checker.
 
 Liveness joins the uses from both branches. Each branch can end a view after
 its own last use. An outer view used inside a loop remains live on its backedge;
-a view declared inside the loop can end in that iteration. Loop exits use the
-uses after the loop. Parameters retain their declared loan contracts. Resource
-cleanup keeps its scope order.
+a view declared inside the loop can end in that iteration. A later use
+keeps a view live only on paths that can reach it. For example, a loop
+with a constant true condition and no break cannot reach that use.
+Parameters retain their declared loan contracts. Resource cleanup keeps
+its scope order.
 
 Direct fields of an ordinary record can be borrowed separately. A loan of the
 whole record covers all its fields. Moving, replacing, or destroying a record
@@ -79,6 +81,9 @@ unit-returning source function before deferring it. This keeps native acquisitio
 and consumption in the ordinary checked call path.
 
 ## Generic records and functions
+
+The checker rejects statements after an unconditional exit in a generic
+definition, even if no client calls the function.
 
 The optional [generic ownership stage](../stages/generics/ownership/README.md)
 accepts declaration-local parameters and explicit type arguments:

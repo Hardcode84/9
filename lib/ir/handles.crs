@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// The provider must keep the entire body live for the duration of a traversal.
+domain IrGraph(IrCursor, IrNode, IrStorage, IrDefinition);
+record IrCursor {
+    root: *IrOp;
+    current: *IrOp;
+}
+opaque scoped;
+record IrNode {
+    op: *IrOp;
+}
+opaque scoped;
+
+fn ir_more(cursor: read IrCursor) -> bool access(read, IrGraph) {
+    return cursor.current != null(*IrOp);
+}
+
+fn ir_advance(cursor: mut IrCursor) -> unit access(read, IrGraph) {
+    if cursor.current != null(*IrOp) {
+        cursor.current = ir_next_inside(cursor.root, cursor.current);
+    }
+}
+
+fn ir_visit(node: read IrNode) -> IrCursor access(read, IrGraph) {
+    return make IrCursor {
+        root: node.op,
+        current: node.op
+    };
+}
+
+resource IrStorage {
+    context: CrustContext;
+    body: *IrBody;
+}
+opaque stable drop ir_storage_drop;
+
+record IrDefinition {
+    value: *IrValue;
+}
+opaque scoped;
+
+// On failure the initialized owner still requires cleanup.
+fn ir_storage_init(storage: *IrStorage) -> bool access(reclaim, IrGraph) initializes(storage) {
+    crust_context_init(&storage -> context, null(*CrustAllocator));
+    storage -> body = ir_body(&storage -> context);
+    return storage -> body != null(*IrBody);
+}
+
+fn ir_storage_drop(storage: mut IrStorage) -> unit access(reclaim, IrGraph) {
+    crust_context_destroy(&storage.context);
+}
+
+// The stage must permit the replacement at every use of the original definition.
+fn ir_substitute(original: read IrDefinition, replacement: read IrDefinition) -> bool access(
+    edit,
+    IrGraph
+) {
+    return ir_replace_all(original.value, replacement.value);
+}

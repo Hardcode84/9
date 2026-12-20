@@ -297,6 +297,7 @@ def import_root(suite, output, provider, target, register):
         "stages/c/extension.crs",
         "stages/reader/model.crs",
         "stages/source/model.crs",
+        "lib/ir/model.crs",
         "stages/resources/model.crs",
         "stages/resources/extension.crs",
     ]

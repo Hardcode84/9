@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 from host import WINDOWS, executable
+from ir_graph import check_graph
 from ownership_boundaries import check_boundaries
 from ownership_ending import check_ending
 from ownership_expressions import check_expressions
@@ -227,6 +228,7 @@ RUNTIME_TREE = "fn main(argc:i32,argv:**u8)->i32 access(reclaim,Forest) {\n var 
 
 
 def run(build, directory, sanitize):
+    check_graph(build, directory, sanitize)
     compiler = build / "crust-ownership-test"
     provider = ROOT / "examples/intrusive/links.crs"
     cases = rejects()

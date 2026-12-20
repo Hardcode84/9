@@ -12,16 +12,16 @@ var backend: ApplicationBackend = uninit;
 if !application_backend(run, stages, &backend, c_backend_build) {
     return 1i32;
 };
-if !host_source(run, "../../stages/reader/model.crs") || !host_source(
+if !host_source(run, "../../lib/ir/model.crs") || !host_source(
     run,
-    "../../stages/resources/model.crs"
-) || !host_source(run, "../../stages/ownership/library_model.crs") || !host_source(
+    "../../stages/reader/model.crs"
+) || !host_source(run, "../../stages/resources/model.crs") || !host_source(
     run,
-    "../../stages/conditional/library_model.crs"
-) || !host_source(run, "../../stages/conditional/library_api.crs") || !host_source(
+    "../../stages/ownership/library_model.crs"
+) || !host_source(run, "../../stages/conditional/library_model.crs") || !host_source(
     run,
-    "../../stages/union/storage/api.crs"
-) {
+    "../../stages/conditional/library_api.crs"
+) || !host_source(run, "../../stages/union/storage/api.crs") {
     return 1i32;
 };
 if !application_load(stages, &backend, "stages/conditional/package.crs") || !application_load(

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Include api/crust0.crs and the reader, source, and resource models
+// Include api/crust0.crs and the reader, source, IR, and resource models
 // before this consumer interface.
 
 // Initialize at a stable address with an empty target context.

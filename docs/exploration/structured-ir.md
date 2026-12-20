@@ -2,8 +2,12 @@
 
 # A structured IR library and an ownership bootstrap
 
-Design proposal, 2026-12-20. The [current ownership contract](../ownership-model.md)
-continues to apply.
+The [first implementation](../../lib/ir/README.md) shares statement exits
+between resource lowering, liveness, and ownership. Expressions stay in
+the source tree. The [bootstrap](../../stages/conditional/README.md#bootstrap-the-compiler)
+checks the transfer rules and the liveness traversal. The remaining
+sections specify the design and the criteria for wider use.
+The [ownership contract](../ownership-model.md) applies.
 
 Give compiler stages an optional Crust library for a structured intermediate
 representation (IR). The library manages the graph. The stages define what
@@ -23,10 +27,10 @@ payload. On failure, the caller returns the error code. Both error blocks
 contain the same return statement, but only the second return must release
 the first cell.
 
-Today, the conditional stage expands each binding. Liveness analysis,
-ownership verification, and resource lowering then determine which paths
-continue. Both the ownership and resource stages check whether the error
-block can fall through. A change to an exit rule can make the checker and
+Before this change, the conditional stage expanded each binding. Liveness analysis,
+ownership verification, and resource lowering then determined which paths
+continued. Both the ownership and resource stages checked whether the error
+block could fall through. A change to an exit rule can make the checker and
 the generated cleanup disagree.
 
 Define the legal exits once. Keep the source location of each operation
@@ -159,7 +163,8 @@ lookup and type interning separate from graph traversal.
 
 The full ownership compiler needs the IR library. The library and its clients
 use ownership syntax. To build both from source, supply a bootstrap compiler
-in raw Crust that can translate the compiler sources without the IR library.
+in raw Crust that can translate the compiler without the checked IR interface.
+Share the raw graph operations to keep one set of cleanup rules.
 Share the reader and executable lowering rules with the full compiler
 wherever their dependencies permit.
 

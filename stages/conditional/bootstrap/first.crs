@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
+
+stage_compiler(stage, "raw.crs", "cf_bootstrap_compile");
+stage_include(stage, "compiler.crs");

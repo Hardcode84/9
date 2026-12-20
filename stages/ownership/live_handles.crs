@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record OsLiveCollector {
+    check: *OsCheck;
+}
+opaque;
+
+fn os_live_names(check: *OsCheck, root: *IrOp) -> unit {
+    domain IrGraph {
+        read IrGraph {
+            var node: IrNode = make IrNode {
+                op: root
+            };
+            var collector: OsLiveCollector = make OsLiveCollector {
+                check: check
+            };
+            os_live_collect(mut collector, read node);
+        }
+    }
+}
+
+fn os_live_record(collector: mut OsLiveCollector, cursor: read IrCursor) -> bool access(
+    read,
+    IrGraph
+) {
+    if cursor.current == null(*IrOp) {
+        trap;
+    }
+    os_live_register(collector.check, rs_source(cursor.current));
+    return !os_failed(collector.check);
+}

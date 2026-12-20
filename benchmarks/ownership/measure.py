@@ -4,23 +4,32 @@
 
 import argparse
 import hashlib
-import importlib.util
 import json
 import os
 import random
 import resource
 import statistics
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location(
-    "ownership_support", ROOT / "tests/ownership_support.py"
-)
-SUPPORT = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(SUPPORT)
-checked, execute = SUPPORT.command, SUPPORT.execute
+sys.path.insert(0, str(ROOT / "tests"))
+from ownership_support import command as checked  # noqa: E402
+from ownership_support import execute  # noqa: E402
+
+
+def source_hashes():
+    sources = {
+        str(p.relative_to(ROOT)): digest(p)
+        for folder in ("stages", "api", "lib/ir", "benchmarks/ownership")
+        for p in (ROOT / folder).rglob("*")
+        if p.suffix in (".crs", ".c", ".py")
+    }
+    for path in ("tests/ownership_input.crs", "tests/ownership_support.py", "tests/host.py"):
+        sources[path] = digest(ROOT / path)
+    return sources
 
 
 WORKLOADS = {
@@ -215,12 +224,7 @@ def main():
             ["make", "-s", "ownership-benchmark-config"], cwd=ROOT, text=True
         ).strip(),
         "compiler_version": subprocess.check_output(["cc", "--version"], text=True).splitlines()[0],
-        "source_hashes": {
-            str(p.relative_to(ROOT)): digest(p)
-            for folder in ("stages", "api", "benchmarks/ownership")
-            for p in (ROOT / folder).rglob("*")
-            if p.suffix in (".crs", ".c", ".py")
-        },
+        "source_hashes": source_hashes(),
         "scope": "fresh compiled driver, read/lower/check/C emission; no target GCC or linking",
         "baseline": "same input and lowering with ownership verification omitted in benchmark only",
         "budget": 2.0,

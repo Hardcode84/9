@@ -129,15 +129,13 @@ fn rs_loop_break(function: *RsFunction, loop: *RsLoop) -> unit {
     (*loop).exits = exit;
 }
 
-fn rs_loop_join(function: *RsFunction, loop: *RsLoop, source: *CrustStmt) -> bool {
+fn rs_loop_join(function: *RsFunction, loop: *RsLoop, op: *IrOp) -> unit {
+    var source: *CrustStmt = rs_source(op);
     // Exit snapshots share the restored entry state as their baseline.
     rs_restore(function, (*loop).entry);
     var exit: *RsLoopExit = (*loop).exits;
     var joined: *RsChange = null(*RsChange);
-    if rs_loop_forever((*source).expr) {
-        if exit == null(*RsLoopExit) {
-            return false;
-        }
+    if !rs_transfer_info(op) -> condition_exit {
         joined = (*exit).changes;
         exit = (*exit).next;
     }
@@ -146,7 +144,6 @@ fn rs_loop_join(function: *RsFunction, loop: *RsLoop, source: *CrustStmt) -> boo
         exit = (*exit).next;
     }
     rs_apply(function, joined);
-    return true;
 }
 
 fn rs_condition(function: *RsFunction, expression: *CrustExpr, output: *RsStatements) -> *RsValue {
@@ -203,73 +200,71 @@ fn rs_initialize(
     rs_live(function, local, true);
 }
 
-fn rs_lower_block(function: *RsFunction, source: *CrustStmt, output: *RsStatements) -> bool {
+fn rs_lower_block(function: *RsFunction, op: *IrOp, output: *RsStatements) -> unit {
+    var source: *CrustStmt = rs_source(op);
     var stage: *RsStage = (*function).stage;
     rs_scope(function);
     var body: RsStatements = make RsStatements {
         first: null(*CrustStmt),
         last: null(*CrustStmt)
     };
-    var current: *CrustStmt = (*source).body;
-    var falls: bool = true;
-    while current != null(*CrustStmt) &&!(*stage).failed {
-        if !falls {
-            rs_error(stage, &(*current).loc, "statement is unreachable");
-            return false;
-        }
-        falls = rs_lower_statement(function, current, &body);
-        current = (*current).next;
+    var current: *IrOp = rs_body(op) -> first;
+    while current != null(*IrOp) && !stage -> failed {
+        rs_lower_statement(function, current, &body);
+        current = current -> next;
     }
-    if (*stage).failed {
-        return false;
-    }
-    if falls && source -> kind == rs_kind(stage, RS_EXIT_BLOCK) {
-        rs_error(stage, &source -> loc, "else block must exit without falling through");
-        return false;
+    rs_check_exit(stage, op);
+    if stage -> failed {
+        return;
     }
     var block: *CrustStmt = rs_block(stage, &body, &(*source).loc);
     if block == null(*CrustStmt) {
-        return false;
+        return;
     }
-    if falls {
+    if rs_falls(op) {
         rs_scope_exit(function, block);
     }
     rs_leave_scope(function);
     rs_append(output, block);
-    return falls;
 }
 
-fn rs_lower_statement(function: *RsFunction, source: *CrustStmt, output: *RsStatements) -> bool {
+fn rs_lower_statement(function: *RsFunction, op: *IrOp, output: *RsStatements) -> unit {
+    var source: *CrustStmt = rs_source(op);
     var stage: *RsStage = (*function).stage;
     if (*stage).failed {
-        return false;
+        return;
     }
     var kind: u32 = (*source).kind;
     var location: *CrustLoc = &(*source).loc;
     if rs_is_block(stage, kind) {
-        return rs_lower_block(function, source, output);
+        rs_lower_block(function, op, output);
+        return;
     }
     if kind == rs_kind(stage, RS_UNSAFE) {
         (*function).unsafe_depth = (*function).unsafe_depth + 1usize;
-        var falls: bool = rs_lower_block(function, (*source).body, output);
+        rs_lower_block(function, rs_body(op) -> first, output);
         (*function).unsafe_depth = (*function).unsafe_depth - 1usize;
-        return falls;
+        return;
     }
     if kind == CRUST_S_IF {
-        return rs_lower_if(function, source, output);
+        rs_lower_if(function, op, output);
+        return;
     }
     if kind == CRUST_S_WHILE {
-        return rs_lower_while(function, source, output);
+        rs_lower_while(function, op, output);
+        return;
     }
     if kind == CRUST_S_BREAK || kind == CRUST_S_CONTINUE {
-        return rs_lower_loop_exit(function, source, output);
+        rs_lower_loop_exit(function, op, output);
+        return;
     }
     if kind == CRUST_S_TRAP {
         rs_append(output, rs_stmt_node(stage, CRUST_S_TRAP, location));
-        return false;
+        return;
     }
     if kind == CRUST_S_VAR {
-        return rs_lower_variable(function, source, output);
+        rs_lower_variable(function, source, output);
+        return;
     }
     if kind == CRUST_S_LABEL || kind == CRUST_S_GOTO {
         rs_error(
@@ -277,12 +272,13 @@ fn rs_lower_statement(function: *RsFunction, source: *CrustStmt, output: *RsStat
             location,
             "labels and jumps require raw Crust; resource source control flow must be structured"
         );
-        return false;
+        return;
     }
     if kind == rs_kind(stage, RS_DROP) {
-        return rs_lower_drop(function, source, output);
+        rs_lower_drop(function, source, output);
+        return;
     }
-    return rs_lower_effect(function, source, output);
+    rs_lower_effect(function, source, output);
 }
 
 fn rs_function(stage: *RsStage, global: *RsGlobal) -> bool {
@@ -307,11 +303,15 @@ fn rs_function(stage: *RsStage, global: *RsGlobal) -> bool {
         first: null(*CrustStmt),
         last: null(*CrustStmt)
     };
-    var falls: bool = rs_lower_block(function, (*source).body, &body);
+    var op: *IrOp = rs_flow(stage, global);
+    if op == null(*IrOp) {
+        return false;
+    }
+    rs_lower_block(function, op, &body);
     if (*stage).failed {
         return false;
     }
-    if falls {
+    if rs_falls(op) {
         if (*result_type).kind != CRUST_T_UNIT {
             rs_error(
                 stage,
@@ -394,16 +394,17 @@ fn rs_prepare_policy(stage: *RsStage, delegate_memory: bool) -> bool {
     return rs_check_constants(stage);
 }
 
-fn rs_lower_if(function: *RsFunction, source: *CrustStmt, output: *RsStatements) -> bool {
+fn rs_lower_if(function: *RsFunction, op: *IrOp, output: *RsStatements) -> unit {
+    var source: *CrustStmt = rs_source(op);
     var stage: *RsStage = (*function).stage;
     var location: *CrustLoc = &(*source).loc;
     var condition: *RsValue = rs_condition(function, (*source).expr, output);
     if (*stage).failed {
-        return false;
+        return;
     }
     var conditional: *CrustStmt = rs_stmt_node(stage, CRUST_S_IF, location);
     if conditional == null(*CrustStmt) {
-        return false;
+        return;
     }
     (*conditional).expr = (*condition).expression;
     var marker: *RsChange = (*function).changes;
@@ -412,7 +413,9 @@ fn rs_lower_if(function: *RsFunction, source: *CrustStmt, output: *RsStatements)
         first: null(*CrustStmt),
         last: null(*CrustStmt)
     };
-    var left_falls: bool = rs_lower_statement(function, (*source).body, &body);
+    var yes: *IrOp = rs_body(op) -> first;
+    rs_lower_statement(function, yes, &body);
+    var left_falls: bool = rs_falls(yes);
     var left: *RsChange = rs_snapshot(function, marker, parent);
     rs_restore(function, marker);
     (*conditional).body = rs_block(stage, &body, location);
@@ -420,9 +423,10 @@ fn rs_lower_if(function: *RsFunction, source: *CrustStmt, output: *RsStatements)
         first: null(*CrustStmt),
         last: null(*CrustStmt)
     };
-    var right_falls: bool = true;
-    if (*source).otherwise != null(*CrustStmt) {
-        right_falls = rs_lower_statement(function, (*source).otherwise, &body);
+    var no: *IrOp = rs_other(op);
+    var right_falls: bool = rs_falls(no);
+    if no != null(*IrOp) {
+        rs_lower_statement(function, no, &body);
         (*conditional).otherwise = rs_block(stage, &body, location);
     }
     var right: *RsChange = rs_snapshot(function, marker, parent);
@@ -438,16 +442,16 @@ fn rs_lower_if(function: *RsFunction, source: *CrustStmt, output: *RsStatements)
         }
     }
     rs_append(output, conditional);
-    return left_falls || right_falls;
 }
 
-fn rs_lower_while(function: *RsFunction, source: *CrustStmt, output: *RsStatements) -> bool {
+fn rs_lower_while(function: *RsFunction, op: *IrOp, output: *RsStatements) -> unit {
+    var source: *CrustStmt = rs_source(op);
     var stage: *RsStage = (*function).stage;
     var location: *CrustLoc = &(*source).loc;
     var loop: *RsLoop = rs_alloc(stage, sizeof(RsLoop), alignof(RsLoop)) as *RsLoop;
     var target: *CrustStmt = rs_stmt_node(stage, CRUST_S_WHILE, location);
     if (*stage).failed {
-        return false;
+        return;
     }
     (*loop).parent = (*function).loop;
     (*loop).scope = (*function).scope;
@@ -457,7 +461,7 @@ fn rs_lower_while(function: *RsFunction, source: *CrustStmt, output: *RsStatemen
     (*function).loop = loop;
     rs_put(stage, &(*function).loop_targets, target as usize, loop as *u8);
     if (*stage).failed {
-        return false;
+        return;
     }
     var body: RsStatements = make RsStatements {
         first: null(*CrustStmt),
@@ -465,57 +469,61 @@ fn rs_lower_while(function: *RsFunction, source: *CrustStmt, output: *RsStatemen
     };
     var condition: *RsValue = rs_condition(function, (*source).expr, &body);
     if (*stage).failed {
-        return false;
+        return;
     }
     rs_loop_state(function, loop, location);
     var test: *CrustStmt = rs_stmt_node(stage, CRUST_S_IF, location);
     if (*stage).failed {
-        return false;
+        return;
     }
     (*test).expr = rs_unary(stage, CRUST_OP_NOT, (*condition).expression, location);
     // The condition scope has already emitted its cleanup before this test.
     (*test).body = rs_jump(function, CRUST_S_GOTO, (*loop).break_target, location);
     rs_put(stage, &(*function).seed_blocks, test as usize, test as *u8);
     rs_append(&body, test);
-    var falls: bool = rs_lower_statement(function, (*source).body, &body);
-    if falls {
+    var inner: *IrOp = rs_body(op) -> first;
+    rs_lower_statement(function, inner, &body);
+    if rs_falls(inner) && !stage -> failed {
         rs_loop_state(function, loop, location);
     }
-    var exits: bool = rs_loop_join(function, loop, source);
+    if !stage -> failed && rs_falls(op) {
+        rs_loop_join(function, loop, op);
+    } else {
+        rs_restore(function, loop -> entry);
+    }
     (*target).body = rs_block(stage, &body, location);
     (*function).loop = (*loop).parent;
     rs_append(output, target);
-    return exits;
 }
 
-fn rs_lower_loop_exit(function: *RsFunction, source: *CrustStmt, output: *RsStatements) -> bool {
+fn rs_lower_loop_exit(function: *RsFunction, op: *IrOp, output: *RsStatements) -> unit {
+    var source: *CrustStmt = rs_source(op);
     var stage: *RsStage = (*function).stage;
     var location: *CrustLoc = &(*source).loc;
-    var kind: u32 = (*source).kind;
+    var is_break: bool = rs_transfer_info(op) -> exits == RS_BREAK;
     var loop: *RsLoop = (*function).loop;
     if loop == null(*RsLoop) {
         rs_error(stage, location, "loop exit outside a loop");
-        return false;
+        return;
     }
-    if kind == CRUST_S_BREAK {
+    if is_break {
         rs_loop_break(function, loop);
     } else {
         rs_loop_state(function, loop, location);
     }
-    var target: *CrustStmt = rs_stmt_node(stage, kind, location);
+    var target: *CrustStmt = rs_stmt_node(stage, source -> kind, location);
     if target == null(*CrustStmt) {
-        return false;
+        return;
     }
     var destination: *RsChain = (*loop).continue_target;
-    if kind == CRUST_S_BREAK {
+    if is_break {
         destination = (*loop).break_target;
     }
     rs_exit(function, target, (*loop).scope, destination, null(*RsChain));
     rs_append(output, target);
-    return false;
 }
 
-fn rs_lower_variable(function: *RsFunction, source: *CrustStmt, output: *RsStatements) -> bool {
+fn rs_lower_variable(function: *RsFunction, source: *CrustStmt, output: *RsStatements) -> unit {
     var stage: *RsStage = (*function).stage;
     var location: *CrustLoc = &(*source).loc;
     var local: *RsLocal = rs_local(
@@ -526,13 +534,13 @@ fn rs_lower_variable(function: *RsFunction, source: *CrustStmt, output: *RsState
         location
     );
     if local == null(*RsLocal) {
-        return false;
+        return;
     }
     if (*source).uninitialized {
         if (*local).mode != 0u32 {
             rs_error(stage, location, "borrowed bindings require an initializer");
         }
-        return true;
+        return;
     }
     rs_scope(function);
     var effects: RsStatements = make RsStatements {
@@ -541,17 +549,16 @@ fn rs_lower_variable(function: *RsFunction, source: *CrustStmt, output: *RsState
     };
     var value: *RsValue = rs_immediate(function, (*source).value, &effects);
     if (*stage).failed {
-        return false;
+        return;
     }
     rs_initialize(function, local, value, (*source).syntax_type, &effects, location);
     if (*stage).failed {
-        return false;
+        return;
     }
     rs_append(output, rs_expression_scope(function, &effects, location));
-    return true;
 }
 
-fn rs_lower_effect(function: *RsFunction, source: *CrustStmt, output: *RsStatements) -> bool {
+fn rs_lower_effect(function: *RsFunction, source: *CrustStmt, output: *RsStatements) -> unit {
     var stage: *RsStage = (*function).stage;
     var location: *CrustLoc = &(*source).loc;
     var kind: u32 = (*source).kind;
@@ -563,7 +570,7 @@ fn rs_lower_effect(function: *RsFunction, source: *CrustStmt, output: *RsStateme
     };
     if kind == CRUST_S_RETURN {
         rs_lower_return(function, source, output, &effects);
-        return false;
+        return;
     }
     if kind == rs_kind(stage, RS_DEFER) {
         var call: *CrustExpr = (*source).expr;
@@ -572,29 +579,29 @@ fn rs_lower_effect(function: *RsFunction, source: *CrustStmt, output: *RsStateme
         }
         if (*call).kind != CRUST_E_CALL {
             rs_error(stage, location, "defer requires a call expression");
-            return false;
+            return;
         }
         rs_call(function, call, &effects, enclosing);
     } else {
         if kind == rs_kind(stage, RS_FORGET) {
             if (*function).unsafe_depth == 0usize {
                 rs_error(stage, location, "forget requires an unsafe region");
-                return false;
+                return;
             }
             var value: *RsValue = rs_expr(function, (*source).expr, &effects);
             if (*stage).failed {
-                return false;
+                return;
             }
             if!(*value).owned {
                 rs_error(stage, location, "forget requires an owned value");
-                return false;
+                return;
             }
             rs_transfer(function, value);
         } else {
             if kind == CRUST_S_EXPR {
                 var value: *RsValue = rs_expr(function, (*source).expr, &effects);
                 if (*stage).failed {
-                    return false;
+                    return;
                 }
                 if (*value).unsafe_call {
                     rs_error(stage, location, "unsafe functions can only be called directly");
@@ -604,16 +611,15 @@ fn rs_lower_effect(function: *RsFunction, source: *CrustStmt, output: *RsStateme
                     rs_lower_assignment(function, source, &effects);
                 } else {
                     rs_error(stage, location, "unsupported source statement");
-                    return false;
+                    return;
                 }
             }
         }
     }
     if (*stage).failed {
-        return false;
+        return;
     }
     rs_append(output, rs_expression_scope(function, &effects, location));
-    return true;
 }
 
 fn rs_lower_return(
@@ -685,7 +691,6 @@ fn rs_lower_return(
     }
     rs_leave_scope(function);
     rs_append(output, block);
-    return;
 }
 
 fn rs_check_return_loan(function: *RsFunction, value: *RsValue, location: *CrustLoc) -> bool {

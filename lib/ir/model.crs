@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record IrBody {
+    entry: IrBlock;
+    context: *CrustContext;
+    count: usize;
+}
+
+record IrBlock {
+    body: *IrBody;
+    region: *IrRegion;
+    next: *IrBlock;
+    first: *IrOp;
+    last: *IrOp;
+    arguments: IrValues;
+    incoming: *IrEdge;
+}
+
+record IrRegion {
+    owner: *IrOp;
+    first: *IrBlock;
+    last: *IrBlock;
+    next: *IrRegion;
+}
+
+record IrOp {
+    body: *IrBody;
+    block: *IrBlock;
+    previous: *IrOp;
+    next: *IrOp;
+    regions: *IrRegion;
+    data: *u8;
+    index: usize;
+    links: *IrLinks;
+}
+
+record IrLinks {
+    results: IrValues;
+    operands: IrInputs;
+    successors: *IrEdge;
+}
+
+record IrValues {
+    first: *IrValue;
+    last: *IrValue;
+}
+
+record IrValue {
+    result: *IrOp;
+    argument: *IrBlock;
+    type: *u8;
+    next: *IrValue;
+    uses: *IrUse;
+}
+
+record IrInputs {
+    first: *IrUse;
+    last: *IrUse;
+}
+
+record IrUse {
+    owner: *IrOp;
+    value: *IrValue;
+    next: *IrUse;
+    next_use: *IrUse;
+    back: **IrUse;
+}
+
+record IrEdge {
+    arguments: IrInputs;
+    owner: *IrOp;
+    target: *IrBlock;
+    next: *IrEdge;
+    next_incoming: *IrEdge;
+    back: **IrEdge;
+}

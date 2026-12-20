@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <stddef.h>
+#include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 enum { SLOT_COUNT = 64 };
 
@@ -11,6 +13,7 @@ static unsigned int calls;
 static unsigned int failure;
 static unsigned int busy[SLOT_COUNT];
 static unsigned int reused;
+static const char *release_order;
 
 void *ownership_test_allocate(size_t size);
 void ownership_test_release(void *pointer);
@@ -24,6 +27,9 @@ static void finish(void)
         }
         free(slots[index]);
     }
+    if (release_order != NULL && *release_order != '\0') {
+        abort();
+    }
     if (failure == 0 && !reused) {
         abort();
     }
@@ -35,6 +41,7 @@ void *ownership_test_allocate(size_t size)
     if (calls == 0) {
         const char *choice = getenv("CRUST_TEST_ALLOCATION_FAILURE");
         failure = choice == NULL ? 0 : (unsigned int)strtoul(choice, NULL, 10);
+        release_order = getenv("CRUST_TEST_CELL_ORDER");
         if (atexit(finish) != 0) {
             abort();
         }
@@ -70,6 +77,16 @@ void ownership_test_release(void *pointer)
     }
     for (index = 0; index < SLOT_COUNT; ++index) {
         if (pointer == slots[index] && busy[index]) {
+            if (release_order != NULL) {
+                int64_t value;
+                if (*release_order == '\0' || extents[index] != sizeof(value)) {
+                    abort();
+                }
+                memcpy(&value, pointer, sizeof(value));
+                if (value != *release_order++) {
+                    abort();
+                }
+            }
             busy[index] = 0;
             return;
         }

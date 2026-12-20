@@ -11,7 +11,7 @@ import statistics
 import subprocess
 from pathlib import Path
 
-from measure import ROOT, WORKLOADS, digest, run
+from measure import ROOT, WORKLOADS, digest, run, source_hashes
 
 
 def compare(commands, pairs, rng):
@@ -56,11 +56,7 @@ def main():
         "candidate_diff_sha256": hashlib.sha256(
             subprocess.check_output(["git", "diff", "HEAD"], cwd=ROOT)
         ).hexdigest(),
-        "candidate_source_hashes": {
-            str(path.relative_to(ROOT)): digest(path)
-            for folder in ("stages", "api", "benchmarks/ownership")
-            for path in (ROOT / folder).rglob("*.crs")
-        },
+        "candidate_source_hashes": source_hashes(),
         "driver_hashes": {side: digest(path) for side, path in drivers.items()},
         "build_command": "make build/ownership-cost",
         "build_flags": subprocess.check_output(

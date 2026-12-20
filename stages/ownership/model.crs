@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-const OS_NORMAL: u32 = 0u32;
-const OS_RETURN: u32 = 1u32;
-const OS_TRAP: u32 = 2u32;
-const OS_STOP: u32 = 3u32;
-
 const OS_NO_EFFECT: u32 = 0u32;
 const OS_READ: u32 = 1u32;
 const OS_EDIT: u32 = 2u32;
@@ -210,7 +205,6 @@ record OsState {
     brand: *OsScope;
     domain: *CrustName;
     effect: u32;
-    flow: u32;
 }
 
 record OsCheck {
@@ -243,19 +237,16 @@ record OsLoop {
     exit: *OsState;
     bindings: *OsLoopSlot;
     parent: *OsLoop;
+    has_exit: bool;
 }
 
 record OsLivePlan {
     names: CrustMap;
-    points: CrustMap;
+    points: *OsLivePoint;
     words: usize;
     stamp: usize;
 }
 record OsLivePoint {
-    source: *CrustStmt;
-    previous: *OsLivePoint;
-    body: *OsLivePoint;
-    otherwise: *OsLivePoint;
     before: *u64;
     after: *u64;
 }

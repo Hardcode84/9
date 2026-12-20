@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn os_live_collect(collector: mut OsLiveCollector, node: read IrNode) -> unit access(
+    read,
+    IrGraph
+) {
+    var cursor: IrCursor = ir_visit(read node);
+    while ir_more(read cursor) {
+        if !os_live_record(mut collector, read cursor) {
+            return;
+        }
+        ir_advance(mut cursor);
+    }
+}

@@ -14,7 +14,7 @@ For a single checked provider, use the [root interface](library_api.crs).
 The [example root](../../examples/owned-result/main.crs) builds two
 programs from one [Result library](../../lib/result.crs).
 
-1. Load the reader and resources models. Load the
+1. Load the reader, [IR](../../lib/ir/model.crs), and resources models. Load the
    [receipt](../ownership/library_model.crs), [library model](library_model.crs),
    and [root interface](library_api.crs). Load this package and the selected
    layout package.
@@ -231,6 +231,38 @@ The compiler accepts the [ownership source options](../build/README.md#select-a-
 It reads all captured inputs before it resolves field conditions.
 To select another backend, call `cf_stage_emit(request, emit)` from the
 compiler package. See the [LLVM example](../../tests/tutorials/compiler.crs).
+
+## Bootstrap the compiler
+
+To use the rebuilt compiler, select [generation 3](bootstrap/rebuilt.crs)
+with the entry point `cf_stage_compile`. The ordinary package still
+builds directly from raw Crust. Both packages use the same transfer rules.
+
+| Generation | Input compiler | Result |
+|---|---|---|
+| [0](bootstrap/raw.crs) | Seed and raw stages | Translator for the compiler sources |
+| [1](bootstrap/first.crs) | Generation 0 | First compiler that runs ownership checks |
+| [2](bootstrap/checked.crs) | Generation 1 | First build with checked compiler sources |
+| [3](bootstrap/rebuilt.crs) | Generation 2 | Rebuild for the comparison |
+
+Generation 0 uses the [raw IR library](../../lib/ir/README.md) to lower
+moves, drops, and deferred calls. It can build the checked interface
+without using that interface itself. It skips ownership proofs.
+Use it only for trusted bootstrap inputs. It cannot issue a verified
+receipt. A later check failure stops the build.
+
+The [compiler manifest](bootstrap/compiler.crs) selects full checking for
+the [transfer rules](../resources/transfers.crs) and the
+[liveness traversal](../ownership/live_checked.crs). It trusts the
+[handle provider](../../lib/ir/handles.crs) and the
+[collector adapter](../ownership/live_handles.crs). The other compiler
+sources, including graph construction and the checker itself, remain raw.
+The compiler checks client packages according to their own source options.
+
+Run `make check-ownership-generics`. The [bootstrap test](../../tests/ir_bootstrap.py)
+starts with an empty dependency cache for each generation. It compares
+the generated C and symbol maps. It also checks last use, cleanup order,
+handle lifetimes, and rejection of a loan conflict in the compiler itself.
 
 ## Checks
 

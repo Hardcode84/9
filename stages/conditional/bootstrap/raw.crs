@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
+stage_include(stage, "../../generics/ownership/compiler-sources.crs");
+stage_include(stage, "../extension-sources.crs");
+stage_source(stage, "translate.crs");
+stage_export(stage, "cf_bootstrap_compile");

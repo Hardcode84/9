@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// The context owns all node storage. Keep payloads live through the last use of the body.
+fn ir_body(context: *CrustContext) -> *IrBody {
+    var body: *IrBody = crust_try_alloc(context, sizeof(IrBody), alignof(IrBody)) as *IrBody;
+    if body != null(*IrBody) {
+        body -> context = context;
+        body -> entry.body = body;
+    }
+    return body;
+}
+
+fn ir_append(block: *IrBlock, op: *IrOp) -> unit {
+    op -> block = block;
+    op -> previous = block -> last;
+    if block -> last == null(*IrOp) {
+        block -> first = op;
+    } else {
+        block -> last -> next = op;
+    }
+    block -> last = op;
+}
+
+fn ir_operation(block: *IrBlock, data: *u8) -> *IrOp {
+    var body: *IrBody = block -> body;
+    var op: *IrOp = crust_try_alloc(body -> context, sizeof(IrOp), alignof(IrOp)) as *IrOp;
+    if op != null(*IrOp) {
+        op -> body = body;
+        op -> data = data;
+        op -> index = body -> count;
+        body -> count = body -> count + 1usize;
+        ir_append(block, op);
+    }
+    return op;
+}
+
+// Insert a region before the current first region.
+fn ir_region(owner: *IrOp) -> *IrRegion {
+    var region: *IrRegion = crust_try_alloc(
+        owner -> body -> context,
+        sizeof(IrRegion),
+        alignof(IrRegion)
+    ) as *IrRegion;
+    if region != null(*IrRegion) {
+        region -> owner = owner;
+        region -> next = owner -> regions;
+        owner -> regions = region;
+    }
+    return region;
+}
+
+fn ir_block(region: *IrRegion) -> *IrBlock {
+    var body: *IrBody = region -> owner -> body;
+    var block: *IrBlock = crust_try_alloc(
+        body -> context,
+        sizeof(IrBlock),
+        alignof(IrBlock)
+    ) as *IrBlock;
+    if block != null(*IrBlock) {
+        block -> body = body;
+        block -> region = region;
+        if region -> last == null(*IrBlock) {
+            region -> first = block;
+        } else {
+            region -> last -> next = block;
+        }
+        region -> last = block;
+    }
+    return block;
+}
+
+fn ir_parent(block: *IrBlock) -> *IrOp {
+    if block == null(*IrBlock) || block -> region == null(*IrRegion) {
+        return null(*IrOp);
+    }
+    return block -> region -> owner;
+}
+
+// Detach an attached operation. Its uses and nested regions remain live.
+fn ir_detach(op: *IrOp) -> unit {
+    if op -> previous == null(*IrOp) {
+        op -> block -> first = op -> next;
+    } else {
+        op -> previous -> next = op -> next;
+    }
+    if op -> next == null(*IrOp) {
+        op -> block -> last = op -> previous;
+    } else {
+        op -> next -> previous = op -> previous;
+    }
+    op -> block = null(*IrBlock);
+    op -> previous = null(*IrOp);
+    op -> next = null(*IrOp);
+}
+
+// Reject a cross-body move or a containment cycle before editing the graph.
+fn ir_move(op: *IrOp, block: *IrBlock) -> bool {
+    if op -> body != block -> body {
+        return false;
+    }
+    var parent: *IrOp = ir_parent(block);
+    while parent != null(*IrOp) {
+        if parent == op {
+            return false;
+        }
+        parent = ir_parent(parent -> block);
+    }
+    if op -> block != null(*IrBlock) {
+        ir_detach(op);
+    }
+    ir_append(block, op);
+    return true;
+}

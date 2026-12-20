@@ -164,9 +164,9 @@ fn os_live_end(check: *OsCheck, state: *OsState, bits: *u64, location: *CrustLoc
     }
 }
 
-fn os_live_point(check: *OsCheck, statement: *CrustStmt) -> *OsLivePoint {
+fn os_live_point(check: *OsCheck, op: *IrOp) -> *OsLivePoint {
     if (*check).liveness == null(*OsLivePlan) {
         return null(*OsLivePoint);
     }
-    return crust_map_get(&(*(*check).liveness).points, statement as usize) as *OsLivePoint;
+    return &check -> liveness -> points[op -> index];
 }

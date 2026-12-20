@@ -8,27 +8,26 @@ fn rs_drop_local(function: *RsFunction, source: *CrustExpr, place: *RsValue) -> 
     return (*source).kind == CRUST_E_NAME && local != null(*RsLocal) && (*local).mode == 0u32;
 }
 
-fn rs_drop_borrow(function: *RsFunction, local: *RsLocal, location: *CrustLoc) -> bool {
+fn rs_drop_borrow(function: *RsFunction, local: *RsLocal, location: *CrustLoc) -> unit {
     var stage: *RsStage = (*function).stage;
     // Parameters occupy the outer function scope; source locals occupy its body.
     if (*(*local).scope).parent == null(*RsScope) {
         rs_error(stage, location, "cannot drop a borrowed value");
-        return false;
+        return;
     }
     rs_access(function, local, false, location);
     if!(*stage).delegate_memory && ((*local).readers != 0usize || (*local).exclusive) {
         rs_error(stage, location, "cannot end a borrow with live child loans");
-        return false;
+        return;
     }
     if (*stage).failed {
-        return false;
+        return;
     }
     rs_end_loan(function, local);
     rs_live(function, local, false);
-    return true;
 }
 
-fn rs_lower_drop(function: *RsFunction, source: *CrustStmt, output: *RsStatements) -> bool {
+fn rs_lower_drop(function: *RsFunction, source: *CrustStmt, output: *RsStatements) -> unit {
     var stage: *RsStage = (*function).stage;
     var operand: *CrustExpr = (*source).expr;
     while (*operand).kind == CRUST_E_GROUP {
@@ -40,7 +39,8 @@ fn rs_lower_drop(function: *RsFunction, source: *CrustStmt, output: *RsStatement
             (*operand).name as usize
         ) as *RsLocal;
         if binding != null(*RsLocal) && (*binding).mode != 0u32 {
-            return rs_drop_borrow(function, binding, &(*source).loc);
+            rs_drop_borrow(function, binding, &(*source).loc);
+            return;
         }
     }
     var effects: RsStatements = make RsStatements {
@@ -50,7 +50,7 @@ fn rs_lower_drop(function: *RsFunction, source: *CrustStmt, output: *RsStatement
     rs_scope(function);
     var place: *RsValue = rs_place(function, (*source).expr, &effects, true, false);
     if (*stage).failed {
-        return false;
+        return;
     }
     if !rs_drop_type(stage, (*place).syntax) {
         rs_error(
@@ -58,7 +58,7 @@ fn rs_lower_drop(function: *RsFunction, source: *CrustStmt, output: *RsStatement
             &(*source).loc,
             "drop requires a resource or a record with resource fields"
         );
-        return false;
+        return;
     }
     var local: bool = rs_drop_local(function, (*source).expr, place);
     if !local && (*function).unsafe_depth == 0usize {
@@ -67,18 +67,17 @@ fn rs_lower_drop(function: *RsFunction, source: *CrustStmt, output: *RsStatement
             &(*source).loc,
             "drop requires a whole owner or checked destruction authority"
         );
-        return false;
+        return;
     }
     var action: *CrustStmt = rs_drop_action(function, place, &(*source).loc);
     if (*stage).failed {
-        return false;
+        return;
     }
     rs_append(&effects, action);
     if local {
         rs_live(function, (*place).local, false);
     }
     rs_append(output, rs_expression_scope(function, &effects, &(*source).loc));
-    return!(*stage).failed;
 }
 
 fn rs_drop_action(function: *RsFunction, place: *RsValue, location: *CrustLoc) -> *CrustStmt {

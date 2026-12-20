@@ -8,7 +8,7 @@ Target GCC compilation and linking are excluded. No application artifact cache
 is used. Backend construction and automatic cache validation are separate costs.
 
 ```sh
-make build/ownership-cost
+make build/ownership-cost build/crust-ownership-erasure
 python3 benchmarks/ownership/measure.py --pairs 20 --work build/ownership-cost-run
 ```
 
@@ -67,3 +67,45 @@ sizes. It reports the ownership-pass and total-frontend ratios separately.
 Each ratio has paired samples and a bootstrap interval. The report records
 source and driver hashes, flags, commands, and CPU affinity. Keep it under
 ignored `build/` storage.
+
+## Separate graph construction from lowering
+
+Run `build/ownership-cost flow examples/ownership-basics/last-use.crs`.
+The driver collects declarations, builds each graph once, and reuses it
+during lowering and verification. Use `verify` for the normal compilation
+order and the paired comparison.
+
+The first field on standard error gives the final reservation of the target
+context arena in bytes. This arena grows until context destruction. The
+next five fields give nanoseconds for each phase in order.
+
+1. Read the inputs and collect declarations.
+2. Build the statement graphs.
+3. Lower cleanup and run the seed checks.
+4. Verify ownership.
+5. Emit C.
+
+To count stage calls on Linux x86-64, build a separate instrumented driver
+with GNU linker wrapping. Use the same compiler flags as the timed build.
+The commands below use the default optimization and debug flags.
+
+```sh
+cc -std=c99 -pedantic-errors -Wall -Wextra -Werror -Iinclude -O2 \
+    -c benchmarks/ownership/counts.c -o build/ownership-counts.o
+build/crust-c -o build/ownership-flow \
+    $(python3 tests/prepare.py --build build --sources ownership/package.crs) \
+    tests/ownership_input.crs benchmarks/ownership/driver.crs \
+    --cflag -O2 --cflag -g --ldflag build/ownership-clock.o \
+    --ldflag build/ownership-counts.o --ldflag build/libcrust0.a \
+    --ldflag build/libcrust0_host.a \
+    --ldflag -Wl,--wrap=crust_try_alloc,--wrap=crust_map_get,--wrap=ownership_clock_ns
+build/ownership-flow flow examples/ownership-basics/last-use.crs
+build/ownership-flow flow trusted examples/intrusive/links.crs examples/intrusive/program.crs
+```
+
+Standard output has one row per phase. The columns count calls to
+`crust_try_alloc`, requested bytes, and calls to `crust_map_get`.
+The counters cover calls from the stage to these external symbols.
+They exclude internal seed calls and allocations through other APIs.
+Graph construction must issue zero map lookups. Measure elapsed time
+with the ordinary driver to exclude the counters.

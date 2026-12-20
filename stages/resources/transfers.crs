@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn rs_flow_leaf(kind: u32) -> u32 {
+    if kind == CRUST_S_BREAK {
+        return RS_BREAK;
+    }
+    if kind == CRUST_S_CONTINUE {
+        return RS_CONTINUE;
+    }
+    if kind == CRUST_S_RETURN {
+        return RS_RETURN;
+    }
+    if kind == CRUST_S_TRAP {
+        return RS_TRAP;
+    }
+    return RS_NEXT;
+}
+
+fn rs_flow_loop(paths: u32, condition_exit: bool) -> u32 {
+    var exits: u32 = paths & (RS_RETURN | RS_TRAP);
+    if condition_exit || (paths & RS_BREAK) != 0u32 {
+        exits = exits | RS_NEXT;
+    }
+    return exits;
+}
+
+fn rs_flow_then(paths: u32, next: u32) -> u32 {
+    return (paths & ~RS_NEXT) | next;
+}

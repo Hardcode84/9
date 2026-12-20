@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// A loop consumes its own break and continue transfers. A missing else
+// contributes one path to the continuation.
+const RS_NEXT: u32 = 1u32;
+const RS_BREAK: u32 = 2u32;
+const RS_CONTINUE: u32 = 4u32;
+const RS_RETURN: u32 = 8u32;
+const RS_TRAP: u32 = 16u32;
+
+record RsTransfer {
+    source: *CrustStmt;
+    exits: u32;
+    condition_exit: bool;
+}
+
+fn rs_transfer_info(op: *IrOp) -> *RsTransfer {
+    return op -> data as *RsTransfer;
+}
+
+fn rs_source(op: *IrOp) -> *CrustStmt {
+    return rs_transfer_info(op) -> source;
+}
+
+fn rs_body(op: *IrOp) -> *IrBlock {
+    return op -> regions -> first;
+}
+
+fn rs_other(op: *IrOp) -> *IrOp {
+    if op -> regions -> next == null(*IrRegion) {
+        return null(*IrOp);
+    }
+    return op -> regions -> next -> first -> first;
+}
+
+fn rs_falls(op: *IrOp) -> bool {
+    return op == null(*IrOp) || (rs_transfer_info(op) -> exits & RS_NEXT) != 0u32;
+}
+
+fn rs_flow_region(stage: *RsStage, op: *IrOp) -> *IrBlock {
+    var region: *IrRegion = ir_region(op);
+    if region == null(*IrRegion) {
+        stage -> failed = true;
+        return null(*IrBlock);
+    }
+    var block: *IrBlock = ir_block(region);
+    if block == null(*IrBlock) {
+        stage -> failed = true;
+    }
+    return block;
+}
+
+fn rs_flow_sequence(stage: *RsStage, op: *IrOp, depth: u32) -> u32 {
+    var block: *IrBlock = rs_flow_region(stage, op);
+    var child: *CrustStmt = rs_source(op) -> body;
+    var paths: u32 = RS_NEXT;
+    while child != null(*CrustStmt) && !stage -> failed && (paths & RS_NEXT) != 0u32 {
+        paths = rs_flow_then(paths, rs_flow_op(stage, block, child, depth));
+        child = child -> next;
+    }
+    return paths;
+}
+
+// Report a bad continuation after the reachable statements have been checked.
+fn rs_check_exit(stage: *RsStage, op: *IrOp) -> unit {
+    var last: *IrOp = rs_body(op) -> last;
+    if last != null(*IrOp) && rs_source(last) -> next != null(*CrustStmt) {
+        rs_error(stage, &rs_source(last) -> next -> loc, "statement is unreachable");
+    }
+    if rs_falls(op) && rs_source(op) -> kind == rs_kind(stage, RS_EXIT_BLOCK) {
+        rs_error(
+            stage,
+            &rs_source(op) -> loc,
+            "else block must exit without falling through"
+        );
+    }
+}
+
+fn rs_flow_nested(stage: *RsStage, op: *IrOp, depth: u32) -> u32 {
+    var source: *CrustStmt = rs_source(op);
+    if rs_is_block(stage, source -> kind) {
+        return rs_flow_sequence(stage, op, depth);
+    }
+    var no: *IrBlock = null(*IrBlock);
+    if source -> otherwise != null(*CrustStmt) {
+        no = rs_flow_region(stage, op);
+        if stage -> failed {
+            return 0u32;
+        }
+    }
+    var yes: *IrBlock = rs_flow_region(stage, op);
+    if stage -> failed {
+        return 0u32;
+    }
+    var paths: u32 = rs_flow_op(stage, yes, source -> body, depth);
+    if stage -> failed {
+        return 0u32;
+    }
+    if source -> kind == CRUST_S_IF {
+        if no == null(*IrBlock) {
+            return paths | RS_NEXT;
+        }
+        return paths | rs_flow_op(stage, no, source -> otherwise, depth);
+    }
+    if source -> kind == CRUST_S_WHILE {
+        var info: *RsTransfer = rs_transfer_info(op);
+        info -> condition_exit = !rs_loop_forever(source -> expr);
+        return rs_flow_loop(paths, info -> condition_exit);
+    }
+    return paths;
+}
+
+fn rs_flow_op(stage: *RsStage, block: *IrBlock, source: *CrustStmt, depth: u32) -> u32 {
+    if depth >= RS_STATEMENT_DEPTH_LIMIT {
+        rs_error(stage, &source -> loc, "semantic traversal depth limit of 256 exceeded");
+        return 0u32;
+    }
+    var info: *RsTransfer = rs_alloc(stage, sizeof(RsTransfer), alignof(RsTransfer)) as *RsTransfer;
+    if info == null(*RsTransfer) {
+        return 0u32;
+    }
+    var op: *IrOp = ir_operation(block, info as *u8);
+    if op == null(*IrOp) {
+        stage -> failed = true;
+        return 0u32;
+    }
+    info -> source = source;
+    if rs_is_block(stage, source -> kind) || source -> kind == CRUST_S_IF || source -> kind == CRUST_S_WHILE || source -> kind == rs_kind(
+        stage,
+        RS_UNSAFE
+    ) {
+        info -> exits = rs_flow_nested(stage, op, depth + 1u32);
+    } else {
+        info -> exits = rs_flow_leaf(source -> kind);
+    }
+    return info -> exits;
+}
+
+// Each concrete body and each abstract proof owns a distinct graph.
+fn rs_flow(stage: *RsStage, global: *RsGlobal) -> *IrOp {
+    if global -> flow != null(*IrOp) {
+        return global -> flow;
+    }
+    var body: *IrBody = ir_body(stage -> context);
+    if body == null(*IrBody) {
+        stage -> failed = true;
+        return null(*IrOp);
+    }
+    rs_flow_op(stage, &body -> entry, global -> source -> body, 0u32);
+    if !stage -> failed {
+        global -> flow = body -> entry.first;
+    }
+    return global -> flow;
+}

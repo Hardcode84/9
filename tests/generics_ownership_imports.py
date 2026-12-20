@@ -261,7 +261,13 @@ def check_conditional_library(suite, driver, layout, sanitize):
 
     allocation = client_args("allocation", instrument_allocator(heap))
     suite.command([driver, layout, *allocation[1:]])
-    execute_allocations(*allocation[6:8], ROOT, sanitize, (b"AB\n", b"", b"", b"A"))
+    execute_allocations(
+        *allocation[6:8],
+        ROOT,
+        sanitize,
+        (b"AB\n", b"", b"", b"A"),
+        cell_order=("CAB", "", "A", "CA"),
+    )
 
     for profile in ([], ["record" if layout == "union" else "union"]):
         result = suite.command([driver, *profile, *args[1:]], expected=1)

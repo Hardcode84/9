@@ -172,21 +172,17 @@ fn os_loop_scalars(
 fn os_loop_bindings(
     check: *OsCheck,
     state: *OsState,
-    statement: *CrustStmt,
+    root: *IrOp,
     bindings: **OsLoopSlot
 ) -> unit {
-    while statement != null(*CrustStmt) && !os_failed(check) {
-        if !os_enter(check, &(*statement).loc) {
-            return;
-        }
+    var op: *IrOp = root;
+    while op != null(*IrOp) && !os_failed(check) {
+        var statement: *CrustStmt = rs_source(op);
         if (*statement).kind == CRUST_S_ASSIGN {
             os_loop_assignment(check, state, (*statement).expr, bindings);
         }
         // A shadowed name may widen an outer slot; this only discards entry facts.
-        os_loop_bindings(check, state, (*statement).body, bindings);
-        os_loop_bindings(check, state, (*statement).otherwise, bindings);
-        (*check).depth = (*check).depth - 1usize;
-        statement = (*statement).next;
+        op = ir_next_inside(root, op);
     }
 }
 
@@ -328,10 +324,12 @@ fn os_loop_backedge(
     }
 }
 
-fn os_checked_loop(check: *OsCheck, state: *OsState, statement: *CrustStmt) -> unit {
+fn os_checked_loop(check: *OsCheck, state: *OsState, op: *IrOp) -> unit {
+    var statement: *CrustStmt = rs_source(op);
     var bindings: *OsLoopSlot = null(*OsLoopSlot);
     os_loop_scalars(check, state, &bindings, &(*statement).loc);
-    os_loop_bindings(check, state, (*statement).body, &bindings);
+    var inner: *IrOp = rs_body(op) -> first;
+    os_loop_bindings(check, state, inner, &bindings);
     if os_failed(check) {
         return;
     }
@@ -343,33 +341,30 @@ fn os_checked_loop(check: *OsCheck, state: *OsState, statement: *CrustStmt) -> u
         entry: &entry,
         exit: &exit,
         bindings: bindings,
-        parent: (*check).loop
+        parent: (*check).loop,
+        has_exit: rs_transfer_info(op) -> condition_exit
     };
     (*check).loop = &loop;
     os_condition(check, state, (*statement).expr, &body, &exit);
     os_end_expression(check, &body, before);
     os_end_expression(check, &exit, before);
-    var point: *OsLivePoint = os_live_point(check, statement);
+    var point: *OsLivePoint = os_live_point(check, op);
     if point != null(*OsLivePoint) {
         os_live_end(check, &exit, (*point).after, &(*statement).loc);
     }
-    if rs_loop_forever((*statement).expr) {
-        exit.flow = OS_STOP;
-    }
-    if !os_failed(check) {
-        os_statement(check, &body, (*statement).body);
-    }
+    os_statement(check, &body, inner);
     (*check).loop = loop.parent;
     if os_failed(check) {
         return;
     }
-    if body.flow == OS_NORMAL {
+    if rs_falls(inner) {
         os_loop_backedge(check, &entry, &body, bindings, &(*statement).loc);
     }
     * state = exit;
 }
 
-fn os_loop_jump(check: *OsCheck, state: *OsState, statement: *CrustStmt) -> unit {
+fn os_loop_jump(check: *OsCheck, state: *OsState, op: *IrOp) -> unit {
+    var statement: *CrustStmt = rs_source(op);
     var loop: *OsLoop = (*check).loop;
     if loop == null(*OsLoop) {
         os_error(check, &(*statement).loc, "loop exit outside a loop");
@@ -381,7 +376,7 @@ fn os_loop_jump(check: *OsCheck, state: *OsState, statement: *CrustStmt) -> unit
     if os_failed(check) {
         return;
     }
-    if (*statement).kind == CRUST_S_CONTINUE {
+    if rs_transfer_info(op) -> exits == RS_CONTINUE {
         os_loop_backedge(
             check,
             (*loop).entry,
@@ -391,12 +386,12 @@ fn os_loop_jump(check: *OsCheck, state: *OsState, statement: *CrustStmt) -> unit
         );
     } else {
         var exit: *OsState = (*loop).exit;
-        if (*exit).flow != OS_NORMAL {
+        if !loop -> has_exit {
+            loop -> has_exit = true;
             *exit = *state;
         } else {
             var previous: OsState = *exit;
             os_join(check, exit, &previous, state, &(*statement).loc);
         }
     }
-    (*state).flow = OS_STOP;
 }

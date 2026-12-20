@@ -13,7 +13,7 @@ fn cost_report(read_ns: u64, lower_ns: u64, check_ns: u64, emit_ns: u64) -> unit
     c_driver_stderr("\n");
 }
 
-fn cost_run(cli: *CCli, trusted: *CrustSource, count: usize, verify: bool) -> bool {
+fn cost_run(cli: *CCli, trusted: *CrustSource, count: usize, mode: *u8) -> bool {
     var resources: RsStage = uninit;
     rs_init(&resources, (*cli).stage.status.context);
     var stage: OsStage = uninit;
@@ -22,7 +22,46 @@ fn cost_run(cli: *CCli, trusted: *CrustSource, count: usize, verify: bool) -> bo
     if !os_trust_sources(&stage, trusted, count) || !os_driver_read(cli, &stage) {
         return false;
     }
-    return cost_body(cli, &stage, &resources, verify, start);
+    if c_equal(mode, "flow") {
+        return cost_flow(cli, &stage, &resources, start);
+    }
+    return cost_body(cli, &stage, &resources, c_equal(mode, "verify"), start);
+}
+
+// Build the same graphs before lowering so that the graph interval contains no cleanup work.
+fn cost_flow(cli: *CCli, stage: *OsStage, resources: *RsStage, start: u64) -> bool {
+    if !os_collect(stage) {
+        return false;
+    }
+    var begin: u64 = ownership_clock_ns();
+    var global: *RsGlobal = resources -> first_global;
+    while global != null(*RsGlobal) {
+        if global -> source -> kind == CRUST_D_FUNCTION && rs_flow(resources, global) == null(
+            *IrOp
+        ) {
+            return false;
+        }
+        global = global -> next;
+    }
+    var built: u64 = ownership_clock_ns();
+    if !os_lower_collected(stage) {
+        return false;
+    }
+    var lower_end: u64 = ownership_clock_ns();
+    if !os_verify(stage) {
+        return false;
+    }
+    var check_end: u64 = ownership_clock_ns();
+    if !c_driver_names(&cli -> driver) || !c_emit(&cli -> stage, null(*CrustDecl)) {
+        return false;
+    }
+    var end: u64 = ownership_clock_ns();
+    c_driver_print_number(resources -> context -> arena.bytes_reserved as u64);
+    c_driver_stderr(" ");
+    c_driver_print_number(begin - start);
+    c_driver_stderr(" ");
+    cost_report(built - begin, lower_end - built, check_end - lower_end, end - check_end);
+    return true;
 }
 
 fn cost_body(
@@ -57,7 +96,10 @@ fn main(argc: i32, argv: **u8) -> i32 {
         return cost_import(argc, argv);
     }
     if argc < 3i32 || (
-        !c_equal(argv[1usize], "verify") && !c_equal(argv[1usize], "lower")
+        !c_equal(argv[1usize], "verify") && !c_equal(argv[1usize], "lower") && !c_equal(
+            argv[1usize],
+            "flow"
+        )
     ) {
         return 2i32;
     }
@@ -81,7 +123,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
         valid = c_driver_parse(&cli, request.argc, request.argv, 0i32);
     }
     if valid {
-        valid = cost_run(&cli, trusted, count, c_equal(argv[1usize], "verify"));
+        valid = cost_run(&cli, trusted, count, argv[1usize]);
     }
     if context.error_count != 0usize {
         c_driver_diagnostic(&context, argv[0usize]);

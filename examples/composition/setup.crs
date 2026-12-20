@@ -13,22 +13,26 @@ fn composition_stages(
         "../../stages/reader/extension.crs"
     ) && host_source(root, "../../stages/source/model.crs") && host_source(
         root,
-        "../../stages/resources/model.crs"
-    ) && host_source(root, "../../stages/resources/extension.crs") && host_source(
+        "../../lib/ir/model.crs"
+    ) && host_source(root, "../../stages/resources/model.crs") && host_source(
         root,
-        "../../stages/ownership/model.crs"
-    ) && host_source(root, "../../stages/ownership/extension.crs") && host_source(
+        "../../stages/resources/extension.crs"
+    ) && host_source(root, "../../stages/ownership/model.crs") && host_source(
         root,
-        "../../stages/overload/model.crs"
-    ) && host_source(root, "../../stages/overload/extension.crs") && application_load(
+        "../../stages/ownership/extension.crs"
+    ) && host_source(root, "../../stages/overload/model.crs") && host_source(
+        root,
+        "../../stages/overload/extension.crs"
+    ) && application_load(stages, backend, "stages/ownership/package.crs") && application_load(
         stages,
         backend,
-        "stages/ownership/package.crs"
-    ) && application_load(stages, backend, "stages/overload/package.crs") && host_source(
+        "stages/overload/package.crs"
+    ) && host_source(root, "../../stages/composition/model.crs") && host_source(
         root,
-        "../../stages/composition/model.crs"
-    ) && host_source(root, "../../stages/composition/extension.crs") && host_source(
-        root,
-        "reader-api.crs"
-    ) && application_load(stages, backend, "examples/composition/reader-package.crs");
+        "../../stages/composition/extension.crs"
+    ) && host_source(root, "reader-api.crs") && application_load(
+        stages,
+        backend,
+        "examples/composition/reader-package.crs"
+    );
 }

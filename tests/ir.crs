@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn test_ir_edits(body: *IrBody, other: *IrBody) -> unit {
+    var root: *IrBlock = &body -> entry;
+    var x: *IrValue = ir_argument(root, "i32");
+    var y: *IrValue = ir_argument(root, x -> type);
+    var foreign_value: *IrValue = ir_argument(&other -> entry, x -> type);
+    var a: *IrOp = ir_operation(root, "branch");
+    var b: *IrOp = ir_operation(root, "use");
+    var c: *IrOp = ir_operation(root, "return");
+    var first: *IrUse = ir_operand(a, x);
+    var middle: *IrUse = ir_operand(b, x);
+    var last: *IrUse = ir_operand(c, x);
+    test_ir_cross_body(first, x, foreign_value, a, other);
+    test_ir_uses(first, middle, last, x, y);
+    ir_detach(b);
+    if a -> next != c || c -> previous != a || !ir_move(b, root) || root -> last != b {
+        trap;
+    }
+    if !ir_erase(b) || !ir_erase(a) || root -> first != c || x -> uses != last || last -> next_use != null(
+        *IrUse
+    ) {
+        trap;
+    }
+}
+
+fn test_ir_cross_body(
+    first: *IrUse,
+    x: *IrValue,
+    foreign_value: *IrValue,
+    a: *IrOp,
+    other: *IrBody
+) -> unit {
+    if ir_replace(first, foreign_value) || ir_replace_all(x, foreign_value) || ir_move(
+        a,
+        &other -> entry
+    ) {
+        trap;
+    }
+}
+
+fn test_ir_uses(
+    first: *IrUse,
+    middle: *IrUse,
+    last: *IrUse,
+    x: *IrValue,
+    y: *IrValue
+) -> unit {
+    if !ir_replace(middle, y) || x -> uses != last || last -> next_use != first || y -> uses != middle {
+        trap;
+    }
+    if !ir_replace(first, y) || !ir_replace_all(y, x) || !ir_replace_all(x, x) || y -> uses != null(
+        *IrUse
+    ) {
+        trap;
+    }
+    if first -> value != x || middle -> value != x || last -> value != x {
+        trap;
+    }
+}
+
+fn test_ir_regions(body: *IrBody, other: *IrBody) -> unit {
+    var entry: *IrBlock = &body -> entry;
+    var parent: *IrOp = ir_operation(entry, "loop");
+    var nested: *IrRegion = ir_region(parent);
+    var header: *IrBlock = ir_block(nested);
+    var exit: *IrBlock = ir_block(nested);
+    var initial: *IrValue = ir_argument(entry, "i32");
+    var carried: *IrValue = ir_argument(header, initial -> type);
+    var final_value: *IrValue = ir_argument(exit, initial -> type);
+    var step: *IrOp = ir_operation(header, "step");
+    var next: *IrValue = ir_result(step, initial -> type);
+    var use: *IrUse = ir_operand(step, carried);
+    var enter: *IrEdge = ir_successor(parent, header);
+    var start: *IrUse = ir_forward(enter, initial);
+    var repeat: *IrEdge = ir_successor(step, header);
+    var increment: *IrUse = ir_forward(repeat, next);
+    var external: *IrOp = ir_operation(entry, "external");
+    var edge: *IrEdge = ir_successor(external, header);
+    var input: *IrUse = ir_forward(edge, initial);
+    test_ir_edges(parent, header, exit, edge, repeat, enter, other);
+    if start -> value != initial || increment -> value != next {
+        trap;
+    }
+    var leak: *IrUse = ir_operand(external, next);
+    if ir_erase(parent) || !ir_replace(leak, initial) {
+        trap;
+    }
+    var tail: *IrOp = ir_operation(exit, "end");
+    var read_next: *IrUse = ir_operand(tail, next);
+    if ir_erase(step) {
+        trap;
+    }
+    var before: *IrBlock = ir_block(ir_region(parent));
+    var early: *IrOp = ir_operation(before, "setup");
+    var setup: *IrUse = ir_operand(early, initial);
+    var leave: *IrEdge = ir_successor(tail, entry);
+    var result: *IrUse = ir_forward(leave, final_value);
+    if !ir_erase(parent) || initial -> uses != leak || leak -> next_use != input || input -> next_use != null(
+        *IrUse
+    ) || entry -> incoming != edge {
+        trap;
+    }
+    if !ir_erase(external) || entry -> incoming != null(*IrEdge) || initial -> uses != null(
+        *IrUse
+    ) {
+        trap;
+    }
+}
+
+fn main(argc: i32, argv: **u8) -> i32 {
+    test_ir_allocation();
+    var context: CrustContext = uninit;
+    crust_context_init(&context, null(*CrustAllocator));
+    var other: *IrBody = ir_body(&context);
+    test_ir_edits(ir_body(&context), other);
+    test_ir_regions(ir_body(&context), other);
+    crust_context_destroy(&context);
+    return 0i32;
+}
+
+fn test_ir_edges(
+    parent: *IrOp,
+    header: *IrBlock,
+    exit: *IrBlock,
+    edge: *IrEdge,
+    repeat: *IrEdge,
+    enter: *IrEdge,
+    other: *IrBody
+) -> unit {
+    var entry: *IrBlock = parent -> block;
+    if ir_move(parent, exit) || ir_redirect(edge, &other -> entry) || ir_erase(parent) {
+        trap;
+    }
+    if !ir_redirect(repeat, exit) || edge -> next_incoming != enter || !ir_redirect(edge, entry) {
+        trap;
+    }
+    if header -> incoming != enter || exit -> incoming != repeat {
+        trap;
+    }
+}
+
+fn ir_fail_alloc(user: *u8, size: usize) -> *u8 {
+    return null(*u8);
+}
+fn ir_fail_release(user: *u8, allocation: *u8) -> unit {
+    trap;
+}
+
+fn test_ir_allocation() -> unit {
+    var allocator: CrustAllocator = make CrustAllocator {
+        user: null(*u8),
+        allocate: ir_fail_alloc,
+        release: ir_fail_release
+    };
+    var context: CrustContext = uninit;
+    crust_context_init(&context, &allocator);
+    if ir_body(&context) != null(*IrBody) || context.error_count == 0usize {
+        trap;
+    }
+    crust_context_destroy(&context);
+}

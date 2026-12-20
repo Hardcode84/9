@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: Apache-2.0
+
+union Storage!(A, B) {
+    value: A;
+    error: B;
+}
+record Result!(T, E) {
+    ok: bool;
+    data: Storage!(T when ok, E when !ok);
+}
+fn ok!(T, E)(x: T) -> Result!(T, E) {
+    return make Result!(T, E) {
+        ok: true,
+        data: make Storage!(T, E) {
+            value: move x
+        }
+    };
+}
+fn err!(T, E)(e: E) -> Result!(T, E) {
+    return make Result!(T, E) {
+        ok: false,
+        data: make Storage!(T, E) {
+            error: move e
+        }
+    };
+}

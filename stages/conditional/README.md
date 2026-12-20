@@ -10,7 +10,26 @@ The [file example](../../examples/owned-result/README.md) selects the
 
 ## Independent generic libraries
 
-Use the [generic library interface](../generics/ownership/README.md#independent-libraries)
+For a single checked provider, use the [root interface](library_api.crs).
+The [example root](../../examples/owned-result/main.crs) builds two
+programs from one [Result library](../../lib/result.crs).
+
+1. Load the reader and resources models. Load the
+   [receipt](../ownership/library_model.crs), [library model](library_model.crs),
+   and [root interface](library_api.crs). Load this package and the selected
+   layout package.
+2. Call `conditional_publish` with the root context, provider source,
+   absolute path of a trusted cache directory, profile name, and layout
+   reader. Stop if the return value is null. Keep the returned library,
+   root context, directory, profile name, and reader live for all clients.
+3. Call `conditional_import_build` for each set of client files. Supply the
+   library, command arguments, and backend callback. Each call checks a
+   separate client. For a root source range, use `conditional_import_program`
+   with a fresh `CrustBuild` context. Use the same target layout as the
+   provider and a distinct source identity for the root.
+
+For multiple provider inputs or explicit trust, use the
+[generic library interface](../generics/ownership/README.md#independent-libraries)
 in both the provider and the client. For each program, allocate a fresh
 [`CfStage`](model.crs) and `OgExtension`. Call
 [`cf_extension`](extension.crs) with their addresses and the layout reader.

@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Check a complete provider. Use an absolute trusted cache directory and
+// a distinct profile name for each reader configuration. Keep the directory,
+// profile, layout callback, and context live through the last import.
+extern fn conditional_publish(
+    context: *CrustContext,
+    source: *CrustSource,
+    directory: *u8,
+    profile: *u8,
+    read_layout: fn(*CrustReader) -> *RsRecordLayout
+) -> *ConditionalLibrary = "conditional_publish";
+
+// Supply an unchanged library from conditional_publish and a fresh client
+// context with the same target layout. Use distinct source identities.
+extern fn conditional_import_program(
+    request: *CrustBuild,
+    library: *ConditionalLibrary,
+    emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
+) -> i32 = "conditional_import_program";
+
+// Build client files with a fresh host context and report any diagnostic.
+fn conditional_import_build(
+    library: *ConditionalLibrary,
+    argc: i32,
+    argv: **u8,
+    emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
+) -> i32 {
+    var context: CrustContext = uninit;
+    crust_context_init(&context, null(*CrustAllocator));
+    var request: CrustBuild = make CrustBuild {
+        context: &context,
+        source: null(*CrustSource),
+        target_begin: 0usize,
+        argc: argc,
+        argv: argv
+    };
+    var result: i32 = conditional_import_program(&request, library, emit);
+    if context.error_count != 0usize {
+        crust_run_diagnostic(&context);
+    }
+    crust_context_destroy(&context);
+    return result;
+}

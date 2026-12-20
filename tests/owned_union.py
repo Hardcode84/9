@@ -371,13 +371,9 @@ def main():
     with tempfile.TemporaryDirectory(dir=build, prefix="owned-union-") as tmp:
         directory = Path(tmp)
         # Read both the operations and the payload definition before the union.
-        example = (ROOT / "examples/owned-result/program.crs").read_text()
-        start = example.index("union Storage")
-        end = example.index("fn open_file")
-        client = directory / "client.crs"
-        client.write_text(example[:start] + example[end:])
-        types = directory / "types.crs"
-        types.write_text(example[start:end])
+        client = ROOT / "examples/owned-result/program.crs"
+        types = ROOT / "lib/result.crs"
+        example = client.read_text()
         common = ROOT / "tests/conditional_payloads.crs"
         plain = [common, ROOT / "tests/conditional_records.crs"]
         for compiler, name, inputs, output in (
@@ -400,7 +396,7 @@ def main():
         command([records, "--check", mixed])
         union_cases = rejection_cases(True)
         record_cases = rejection_cases(False)
-        unchecked = (
+        unchecked = types.read_text() + (
             example[: example.index("    if raw == -1i32")]
             + example[example.index("    var file: File = make File") :]
         )

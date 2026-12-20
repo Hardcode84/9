@@ -106,7 +106,7 @@ def main():
     if work.exists():
         shutil.rmtree(work)
     work.mkdir()
-    for part in ("api", "stages", "examples"):
+    for part in ("api", "stages", "examples", "lib"):
         shutil.copytree(ROOT / part, work / part)
     (work / "build").mkdir()
     seed = work / ("build/crust.exe" if WINDOWS else "build/crust")

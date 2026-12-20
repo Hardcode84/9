@@ -958,7 +958,7 @@ def check_examples(suite):
     package = suite.work / "example package"
     if package.exists():
         shutil.rmtree(package)
-    for directory in ("examples", "api", "stages"):
+    for directory in ("examples", "api", "stages", "lib"):
         shutil.copytree(ROOT / directory, package / directory)
     output = package / "build"
     output.mkdir()
@@ -975,6 +975,10 @@ def check_examples(suite):
 
     compile_example("composition")
     assert suite.command([output / "composition"]).stdout == b"!B"
+
+    compile_example("owned-result")
+    assert suite.command([output / "owned-result"]).stdout == b"FF"
+    assert suite.command([output / "owned-heap"]).stdout == b"AB\n"
 
     hello = compile_example("hello")
     assert suite.command([output / "hello"]).stdout == b"Hello, world!\n"

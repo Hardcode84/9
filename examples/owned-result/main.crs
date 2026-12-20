@@ -15,10 +15,13 @@ if !application_backend(run, stages, &backend, c_backend_build) {
 if !host_source(run, "../../stages/reader/model.crs") || !host_source(
     run,
     "../../stages/resources/model.crs"
-) || !host_source(run, "../../stages/conditional/api.crs") || !host_source(
+) || !host_source(run, "../../stages/ownership/library_model.crs") || !host_source(
     run,
-    "../../stages/conditional/build.crs"
-) || !host_source(run, "../../stages/union/storage/api.crs") {
+    "../../stages/conditional/library_model.crs"
+) || !host_source(run, "../../stages/conditional/library_api.crs") || !host_source(
+    run,
+    "../../stages/union/storage/api.crs"
+) {
     return 1i32;
 };
 if !application_load(stages, &backend, "stages/conditional/package.crs") || !application_load(
@@ -29,16 +32,50 @@ if !application_load(stages, &backend, "stages/conditional/package.crs") || !app
     return 1i32;
 };
 
-var arguments: [*u8; 3] = make [*u8; 3] {
-    "-o",
-    host_path(run, "../../build/owned-result"),
-    host_path(run, "program.crs")
+var provider: *CrustSource = host_input(run, "../../lib/result.crs", 1u64);
+if provider == null(*CrustSource) {
+    return 1i32;
 };
-return conditional_build(
-    null(*CrustSource),
-    0usize,
-    3i32,
-    &arguments[0usize],
-    ul_read_layout,
-    backend.emit
+var library: *ConditionalLibrary = conditional_publish(
+    run -> context,
+    provider,
+    stages -> directory,
+    "conditional-union-v1",
+    ul_read_layout
 );
+if library == null(*ConditionalLibrary) {
+    return 1i32;
+};
+
+fn build_client(
+    root: *CrustRun,
+    library: *ConditionalLibrary,
+    backend: *ApplicationBackend,
+    source: *u8,
+    output: *u8
+) -> i32 {
+    var arguments: [*u8; 3] = make [*u8; 3] {
+        "-o",
+        host_path(root, output),
+        host_path(root, source)
+    };
+    if arguments[1usize] == null(*u8) || arguments[2usize] == null(*u8) {
+        return 1i32;
+    }
+    return conditional_import_build(library, 3i32, &arguments[0usize], backend -> emit);
+}
+
+if run -> argc != 0i32 {
+    return conditional_import_build(library, run -> argc, run -> argv, backend.emit);
+};
+var status: i32 = build_client(
+    run,
+    library,
+    &backend,
+    "program.crs",
+    "../../build/owned-result"
+);
+if status != 0i32 {
+    return status;
+};
+return build_client(run, library, &backend, "heap.crs", "../../build/owned-heap");

@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Return an owned file or an error
+# Use one Result library in two programs
 
 Run these commands from the repository root on Linux.
 
@@ -8,16 +8,31 @@ Run these commands from the repository root on Linux.
 make all
 build/crust examples/owned-result/main.crs
 build/owned-result
+build/owned-heap
 ```
 
-The program prints `FF` and exits with status zero. Each `F` follows a
-successful call to `close`.
+The file program prints `FF`. Each `F` follows a successful call to
+`close`. The heap program prints `AB` and a newline. Both programs exit
+with status zero.
 
 The [root](main.crs) loads [conditional fields](../../stages/conditional/README.md)
 and [union storage](../../stages/union/storage/README.md) separately.
-The [program](program.crs) declares `Result!(T, E)` as a record. Its `ok`
+It checks and publishes [the library](../../lib/result.crs) once per
+invocation. The root keeps the receipt and passes it to each client.
+Each client has a separate compiler context and selects its own payload
+types. The root sends both programs to the selected backend.
+
+To check one client, pass its path to the root.
+
+```sh
+build/crust examples/owned-result/main.crs --check examples/owned-result/heap.crs
+```
+
+## File ownership
+
+The library declares `Result!(T, E)` as a record. Its `ok`
 field selects one member of `Storage!(T, E)`. Both members start at the
-same address. The program checks that `Storage!(File, i32)` occupies four
+same address. The [file client](program.crs) checks that `Storage!(File, i32)` occupies four
 bytes and that the full result occupies eight bytes.
 
 The declaration `owns(handle)` requires a valid descriptor in each `File`.
@@ -39,7 +54,22 @@ initializer with `owned field requires a successful acquisition check`.
 Remove `drop result` to check the replacement rule. Compilation stops at the
 next assignment with `assignment would overwrite a live owner`.
 
-To try separate storage, change `union Storage` to `record Storage`.
+## Heap ownership
+
+The [heap client](heap.crs) uses `Result!(CellOwner, i32)`. If allocation
+fails, `cell_new` returns an error. On success, the caller moves the owner
+out of the result. A view of the first cell stays valid when the program
+drops a different cell. The program ends the view before it drops the
+first owner. It then allocates a replacement.
+
+Compare this client with the [nullable owner](../ownership-basics/heap.crs).
+Run `make check-ownership-generics` to test failure at each allocation and
+reuse of the same address.
+
+## Separate storage
+
+To try separate storage, change `union Storage` to `record Storage`
+in [the library](../../lib/result.crs).
 Change the size checks to eight bytes for the storage and twelve bytes
 for the result. The same tag still selects exactly one active member.
-The program still prints `FF`.
+The two programs give the same output as before.

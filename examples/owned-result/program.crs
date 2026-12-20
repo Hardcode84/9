@@ -16,30 +16,7 @@ fn file_drop(file: mut File) -> unit {
     }
     put(70i32);
 }
-union Storage!(A, B) {
-    value: A;
-    error: B;
-}
-record Result!(T, E) {
-    ok: bool;
-    data: Storage!(T when ok, E when !ok);
-}
-fn ok!(T, E)(x: T) -> Result!(T, E) {
-    return make Result!(T, E) {
-        ok: true,
-        data: make Storage!(T, E) {
-            value: move x
-        }
-    };
-}
-fn err!(T, E)(e: E) -> Result!(T, E) {
-    return make Result!(T, E) {
-        ok: false,
-        data: make Storage!(T, E) {
-            error: move e
-        }
-    };
-}
+
 fn open_file(fd: i32) -> Result!(File, i32) {
     var raw: i32 = acquire_fd(fd);
     if raw == -1i32 {

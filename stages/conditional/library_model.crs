@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record ConditionalLibrary {
+    receipt: OwnershipLibrary;
+    directory: *u8;
+    profile: *u8;
+    read_layout: fn(*CrustReader) -> *RsRecordLayout;
+}

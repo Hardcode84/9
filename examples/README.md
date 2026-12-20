@@ -107,7 +107,7 @@ separates application rules from container-author obligations.
 | 13 | [Generics with ownership](generics/ownership/README.md) | Check generic payload contracts and use an intrusive container with plain and resource payloads |
 | 14 | [Stage composition](composition/README.md) | Select ownership and overload providers through ordered reader and source query chains |
 | 15 | [Tagged unions](union/README.md) | Define variants and select an arm with an exhaustive match in an external stage |
-| 16 | [Owned results](owned-result/README.md) | Move a file into a generic result and close it on the selected path |
+| 16 | [Owned results](owned-result/README.md) | Publish one generic library for a file and a heap owner |
 | 17 | [Formatting](format/README.md) | Apply a fixed layout with a source-selected service and check or update files |
 
 The overload and ownership tutorials include deliberate compiler errors.
@@ -125,7 +125,7 @@ Each example has its own directory and README.
 | [arguments](arguments/README.md) | Separate compiler arguments from target arguments | Each target argument on its own line |
 | [multiple-files](multiple-files/README.md) | Select and compile two target files | `Hello from another source file!` |
 | [modules](modules/README.md) | Compile separate namespaces and import selected names | `modules: 42` |
-| [owned-result](owned-result/README.md) | Return a file or an error and check cleanup | `FF` |
+| [owned-result](owned-result/README.md) | Return a file or a heap owner and check cleanup | `FF` and `AB` |
 | [union](union/README.md) | Construct events and handle each variant | `union: OK` |
 | [generics](generics/README.md) | Specialize a shared pair definition for two payload types | `generics: OK` |
 | [native](native/README.md) | Bootstrap stages and execute compilation functions natively | `Hello from a bootstrapped native stage!` |

@@ -22,6 +22,10 @@ fn og_driver_sources(
     ) {
         return false;
     }
+    if !og_driver_namespace(program, cli -> source_count) {
+        return false;
+    }
+    var first: u64 = program -> generics.namespace - cli -> source_count as u64;
     index = 0usize;
     while index < (*cli).source_count {
         var source: *CrustSource = &(*cli).sources[index];
@@ -31,6 +35,7 @@ fn og_driver_sources(
             c_driver_read_error(&(*cli).driver, (*source).path);
             return false;
         }
+        source -> identity = first + index as u64;
         (*source).bytes = bytes;
         (*source).size = size;
         var success: bool = og_read(program, source, false);
@@ -43,7 +48,8 @@ fn og_driver_sources(
     return true;
 }
 
-fn og_driver_namespace(program: *OgProgram) -> bool {
+// Reserve consecutive identities for command-line files, then the generated unit.
+fn og_driver_namespace(program: *OgProgram, files: usize) -> bool {
     var namespace: u64 = 0u64;
     var input: *CrustUnit = (*program).generics.syntax.units;
     while input != null(*CrustUnit) {
@@ -52,7 +58,7 @@ fn og_driver_namespace(program: *OgProgram) -> bool {
         }
         input = (*input).next;
     }
-    if namespace == ~0u64 {
+    if namespace >= ~0u64 - files as u64 {
         crust_set_error(
             &(*program).generics.context,
             null(*CrustSource),
@@ -61,7 +67,7 @@ fn og_driver_namespace(program: *OgProgram) -> bool {
         );
         return false;
     }
-    (*program).generics.namespace = namespace + 1u64;
+    (*program).generics.namespace = namespace + files as u64 + 1u64;
     return true;
 }
 
@@ -113,25 +119,48 @@ fn og_driver(
     extension: *OgExtension
 ) -> i32 {
     var program: OgProgram = uninit;
-    og_init(&program, &(*(*request).context).arena.allocator, 0u64, extension);
-    gs_context_layout(&program.generics.context, (*request).context);
-    gs_context_layout(&program.generics.syntax, (*request).context);
+    og_driver_begin(&program, request -> context, extension);
+    var result: i32 = og_driver_run(request, &program, trusted, count, emit);
+    og_driver_end(&program, request -> context);
+    return result;
+}
+
+fn og_driver_begin(program: *OgProgram, context: *CrustContext, extension: *OgExtension) -> unit {
+    og_init(program, &context -> arena.allocator, 0u64, extension);
+    gs_context_layout(&program -> generics.context, context);
+    gs_context_layout(&program -> generics.syntax, context);
+}
+
+fn og_driver_end(program: *OgProgram, context: *CrustContext) -> unit {
+    og_driver_diagnostic(context, &program -> generics.syntax);
+    og_driver_diagnostic(context, &program -> generics.context);
+    og_destroy(program);
+}
+
+fn og_driver_run(
+    request: *CrustBuild,
+    program: *OgProgram,
+    trusted: *CrustSource,
+    count: usize,
+    emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
+) -> i32 {
     var cli: CCli = uninit;
-    var ready: bool = c_driver_init(&cli, &program.generics.context, (*request).argc);
+    var ready: bool = c_driver_init(
+        &cli,
+        &program -> generics.context,
+        (*request).argc
+    );
     cli.root = (*request).source;
     cli.target_begin = (*request).target_begin;
     var result: i32 = 1i32;
     if ready && c_driver_parse(&cli, (*request).argc, (*request).argv, 0i32) && og_driver_sources(
         &cli,
-        &program,
+        program,
         trusted,
         count
-    ) && og_driver_namespace(&program) && og_check(&program) {
-        result = os_driver_emit(&cli, &program.resources, emit);
+    ) && og_check(program) {
+        result = os_driver_emit(&cli, &program -> resources, emit);
     }
-    og_driver_diagnostic((*request).context, &program.generics.syntax);
-    og_driver_diagnostic((*request).context, &program.generics.context);
     c_stage_destroy(&cli.stage);
-    og_destroy(&program);
     return result;
 }

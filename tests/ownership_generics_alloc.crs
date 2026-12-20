@@ -29,6 +29,19 @@ fn og_release(user: *u8, bytes: *u8) -> unit {
     crust0_host_free(bytes);
 }
 
+fn og_test_allocator(allocator: *CrustAllocator, counts: *OgAllocation, fail_at: usize) -> unit {
+    *counts = make OgAllocation {
+        calls: 0usize,
+        fail_at: fail_at,
+        live: 0usize
+    };
+    *allocator = make CrustAllocator {
+        user: counts as *u8,
+        allocate: og_allocate,
+        release: og_release
+    };
+}
+
 fn og_allocation_copy(text: *u8) -> *u8 {
     var size: usize = gs_length(text);
     var bytes: *u8 = crust0_host_alloc(size + 1usize, 1usize);
@@ -73,7 +86,9 @@ fn og_allocation_storage(program: *OgProgram, text: *u8) -> bool {
         size: gs_length(text),
         identity: 1u64
     };
-    return og_read(program, &source, false) && og_driver_namespace(program) && og_check(program);
+    return og_read(program, &source, false) && og_driver_namespace(program, 0usize) && og_check(
+        program
+    );
 }
 
 fn og_allocation_prepare(program: *OgProgram) -> bool {
@@ -199,16 +214,9 @@ fn og_allocation_sticky(program: *OgProgram, counts: *OgAllocation) -> unit {
 }
 
 fn og_allocation_attempt(prepare: fn(*OgProgram) -> bool, fail_at: usize) -> usize {
-    var counts: OgAllocation = make OgAllocation {
-        calls: 0usize,
-        fail_at: fail_at,
-        live: 0usize
-    };
-    var allocator: CrustAllocator = make CrustAllocator {
-        user: &counts as *u8,
-        allocate: og_allocate,
-        release: og_release
-    };
+    var counts: OgAllocation = uninit;
+    var allocator: CrustAllocator = uninit;
+    og_test_allocator(&allocator, &counts, fail_at);
     var program: OgProgram = uninit;
     var stage: CfStage = uninit;
     var adapter: OgExtension = uninit;
@@ -248,16 +256,9 @@ fn og_allocation_attempt(prepare: fn(*OgProgram) -> bool, fail_at: usize) -> usi
 }
 
 fn og_allocation_invalid() -> unit {
-    var counts: OgAllocation = make OgAllocation {
-        calls: 0usize,
-        fail_at: 0usize,
-        live: 0usize
-    };
-    var allocator: CrustAllocator = make CrustAllocator {
-        user: &counts as *u8,
-        allocate: og_allocate,
-        release: og_release
-    };
+    var counts: OgAllocation = uninit;
+    var allocator: CrustAllocator = uninit;
+    og_test_allocator(&allocator, &counts, 0usize);
     var program: OgProgram = uninit;
     og_init(&program, &allocator, 10000u64, null(*OgExtension));
     if !og_allocation_read(
@@ -284,16 +285,9 @@ fn og_allocation_invalid() -> unit {
 }
 
 fn og_reject_extension(source: *u8, extension: *u8, error_source: u64) -> unit {
-    var counts: OgAllocation = make OgAllocation {
-        calls: 0usize,
-        fail_at: 0usize,
-        live: 0usize
-    };
-    var allocator: CrustAllocator = make CrustAllocator {
-        user: &counts as *u8,
-        allocate: og_allocate,
-        release: og_release
-    };
+    var counts: OgAllocation = uninit;
+    var allocator: CrustAllocator = uninit;
+    og_test_allocator(&allocator, &counts, 0usize);
     var program: OgProgram = uninit;
     og_init(&program, &allocator, 10000u64, null(*OgExtension));
     if !og_allocation_read(&program, source, 1u64, false) || !og_prove(&program) || !og_allocation_read(
@@ -329,10 +323,82 @@ fn og_allocation_sweep(prepare: fn(*OgProgram) -> bool) -> unit {
     }
 }
 
+fn og_library_client_check(
+    allocator: *CrustAllocator,
+    library: *ConditionalLibrary,
+    path: *u8
+) -> bool {
+    var client: CrustContext = uninit;
+    crust_context_init(&client, allocator);
+    var args: [*u8; 2] = make [*u8; 2] {
+        "--check",
+        path
+    };
+    var request: CrustBuild = make CrustBuild {
+        context: &client,
+        source: null(*CrustSource),
+        target_begin: 0usize,
+        argc: 2i32,
+        argv: &args[0usize]
+    };
+    var success: bool = conditional_import_program(&request, library, c_backend_build) == 0i32;
+    if success != (client.error_count == 0usize) {
+        trap;
+    }
+    crust_context_destroy(&client);
+    return success;
+}
+
+fn og_library_attempt(argv: **u8, fail_at: usize) -> usize {
+    var counts: OgAllocation = uninit;
+    var allocator: CrustAllocator = uninit;
+    og_test_allocator(&allocator, &counts, fail_at);
+    var context: CrustContext = uninit;
+    crust_context_init(&context, &allocator);
+    var source: CrustSource = uninit;
+    var library: *ConditionalLibrary = null(*ConditionalLibrary);
+    if cache_read(&context, argv[2usize], &source) {
+        source.identity = 1u64;
+        library = conditional_publish(
+            &context,
+            &source,
+            argv[1usize],
+            "conditional-union-v1",
+            ul_read_layout
+        );
+    }
+    if (library == null(*ConditionalLibrary)) != (context.error_count != 0usize) {
+        trap;
+    }
+    var success: bool = library != null(*ConditionalLibrary) && og_library_client_check(
+        &allocator,
+        library,
+        argv[3usize]
+    );
+    crust_context_destroy(&context);
+    if counts.live != 0usize || success != (fail_at == 0usize) {
+        trap;
+    }
+    return counts.calls;
+}
+
+fn og_library_sweep(argv: **u8) -> unit {
+    // Populate the cache before counting allocations on the reuse path.
+    og_library_attempt(argv, 0usize);
+    var total: usize = og_library_attempt(argv, 0usize);
+    var index: usize = 1usize;
+    while index <= total {
+        og_library_attempt(argv, index);
+        index = index + 1usize;
+    }
+    og_library_attempt(argv, 0usize);
+}
+
 fn main(argc: i32, argv: **u8) -> i32 {
-    if argc != 1i32 {
+    if argc != 4i32 {
         return 1i32;
     }
+    og_library_sweep(argv);
     og_allocation_sweep(og_allocation_union);
     og_allocation_sweep(og_allocation_record);
     og_allocation_sweep(og_allocation_prepare);

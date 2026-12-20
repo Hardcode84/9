@@ -93,7 +93,9 @@ class Suite:
 
     def corpus(self, fixtures):
         paths = sorted(
-            p for folder in ("api", "stages", "examples") for p in (ROOT / folder).rglob("*.crs")
+            p
+            for folder in ("api", "stages", "examples", "lib")
+            for p in (ROOT / folder).rglob("*.crs")
         )
         # This proves lexical preservation. The reader-switch root uses its explicit
         # service for execution below; its text grammar has a separate layout contract.

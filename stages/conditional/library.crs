@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn cf_retain_library(
+    context: *CrustContext,
+    receipt: *OwnershipLibrary,
+    directory: *u8,
+    profile: *u8,
+    read_layout: fn(*CrustReader) -> *RsRecordLayout
+) -> *ConditionalLibrary {
+    var library: *ConditionalLibrary = crust_try_alloc(
+        context,
+        sizeof(ConditionalLibrary),
+        alignof(ConditionalLibrary)
+    ) as *ConditionalLibrary;
+    if library == null(*ConditionalLibrary) {
+        return library;
+    }
+    library -> directory = directory;
+    library -> profile = profile;
+    library -> read_layout = read_layout;
+    library -> receipt.trusted = receipt -> trusted;
+    library -> receipt.artifact = crust_try_copy_string(
+        context,
+        receipt -> artifact,
+        gs_length(receipt -> artifact)
+    );
+    library -> receipt.digest = crust_try_copy_string(
+        context,
+        receipt -> digest,
+        gs_length(receipt -> digest)
+    );
+    if library -> receipt.artifact == null(*u8) || library -> receipt.digest == null(*u8) {
+        return null(*ConditionalLibrary);
+    }
+    return library;
+}
+
+fn conditional_publish(
+    context: *CrustContext,
+    source: *CrustSource,
+    directory: *u8,
+    profile: *u8,
+    read_layout: fn(*CrustReader) -> *RsRecordLayout
+) -> *ConditionalLibrary {
+    var stage: CfStage = uninit;
+    var extension: OgExtension = uninit;
+    cf_extension(&stage, &extension, read_layout);
+    extension.library_profile = profile;
+    var program: OgProgram = uninit;
+    og_driver_begin(&program, context, &extension);
+    var receipt: OwnershipLibrary = uninit;
+    var result: *ConditionalLibrary = null(*ConditionalLibrary);
+    if og_read(&program, source, false) && og_driver_namespace(&program, 0usize) && og_library_publish(
+        &program,
+        directory,
+        &receipt
+    ) {
+        result = cf_retain_library(context, &receipt, directory, profile, read_layout);
+    }
+    og_driver_end(&program, context);
+    return result;
+}
+
+fn conditional_import_program(
+    request: *CrustBuild,
+    library: *ConditionalLibrary,
+    emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
+) -> i32 {
+    var stage: CfStage = uninit;
+    var extension: OgExtension = uninit;
+    cf_extension(&stage, &extension, library -> read_layout);
+    extension.library_profile = library -> profile;
+    var program: OgProgram = uninit;
+    og_driver_begin(&program, request -> context, &extension);
+    var result: i32 = 1i32;
+    if og_library_import(&program, library -> directory, &library -> receipt) {
+        result = og_driver_run(request, &program, null(*CrustSource), 0usize, emit);
+    }
+    og_driver_end(&program, request -> context);
+    return result;
+}

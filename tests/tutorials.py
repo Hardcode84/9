@@ -80,7 +80,7 @@ class Matrix:
         self.work.mkdir(exist_ok=True)
         self.package = self.work / "source package"
         self.package.mkdir(exist_ok=True)
-        for directory in ("examples", "api", "stages", "tools"):
+        for directory in ("examples", "api", "stages", "tools", "lib"):
             shutil.copytree(ROOT / directory, self.package / directory, dirs_exist_ok=True)
         if formatter:
             self.format_sources(formatter)
@@ -134,6 +134,7 @@ class Matrix:
             result = self.root(name + "/main.crs", selection)
             assert not result.stdout and not result.stderr, (profile, name, result)
             self.execute(profile, self.output / output, stdout=expected)
+        self.execute(profile, self.output / "owned-heap", stdout=b"AB\n")
         self.root("arguments/main.crs", selection, ["-o", self.output / "arguments"])
         self.execute(
             profile,
@@ -180,6 +181,31 @@ class Matrix:
             stdout=b"T 68656c6c6f\nI 3137\nN\nB 00ff\nR 312e3235\nrows 5\n",
         )
         self.execute(profile, binary, [self.work / "absent/input.db"], 1, stderr=b"error 14 0 0\n")
+
+    def result_library(self, profile, selection):
+        root = "owned-result/main.crs"
+        provider = self.package / "lib/result.crs"
+        original = provider.read_text()
+        source = self.work / "result-client.crs"
+        source.write_text("record Second{y:i32;} fn main(argc:i32,argv:**u8)->i32{return 0i32;}")
+        try:
+            # Both units begin with an ordinary record. They need distinct identities.
+            provider.write_text("record First{x:i32;}\n" + original)
+            self.root(root, selection, ["--check", source])
+            provider.write_text(
+                original + "fn bad!(T,E)(r:Result!(T,E))->E{return move r.data.error;}"
+            )
+            rejected = self.root(root, selection, ["--check", source], 1)
+            assert b"proof of its active tag" in rejected.stderr, (profile, rejected.stderr)
+            assert b"result.crs:" in rejected.stderr, rejected.stderr
+        finally:
+            provider.write_text(original)
+        source.write_text(
+            "fn bad(r:Result!(i32,i32))->i32{if r.ok{return r.data.error;}return 0i32;}"
+        )
+        rejected = self.root(root, selection, ["--check", source], 1)
+        assert b"proof of its active tag" in rejected.stderr, (profile, rejected.stderr)
+        assert b"result-client.crs:" in rejected.stderr, rejected.stderr
 
     def rejections(self, profile, selection):
         header = "resource Ticket{value:i32;} drop close;fn close(x:mut Ticket)->unit{} "
@@ -321,6 +347,7 @@ def main():
             print(f"Tutorials: {profile} starting", flush=True)
             matrix.applications(profile, selection)
             matrix.sqlite(profile, selection)
+            matrix.result_library(profile, selection)
             matrix.rejections(profile, selection)
             matrix.output_modes(profile, selection)
             matrix.tools(profile, selection)

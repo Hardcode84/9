@@ -502,6 +502,13 @@ files. The checker reuses the provider's generic body checks. It checks
 the type arguments, client access to active fields, and cleanup for the
 selected storage layout.
 
+For a [conditional library](../stages/conditional/README.md#independent-generic-libraries),
+`conditional_publish` checks one provider and retains its receipt and
+reader configuration in the root context. Each `conditional_import_build`
+call uses a fresh context. The driver assigns file identities after all
+explicit source identities. It reserves the next identity for generated
+declarations.
+
 ## Output and verification
 
 Verification does not change the emitted C or native symbol table. Loans and

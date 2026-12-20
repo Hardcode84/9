@@ -77,7 +77,17 @@ def main():
                 work / "sweep",
             ]
         )
-        run([work / "sweep"])
+        cache = work / "cache"
+        cache.mkdir()
+        run(
+            [
+                work / "sweep",
+                cache.as_posix(),
+                ROOT / "lib/result.crs",
+                ROOT / "examples/owned-result/heap.crs",
+            ]
+        )
+        assert not list(cache.glob(".build-*"))
     print("ownership generic allocation sweep and sticky diagnostics passed")
 
 

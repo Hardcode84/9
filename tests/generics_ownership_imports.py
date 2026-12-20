@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 
 from host import WINDOWS
+from ownership_runtime import execute_allocations, instrument_allocator
 from ownership_support import execute
 from prepare import sources as package_sources
 from source_order import ROOT, Suite
@@ -160,10 +161,11 @@ fn main(argc:i32,argv:**u8)->i32 {
 
 
 def check_conditional_library(suite, driver, layout, sanitize):
-    example = (ROOT / "examples/owned-result/program.crs").read_text()
-    start, end = example.index("union Storage"), example.index("fn open_file")
-    definitions = example[start:end].replace("union Storage", layout + " Storage")
-    files = example[:start] + example[end:]
+    definitions = (
+        (ROOT / "lib/result.crs").read_text().replace("union Storage", layout + " Storage")
+    )
+    files = (ROOT / "examples/owned-result/program.crs").read_text()
+    heap = (ROOT / "examples/owned-result/heap.crs").read_text()
     if layout == "record":
         files = files.replace("!= 8usize", "!= 12usize").replace("!= 4usize", "!= 8usize")
     provider = suite.write(f"{layout}/provider.crs", definitions + CONDITIONAL_HELPERS)
@@ -180,6 +182,7 @@ def check_conditional_library(suite, driver, layout, sanitize):
 
     cases = [
         (client_args("files", files), b"FF"),
+        (client_args("heap", heap), b"AB\n"),
         (client_args("tokens", CONDITIONAL_CLIENT), b"ABCDE"),
     ]
     for args, _ in cases:
@@ -194,6 +197,10 @@ def check_conditional_library(suite, driver, layout, sanitize):
         suite.command([driver, layout, *args[1:]])
         assert direct == (output.read_bytes(), symbols.read_bytes()), (layout, output)
         execute(output, symbols, output.parent, "program", sanitize, expected)
+
+    allocation = client_args("allocation", instrument_allocator(heap))
+    suite.command([driver, layout, *allocation[1:]])
+    execute_allocations(*allocation[6:8], ROOT, sanitize, (b"AB\n", b"", b"", b"A"))
 
     for profile in ([], ["record" if layout == "union" else "union"]):
         result = suite.command([driver, *profile, *args[1:]], expected=1)

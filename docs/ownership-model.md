@@ -497,11 +497,17 @@ the state required before the condition,
 including initialization, ownership, and loan origins. Movable
 owner records can be replaced with new initialized owners. The checker forgets
 old allocation and native-handle validity facts; check them again before use.
-Raw aliases to replaced owners expire at the loop boundary. Read replacement
-storage through the current owner.
-An owner replacement loop can occur on one branch of a conditional. Both
-continuing branches must leave the owner initialized. The enclosing local
-keeps its storage identity; replaced allocation aliases do not remain valid.
+Raw aliases to replaced allocations expire at the loop boundary. A copy,
+comparison, read, or write through an expired alias is an error. You can
+assign a new pointer from the current owner to the same local.
+
+An owner replacement loop can occur on either branch of a conditional.
+Both continuing branches must leave the owner initialized. The enclosing
+local keeps its storage identity. An old allocation identity expires if
+either branch replaces it. This rule also applies to nested allocations.
+Check the current pointer before use, even if a test before the loop
+proved that the old pointer was non-null.
+
 `continue` follows the backedge rule. `break` joins the states after the loop,
 including the state where the condition is false. These exits must agree on
 owner consumption and loan origins. A scalar is initialized after the loop only

@@ -115,6 +115,8 @@ const OS_READY: u32 = 8u32;
 const OS_ABSENT: u32 = 32u32;
 const OS_DESTROYED: u32 = 128u32;
 const OS_SUMMARY: u32 = 256u32;
+// A loop can replace the fields of a live owner. This fact survives field access.
+const OS_WIDENED: u32 = 512u32;
 
 record OsObject {
     syntax: *CrustTypeSyntax;

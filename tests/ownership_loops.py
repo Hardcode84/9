@@ -273,7 +273,17 @@ def check_heap(build, directory, sanitize):
                 "drop owner;owner=cell_new(8i64);i=i+1i32;}}"
                 "if alias.value!=7i64 {trap;}"
             ),
-            "continuing paths must agree",
+            "pointer access requires live non-null storage",
+        ),
+        "compare-retired-alias": (
+            provider
+            + main_body(
+                "var owner:CellOwner=cell_new(7i64);if owner.cell==null(*Cell) {return 0i32;}"
+                "var alias:*Cell=owner.cell;var i:i32=0i32;while i<2i32 {"
+                "drop owner;owner=cell_new(8i64);i=i+1i32;}"
+                "if alias==null(*Cell) {trap;}"
+            ),
+            "pointer access requires live non-null storage",
         ),
     }
     rejected(build / "crust-ownership-test", directory, cases)

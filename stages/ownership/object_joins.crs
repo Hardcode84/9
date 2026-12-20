@@ -145,6 +145,20 @@ fn os_join_object(
 ) -> unit access(edit, OsLifetime) {
     var a: u32 = os_state_flags(read left, read object);
     var b: u32 = os_state_flags(read right, read object);
+    if ((a ^ b) & (OS_LIVE | OS_DESTROYED | OS_PINNED)) == (OS_LIVE | OS_DESTROYED) {
+        if os_join_retired(
+            mut check,
+            mut target,
+            read left,
+            read right,
+            read object,
+            a,
+            b,
+            read location
+        ) {
+            return;
+        }
+    }
     var absent_left: bool = os_absent_storage(mut check, read left, read object, read location);
     var absent_right: bool = os_absent_storage(
         mut check,
@@ -153,7 +167,7 @@ fn os_join_object(
         read location
     );
     var summary: bool = !os_same_fields(read left, read right, read object) && (
-        (a | b | os_state_flags(read target, read object)) & OS_SUMMARY
+        (a | b | os_state_flags(read target, read object)) & (OS_SUMMARY | OS_WIDENED)
     ) != 0u32;
     if summary {
         if os_state_initialized(mut check, read left, read object) {
@@ -179,7 +193,7 @@ fn os_join_object(
             );
             return;
         }
-        flags = (flags & ~OS_SUMMARY) | ((a | b) & OS_PINNED);
+        flags = (flags & ~OS_SUMMARY) | ((a | b) & (OS_PINNED | OS_WIDENED));
         if (flags & (OS_LIVE | OS_DESTROYED)) == OS_LIVE {
             os_check_summary(mut check, read left, read object, read location);
             os_check_summary(mut check, read right, read object, read location);
@@ -292,4 +306,72 @@ fn os_check_summary(
             "continuing paths must preserve initialized owned storage"
         );
     }
+}
+
+fn os_join_retired(
+    check: mut OsCheck,
+    target: mut OsState,
+    left: read OsState,
+    right: read OsState,
+    object: read OsPayload,
+    a: u32,
+    b: u32,
+    location: read CrustLoc
+) -> bool access(edit, OsLifetime) {
+    var flags: u32 = a;
+    if (a & (OS_LIVE | OS_DESTROYED)) == OS_DESTROYED {
+        if !os_retired_child(mut check, read left, read right, read object, read location) {
+            return false;
+        }
+    } else {
+        if (b & (OS_LIVE | OS_DESTROYED)) != OS_DESTROYED || !os_retired_child(
+            mut check,
+            read right,
+            read left,
+            read object,
+            read location
+        ) {
+            return false;
+        }
+        flags = b;
+    }
+    os_write_flags(mut check, mut target, read object, flags);
+    os_clear_fields(mut check, mut target, read object);
+    return true;
+}
+
+// Follow the common chain of owned allocations to a widened record.
+// The previous field list can no longer supply a live allocation identity.
+fn os_retired_child(
+    check: mut OsCheck,
+    retired: read OsState,
+    other: read OsState,
+    object: read OsPayload,
+    location: read CrustLoc
+) -> bool access(read, OsLifetime) {
+    var root: OsPayload = os_payload_root(read object);
+    var flags: u32 = os_state_flags(read retired, read root);
+    if (flags & (OS_LIVE | OS_WIDENED | OS_DESTROYED)) == (OS_LIVE | OS_WIDENED) {
+        return !os_same_fields(read retired, read other, read root);
+    }
+    if (flags & (OS_LIVE | OS_DESTROYED)) != OS_DESTROYED {
+        return false;
+    }
+    var owner: OsPayload = os_payload_owner(read retired, read root);
+    if !os_has_payload(read owner) {
+        return false;
+    }
+    var previous: OsPayload = os_payload_owner(read other, read root);
+    if !os_same_payload(read owner, read previous) || !os_flow_enter(mut check, read location) {
+        return false;
+    }
+    var expired: bool = os_retired_child(
+        mut check,
+        read retired,
+        read other,
+        read owner,
+        read location
+    );
+    os_forward_leave(mut check);
+    return expired;
 }

@@ -55,6 +55,15 @@ fn child_view(tree:read Tree)->read Node from tree.root.child {
 """
 
 START = "var owner:CellOwner=cell_new(7i64);if owner.cell==null(*Cell) {return 0i32;}"
+REPLACE_TREE = "var i:i32=0i32;while i<2i32 {drop tree;tree=tree_new();i=i+1i32;}"
+REPLACE_CELL = (
+    START + "var alias:*Cell=owner.cell;if argc>0i32 {var i:i32=0i32;"
+    "while i<2i32 {drop owner;owner=cell_new(8i64);i=i+1i32;}}"
+)
+CHECK_TREE = (
+    "if tree.root!=null(*Node) {if tree.root.child!=null(*Node) {"
+    "if tree.root.child.part.value!=7i64 {trap;}}}"
+)
 
 
 def main(body):
@@ -63,6 +72,22 @@ def main(body):
 
 def good_cases():
     return {
+        "refresh-retired-alias": REPLACE_CELL + "alias=owner.cell;"
+        "if alias!=null(*Cell){alias.value=9i64;if alias.value!=9i64{trap;}}",
+        "replace-left": "var tree:Tree=tree_new();if argc>0i32 {" + REPLACE_TREE + "}" + CHECK_TREE,
+        "replace-right": "var tree:Tree=tree_new();if argc>0i32 {}else{"
+        + REPLACE_TREE
+        + CHECK_TREE
+        + "}"
+        + CHECK_TREE,
+        "replace-both": "var tree:Tree=tree_new();if argc>0i32 {"
+        + REPLACE_TREE
+        + CHECK_TREE
+        + "}else{"
+        + REPLACE_TREE
+        + CHECK_TREE
+        + "}"
+        + CHECK_TREE,
         "restore-child-on-present-path": "var tree:Tree=tree_new();"
         "if tree.root!=null(*Node) {var p:*Node=move tree.root.child;tree.root.child=move p;}"
         "if tree.root!=null(*Node) {if tree.root.child!=null(*Node) {"
@@ -97,6 +122,32 @@ def good_cases():
 def bad_cases():
     borrowed = START + "var view:read Cell=cell_view(read owner);"
     return {
+        "write-retired-alias": (main(REPLACE_CELL + "alias.value=5i64;"), "live non-null storage"),
+        "compare-replaced-child": (
+            main(
+                "var tree:Tree=tree_new();if tree.root==null(*Node){return 0i32;}"
+                "if tree.root.child==null(*Node){return 0i32;}"
+                "var old:*Node=tree.root.child;if argc>0i32 {"
+                + REPLACE_TREE
+                + CHECK_TREE
+                + "}if old==null(*Node){trap;}"
+            ),
+            "live non-null storage",
+        ),
+        "replace-borrowed-child": (
+            main(
+                "var tree:Tree=tree_new();var view:read Node=child_view(read tree);"
+                "if argc>0i32 {" + REPLACE_TREE + "}var n:i64=view.value;"
+            ),
+            "active payload loan",
+        ),
+        "replace-loses-null-proof": (
+            main(
+                "var tree:Tree=tree_new();if tree.root==null(*Node){return 0i32;}"
+                "if argc>0i32 {" + REPLACE_TREE + "}var n:i64=tree.root.value;"
+            ),
+            "live non-null storage",
+        ),
         "move-after-release-or-null": (
             main(
                 "var p:*Cell=allocate(sizeof(Cell)) as *Cell;"
@@ -221,6 +272,25 @@ def check_heap_runtime(build, directory, provider, sanitize):
     source = directory / "heap-runtime-provider.crs"
     source.write_text(provider)
     client = directory / "heap-runtime-client.crs"
+    client.write_text(
+        main(
+            "var tree:Tree=tree_new();if tree.root==null(*Node){return 1i32;}"
+            "if argc>0i32 {var i:i32=0i32;while i<2i32 {drop tree;tree=tree_new();"
+            "if tree.root==null(*Node){return 1i32;}i=i+1i32;}}"
+            "if tree.root==null(*Node){trap;}if tree.root.child==null(*Node){trap;}"
+            "if tree.root.child.value!=7i64{trap;}emit(65i32);"
+        )
+    )
+    check_runtime(
+        build,
+        directory,
+        ROOT,
+        sanitize,
+        source_path=source,
+        outputs=(b"A",) + (b"",) * 6,
+        client_path=client,
+        trusted=False,
+    )
     client.write_text(
         main(
             "var first:CellOwner=cell_new(7i64);if first.cell==null(*Cell) {return 1i32;}"

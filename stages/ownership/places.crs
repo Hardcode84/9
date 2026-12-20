@@ -89,6 +89,13 @@ fn os_slot_value(check: *OsCheck, state: *OsState, slot: *OsSlot, location: *Cru
         os_error(check, location, "raw parameter has no checked storage contract");
         return null(*OsValue);
     }
+    // Copying or comparing an alias also observes the pointer after retirement.
+    if value -> pointer && value -> object != null(*OsObject) && (
+        os_flags(state, os_root(value -> object)) & OS_LIVE
+    ) == 0u32 {
+        os_error(check, location, "pointer access requires live non-null storage");
+        return null(*OsValue);
+    }
     var result: *OsValue = os_copy(check, value);
     if result != null(*OsValue) {
         (*result).place = slot;

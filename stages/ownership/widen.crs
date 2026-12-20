@@ -88,7 +88,7 @@ fn os_loop_slot(
             mut check,
             mut state,
             read object,
-            OS_LIVE | OS_NONNULL | OS_READY | OS_SUMMARY
+            OS_LIVE | OS_NONNULL | OS_READY | OS_SUMMARY | OS_WIDENED
         );
         os_abstract_payload(mut check, mut state, read object);
         var owner: OsHeld = os_fresh_owner(mut check, read slots, read object);

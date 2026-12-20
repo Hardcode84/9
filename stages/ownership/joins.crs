@@ -43,8 +43,19 @@ fn os_join_slot(
 ) -> unit access(edit, OsLifetime) {
     var a: OsHeld = os_state_bound(read left, read slots);
     var b: OsHeld = os_state_bound(read right, read slots);
-    var absent_left: bool = os_slot_absent(mut check, read left, read slots, read location);
-    var absent_right: bool = os_slot_absent(mut check, read right, read slots, read location);
+    var object: OsPayload = os_slot_payload(read slots);
+    var absent_left: bool = os_has_payload(read object) && os_absent_storage(
+        mut check,
+        read left,
+        read object,
+        read location
+    );
+    var absent_right: bool = os_has_payload(read object) && os_absent_storage(
+        mut check,
+        read right,
+        read object,
+        read location
+    );
     if absent_left {
         os_select_binding(mut check, mut target, read slots, read b);
         return;
@@ -77,7 +88,7 @@ fn os_join_slot(
         );
         return;
     }
-    os_merge_values(mut check, mut target, read slots, read a, read b, read location);
+    os_join_value(mut check, mut target, read slots, read a, read b, read location);
 }
 
 fn os_select_binding(
@@ -89,7 +100,7 @@ fn os_select_binding(
     // Equal arms can still differ from the binding before the split.
     var before: OsHeld = os_state_bound(read target, read slots);
     if !os_same_binding(read before, read selected) {
-        os_write_binding(mut check, mut target, read slots, read selected);
+        os_write_binding(mut check, mut target, read slots, read selected, 0u32);
     }
 }
 
@@ -103,10 +114,14 @@ fn os_join_absent(
     location: read CrustLoc
 ) -> unit access(edit, OsLifetime) {
     if os_scan_owns(read slots) && !os_missing_owner(read branch, read live) {
-        os_consumption_error(mut check, read location);
+        os_flow_error(
+            mut check,
+            read location,
+            "continuing paths must agree on owner consumption"
+        );
         return;
     }
-    os_write_binding(mut check, mut target, read slots, read missing);
+    os_write_binding(mut check, mut target, read slots, read missing, 0u32);
 }
 
 fn os_missing_owner(branch: read OsState, live: read OsHeld) -> bool access(read, OsLifetime) {

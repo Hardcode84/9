@@ -242,9 +242,33 @@ fn escape_regions(storage:read IrStorage)->IrRegions access(reclaim,IrGraph){
     emit("downgrade", diagnostic=b"conflicting stage source options")
 
     # A proof failure in any checked analysis must stop the rebuild.
-    for name in ("live_checked", "live_end", "branches", "conditions", "joins"):
+    for name in (
+        "live_checked",
+        "live_end",
+        "branches",
+        "conditions",
+        "joins",
+        "flow",
+        "object_joins",
+        "loop",
+        "widen",
+        "backedges",
+    ):
         source = work / f"stages/ownership/{name}.crs"
         original = source.read_text()
         source.write_text(original + CONFLICT.replace("fn main(", "fn bad_loan("))
         emit("broken-" + name, bootstrap / "checked.crs", b"active payload loan")
         source.write_text(original)
+
+    source = work / "stages/ownership/flow.crs"
+    source.write_text(
+        source.read_text()
+        + """
+fn publish_twice(check:mut OsCheck,target:mut OsState,slots:read OsSlots,draft:OsDraft)
+    ->unit access(edit,OsLifetime) {
+    os_publish_join(mut check,mut target,read slots,move draft,false,0u32,false);
+    os_publish_join(mut check,mut target,read slots,move draft,false,0u32,false);
+}
+"""
+    )
+    emit("republish", bootstrap / "checked.crs", b"has been moved")

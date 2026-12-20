@@ -483,9 +483,17 @@ An acquisition can fail on one path. If that path proves that a native
 handle or heap allocation is absent, the other path can release the owner.
 The binding is then unavailable after the join.
 
-The checker checks a loop condition and body from their local type state.
+The [value join](../stages/ownership/flow.crs) requires the same borrow
+origin, storage identity, and acquisition contract on both paths.
+Only facts common to both paths remain valid. For example, a tag test
+on one path cannot prove that a payload is present after the join.
+The [object join](../stages/ownership/object_joins.crs) checks construction,
+stable storage, and the owner of each live allocation.
+
+The [loop check](../stages/ownership/loop.crs) uses the local type state.
 The condition executes before each iteration and can call checked functions.
-Continuing backedges must restore the state required before the condition,
+Continuing [backedges](../stages/ownership/backedges.crs) must restore
+the state required before the condition,
 including initialization, ownership, and loan origins. Movable
 owner records can be replaced with new initialized owners. The checker forgets
 old allocation and native-handle validity facts; check them again before use.

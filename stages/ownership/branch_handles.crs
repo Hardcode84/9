@@ -92,7 +92,7 @@ fn os_close_block(check: mut OsCheck, state: mut OsState, node: read IrNode) -> 
 ) {
     os_scope_end(&check, &state, &rs_source(node.op) -> loc);
 }
-fn os_guard(node: read IrNode) -> read CrustExpr access(read, IrGraph) from node {
+fn os_node_expression(node: read IrNode) -> read CrustExpr access(read, IrGraph) from node {
     return read(*rs_source(node.op) -> expr);
 }
 fn os_merge_arms(

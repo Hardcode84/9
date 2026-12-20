@@ -185,27 +185,6 @@ fn os_sentinel_same(a: *CrustExpr, b: *CrustExpr) -> bool {
     return (*a).literal_type == (*b).literal_type && (*a).integer == (*b).integer;
 }
 
-// A later failure test must be valid on every incoming path.
-fn os_native_compatible(a: *OsValue, b: *OsValue) -> bool {
-    var left: *OsFieldBinding = (*a).native;
-    var right: *OsFieldBinding = (*b).native;
-    if left == right {
-        return true;
-    }
-    if left == null(*OsFieldBinding) || right == null(*OsFieldBinding) || (*left).field != (
-        *right
-    ).field {
-        return false;
-    }
-    if (*left).invalid == (*right).invalid {
-        return true;
-    }
-    return (*left).invalid != null(*CrustExpr) && (*right).invalid != null(*CrustExpr) && os_sentinel_same(
-        (*left).invalid,
-        (*right).invalid
-    );
-}
-
 fn os_native_refine(
     check: *OsCheck,
     state: *OsState,

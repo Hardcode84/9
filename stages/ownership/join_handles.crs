@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Each input state is a snapshot. Only the target receives new facts.
-fn os_join_locals(
+fn os_join(
     check: *OsCheck,
     target: *OsState,
     left: *OsState,
@@ -10,40 +10,11 @@ fn os_join_locals(
 ) -> unit {
     domain OsLifetime {
         edit OsLifetime {
-            os_join_loans(mut(*check), mut(*target), read(*left), read(*right));
-            var slots: OsSlots = os_state_locals(read(*target));
-            os_join_slots(
+            os_join_states(
                 mut(*check),
                 mut(*target),
                 read(*left),
                 read(*right),
-                mut slots,
-                read(*location)
-            );
-        }
-    }
-}
-
-fn os_join_fields(
-    check: *OsCheck,
-    target: *OsState,
-    left: *OsState,
-    right: *OsState,
-    object: *OsObject,
-    location: *CrustLoc
-) -> unit {
-    domain OsLifetime {
-        edit OsLifetime {
-            var slots: OsSlots = make OsSlots {
-                scope: null(*OsScope),
-                slot: os_fields(target, object)
-            };
-            os_join_slots(
-                mut(*check),
-                mut(*target),
-                read(*left),
-                read(*right),
-                mut slots,
                 read(*location)
             );
         }
@@ -74,15 +45,6 @@ fn os_write_loan(check: mut OsCheck, state: mut OsState, lender: read OsLender, 
     );
 }
 
-fn os_slot_absent(
-    check: mut OsCheck,
-    state: read OsState,
-    slots: read OsSlots,
-    location: read CrustLoc
-) -> bool access(read, OsLifetime) {
-    var object: *OsObject = os_scan_slot(read slots) -> object;
-    return object != null(*OsObject) && os_absent_storage(&check, &state, object, &location);
-}
 fn os_same_binding(a: read OsHeld, b: read OsHeld) -> bool access(read, OsLifetime) {
     return a.value == b.value;
 }
@@ -103,27 +65,73 @@ fn os_write_binding(
     check: mut OsCheck,
     target: mut OsState,
     slots: read OsSlots,
-    held: read OsHeld
+    held: read OsHeld,
+    flags: u32
 ) -> unit access(edit, OsLifetime) {
-    os_set(&check, &target, os_scan_slot(read slots) as *u8, held.value, 0u32);
+    os_set(&check, &target, os_scan_slot(read slots) as *u8, held.value, flags);
 }
-fn os_consumption_error(check: mut OsCheck, location: read CrustLoc) -> unit {
-    os_error(&check, &location, "continuing paths must agree on owner consumption");
+fn os_flow_error(check: mut OsCheck, location: read CrustLoc, message: *u8) -> unit {
+    os_error(&check, &location, message);
 }
-fn os_merge_values(
+
+fn os_same_borrow(a: read OsHeld, b: read OsHeld) -> bool access(read, OsLifetime) {
+    var left: *OsValue = os_scan_value(read a);
+    var right: *OsValue = os_scan_value(read b);
+    return left -> borrow_scope == right -> borrow_scope && left -> loan == right -> loan;
+}
+fn os_same_storage(a: read OsHeld, b: read OsHeld) -> bool access(read, OsLifetime) {
+    return os_scan_value(read a) -> object == os_scan_value(read b) -> object;
+}
+fn os_same_tag(a: read OsHeld, b: read OsHeld) -> bool access(read, OsLifetime) {
+    return os_scan_value(read a) -> known_tag == os_scan_value(read b) -> known_tag;
+}
+fn os_held_literal(held: read OsHeld) -> bool access(read, OsLifetime) {
+    return os_scan_value(read held) -> literal_text;
+}
+fn os_native_binding(held: read OsHeld) -> *OsFieldBinding access(read, OsLifetime) {
+    var binding: *OsFieldBinding = os_scan_value(read held) -> native;
+    if binding == null(*OsFieldBinding) {
+        trap;
+    }
+    return binding;
+}
+fn os_same_native_field(a: read OsHeld, b: read OsHeld) -> bool access(read, OsLifetime) {
+    return os_native_binding(read a) -> field == os_native_binding(read b) -> field;
+}
+fn os_same_invalid(a: read OsHeld, b: read OsHeld) -> bool access(read, OsLifetime) {
+    var left: *CrustExpr = os_native_binding(read a) -> invalid;
+    var right: *CrustExpr = os_native_binding(read b) -> invalid;
+    return left == right || (
+        left != null(*CrustExpr) && right != null(*CrustExpr) && os_sentinel_same(left, right)
+    );
+}
+
+// Only an unpublished copy can receive new facts.
+record OsDraft {
+    value: *OsValue;
+}
+opaque scoped;
+fn os_draft(check: mut OsCheck, held: read OsHeld) -> OsDraft access(edit, OsLifetime) {
+    return make OsDraft {
+        value: os_copy(&check, os_scan_value(read held))
+    };
+}
+fn os_publish_join(
     check: mut OsCheck,
     target: mut OsState,
     slots: read OsSlots,
-    a: read OsHeld,
-    b: read OsHeld,
-    location: read CrustLoc
+    draft: OsDraft,
+    keep_tag: bool,
+    presence: u32,
+    literal: bool
 ) -> unit access(edit, OsLifetime) {
-    os_join_value(
-        &check,
-        &target,
-        os_scan_slot(read slots),
-        os_scan_value(read a),
-        os_scan_value(read b),
-        &location
-    );
+    if draft.value == null(*OsValue) {
+        trap;
+    }
+    if !keep_tag {
+        draft.value -> known_tag = null(*RsGuard);
+    }
+    draft.value -> presence = presence;
+    draft.value -> literal_text = literal;
+    os_set(&check, &target, os_scan_slot(read slots) as *u8, draft.value, OS_READY);
 }

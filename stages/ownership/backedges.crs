@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn os_loop_backedge(
+    check: mut OsCheck,
+    entry: read OsState,
+    body: mut OsState,
+    bindings: read OsLoopBindings,
+    location: read CrustLoc
+) -> unit {
+    domain OsLifetime {
+        edit OsLifetime {
+            var slots: OsSlots = os_state_locals(read entry);
+            while os_scan_more(read slots) && !os_forward_failed(read check) {
+                os_loop_check_slot(
+                    mut check,
+                    read entry,
+                    mut body,
+                    read slots,
+                    read bindings,
+                    read location
+                );
+                os_scan_advance(mut slots);
+            }
+        }
+    }
+}
+
+fn os_loop_check_slot(
+    check: mut OsCheck,
+    entry: read OsState,
+    body: mut OsState,
+    slots: read OsSlots,
+    bindings: read OsLoopBindings,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    var before: OsHeld = os_state_bound(read entry, read slots);
+    var after: OsHeld = os_state_bound(read body, read slots);
+    if !os_loop_contains(read bindings, read slots) {
+        os_loop_fixed_value(
+            mut check,
+            read entry,
+            read body,
+            read before,
+            read after,
+            read location
+        );
+        return;
+    }
+    if os_scan_owns(read slots) {
+        os_loop_owner_ready(mut check, mut body, read slots, read after, read location);
+        return;
+    }
+    if !os_scan_present(read after) || os_held_owner(read after) || !os_same_borrow(
+        read before,
+        read after
+    ) || os_scan_pointer(read after) != os_scan_pointer(read before) {
+        os_flow_error(
+            mut check,
+            read location,
+            "loop backedge must preserve initialized values and borrow lifetimes"
+        );
+    }
+}
+
+fn os_loop_fixed_value(
+    check: mut OsCheck,
+    entry: read OsState,
+    body: read OsState,
+    before: read OsHeld,
+    after: read OsHeld,
+    location: read CrustLoc
+) -> unit access(read, OsLifetime) {
+    if !os_scan_present(read before) && !os_scan_present(read after) {
+        return;
+    }
+    if !os_scan_present(read before) || !os_scan_present(read after) {
+        os_flow_error(
+            mut check,
+            read location,
+            "loop backedge must preserve initialized resource fields and storage"
+        );
+        return;
+    }
+    if !os_same_native(read before, read after) || !os_same_storage(read before, read after) || !os_same_borrow(
+        read before,
+        read after
+    ) {
+        os_flow_error(
+            mut check,
+            read location,
+            "loop backedge must preserve outer storage and borrow origins"
+        );
+        return;
+    }
+    if os_held_tag(read before) && !os_same_tag(read before, read after) {
+        os_flow_error(mut check, read location, "loop backedge must preserve the proven tag");
+        return;
+    }
+    var required: u32 = os_held_presence(read before);
+    if (os_held_presence(read after) & required) != required {
+        os_flow_error(mut check, read location, "loop backedge must preserve resource validity");
+        return;
+    }
+    var object: OsPayload = os_scan_payload(read before);
+    if os_has_payload(read object) {
+        os_loop_fixed_object(mut check, read entry, read body, read object, read location);
+    }
+}
+
+fn os_loop_fixed_object(
+    check: mut OsCheck,
+    entry: read OsState,
+    body: read OsState,
+    object: read OsPayload,
+    location: read CrustLoc
+) -> unit access(read, OsLifetime) {
+    if !os_flow_enter(mut check, read location) {
+        return;
+    }
+    var before: u32 = os_state_flags(read entry, read object);
+    var after: u32 = os_state_flags(read body, read object);
+    var exact: u32 = OS_LIVE | OS_ABSENT | OS_DESTROYED | OS_PINNED;
+    var old_owner: OsPayload = os_payload_owner(read entry, read object);
+    var new_owner: OsPayload = os_payload_owner(read body, read object);
+    if ((before ^ after) & exact) != 0u32 || (after & before & OS_NONNULL) != (
+        before & OS_NONNULL
+    ) || !os_same_payload(read old_owner, read new_owner) {
+        os_flow_error(
+            mut check,
+            read location,
+            "loop backedge must preserve storage lifetime and ownership"
+        );
+    } else {
+        if (before & OS_SUMMARY) != 0u32 {
+            os_check_summary(mut check, read body, read object, read location);
+        } else {
+            var fields: OsSlots = os_state_fields(read entry, read object);
+            while os_scan_more(read fields) && !os_forward_failed(read check) {
+                var a: OsHeld = os_state_bound(read entry, read fields);
+                var b: OsHeld = os_state_bound(read body, read fields);
+                os_loop_fixed_value(
+                    mut check,
+                    read entry,
+                    read body,
+                    read a,
+                    read b,
+                    read location
+                );
+                os_scan_advance(mut fields);
+            }
+        }
+    }
+    os_forward_leave(mut check);
+}

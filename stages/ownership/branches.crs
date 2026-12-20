@@ -10,19 +10,36 @@ fn os_forward(check: mut OsCheck, state: mut OsState, node: read IrNode) -> unit
     os_before_node(mut check, mut state, read node);
     if !os_forward_failed(read check) {
         var before: OsLoanMark = os_loan_mark(read check);
-        var kind: u32 = os_node_kind(read check, read node);
-        if kind == CRUST_S_BLOCK {
-            os_forward_block(mut check, mut state, read node);
-        } else {
-            if kind == CRUST_S_IF {
-                os_forward_if(mut check, mut state, read node, read before);
-            } else {
-                os_forward_nonbranch(mut check, mut state, read node);
-            }
-        }
+        os_forward_dispatch(mut check, mut state, read node, read before);
         os_finish_expression(mut check, mut state, read before);
     }
     os_forward_leave(mut check);
+}
+
+fn os_forward_dispatch(
+    check: mut OsCheck,
+    state: mut OsState,
+    node: read IrNode,
+    before: read OsLoanMark
+) -> unit access(read, IrGraph) {
+    var kind: u32 = os_node_kind(read check, read node);
+    if kind == CRUST_S_BLOCK {
+        os_forward_block(mut check, mut state, read node);
+        return;
+    }
+    if kind == CRUST_S_IF {
+        os_forward_if(mut check, mut state, read node, read before);
+        return;
+    }
+    if kind == CRUST_S_WHILE {
+        os_checked_loop(mut check, mut state, read node);
+        return;
+    }
+    if kind == CRUST_S_BREAK || kind == CRUST_S_CONTINUE {
+        os_loop_jump(mut check, mut state, read node);
+        return;
+    }
+    os_forward_nonbranch(mut check, mut state, read node);
 }
 
 fn os_forward_block(check: mut OsCheck, state: mut OsState, node: read IrNode) -> unit access(
@@ -66,7 +83,7 @@ fn os_forward_if(
 ) -> unit access(read, IrGraph) {
     var yes: OsState = state;
     var no: OsState = state;
-    var guard: read CrustExpr = os_guard(read node);
+    var guard: read CrustExpr = os_node_expression(read node);
     os_decide(mut check, mut state, read guard, mut yes, mut no);
     os_finish_expression(mut check, mut yes, read before);
     os_finish_expression(mut check, mut no, read before);

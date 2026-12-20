@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn os_join_states(
+    check: mut OsCheck,
+    target: mut OsState,
+    left: read OsState,
+    right: read OsState,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    os_join_loans(mut check, mut target, read left, read right);
+    var locals: OsSlots = os_state_locals(read target);
+    os_join_slots(mut check, mut target, read left, read right, mut locals, read location);
+    var object: OsPayload = os_first_object(read check);
+    while os_has_payload(read object) && !os_forward_failed(read check) {
+        if !os_state_has(read target, read object) {
+            os_join_new_object(
+                mut check,
+                mut target,
+                read left,
+                read right,
+                read object,
+                read location
+            );
+        } else {
+            if os_state_has(read left, read object) && os_state_has(read right, read object) {
+                os_join_object(
+                    mut check,
+                    mut target,
+                    read left,
+                    read right,
+                    read object,
+                    read location
+                );
+            }
+        }
+        os_next_object(mut object);
+    }
+}
+
+fn os_join_new_object(
+    check: mut OsCheck,
+    target: mut OsState,
+    left: read OsState,
+    right: read OsState,
+    object: read OsPayload,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    // An object created on one path can have owner edges only on that path.
+    var absent_left: bool = os_absent_path(
+        mut check,
+        read left,
+        read right,
+        read object,
+        read location
+    );
+    if os_absent_path(mut check, read right, read left, read object, read location) {
+        os_inherit_object(mut check, mut target, read left, read object);
+    } else {
+        if absent_left {
+            os_inherit_object(mut check, mut target, read right, read object);
+        }
+    }
+}
+
+fn os_inherit_object(
+    check: mut OsCheck,
+    target: mut OsState,
+    source: read OsState,
+    object: read OsPayload
+) -> unit access(edit, OsLifetime) {
+    if !os_state_has(read source, read object) {
+        return;
+    }
+    os_write_flags(
+        mut check,
+        mut target,
+        read object,
+        os_state_flags(read source, read object)
+    );
+    var owner: OsPayload = os_payload_owner(read source, read object);
+    os_write_owner(mut check, mut target, read object, read owner);
+    os_copy_fields(mut check, mut target, read source, read object);
+    var fields: OsSlots = os_state_fields(read source, read object);
+    while os_scan_more(read fields) && !os_forward_failed(read check) {
+        var held: OsHeld = os_state_bound(read source, read fields);
+        os_write_binding(mut check, mut target, read fields, read held, OS_READY);
+        os_scan_advance(mut fields);
+    }
+}
+
+fn os_absent_storage(
+    check: mut OsCheck,
+    state: read OsState,
+    object: read OsPayload,
+    location: read CrustLoc
+) -> bool access(read, OsLifetime) {
+    return os_absent_path(mut check, read state, read state, read object, read location);
+}
+
+fn os_absent_path(
+    check: mut OsCheck,
+    state: read OsState,
+    edges: read OsState,
+    object: read OsPayload,
+    location: read CrustLoc
+) -> bool access(read, OsLifetime) {
+    if !os_flow_enter(mut check, read location) {
+        return false;
+    }
+    var absent: bool = (os_state_flags(read state, read object) & OS_ABSENT) != 0u32;
+    if !absent {
+        var parent: OsPayload = os_payload_parent(read object);
+        if os_has_payload(read parent) {
+            absent = (os_state_flags(read state, read parent) & OS_SUMMARY) != 0u32 || os_absent_path(
+                mut check,
+                read state,
+                read edges,
+                read parent,
+                read location
+            );
+        } else {
+            var owner: OsPayload = os_payload_owner(read edges, read object);
+            if os_has_payload(read owner) {
+                absent = os_absent_path(
+                    mut check,
+                    read state,
+                    read edges,
+                    read owner,
+                    read location
+                );
+            }
+        }
+    }
+    os_forward_leave(mut check);
+    return absent;
+}
+
+fn os_join_object(
+    check: mut OsCheck,
+    target: mut OsState,
+    left: read OsState,
+    right: read OsState,
+    object: read OsPayload,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    var a: u32 = os_state_flags(read left, read object);
+    var b: u32 = os_state_flags(read right, read object);
+    var absent_left: bool = os_absent_storage(mut check, read left, read object, read location);
+    var absent_right: bool = os_absent_storage(
+        mut check,
+        read right,
+        read object,
+        read location
+    );
+    var summary: bool = !os_same_fields(read left, read right, read object) && (
+        (a | b | os_state_flags(read target, read object)) & OS_SUMMARY
+    ) != 0u32;
+    if summary {
+        if os_state_initialized(mut check, read left, read object) {
+            a = a | OS_READY;
+        }
+        if os_state_initialized(mut check, read right, read object) {
+            b = b | OS_READY;
+        }
+    }
+    if absent_left {
+        a = b & ~OS_NONNULL;
+    }
+    if absent_right {
+        b = a & ~OS_NONNULL;
+    }
+    var flags: u32 = a & b;
+    if summary {
+        if ((a ^ b) & (OS_LIVE | OS_READY | OS_DESTROYED)) != 0u32 {
+            os_flow_error(
+                mut check,
+                read location,
+                "continuing paths must agree on owned storage lifetime"
+            );
+            return;
+        }
+        flags = (flags & ~OS_SUMMARY) | ((a | b) & OS_PINNED);
+        if (flags & (OS_LIVE | OS_DESTROYED)) == OS_LIVE {
+            os_check_summary(mut check, read left, read object, read location);
+            os_check_summary(mut check, read right, read object, read location);
+            flags = flags | OS_SUMMARY;
+        }
+    } else {
+        os_join_construction(
+            mut check,
+            read left,
+            read right,
+            read object,
+            a,
+            b,
+            read location
+        );
+    }
+    os_join_owner(
+        mut check,
+        mut target,
+        read left,
+        read right,
+        read object,
+        absent_left,
+        absent_right,
+        read location
+    );
+    os_write_flags(mut check, mut target, read object, flags);
+    if summary {
+        os_clear_fields(mut check, mut target, read object);
+    } else {
+        var fields: OsSlots = os_state_fields(read target, read object);
+        os_join_slots(
+            mut check,
+            mut target,
+            read left,
+            read right,
+            mut fields,
+            read location
+        );
+    }
+}
+
+fn os_join_owner(
+    check: mut OsCheck,
+    target: mut OsState,
+    left: read OsState,
+    right: read OsState,
+    object: read OsPayload,
+    absent_left: bool,
+    absent_right: bool,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    var b: OsPayload = os_payload_owner(read right, read object);
+    if absent_left {
+        os_write_owner(mut check, mut target, read object, read b);
+        return;
+    }
+    var a: OsPayload = os_payload_owner(read left, read object);
+    if !absent_right && !os_same_payload(read a, read b) && (
+        os_state_flags(read left, read object) & os_state_flags(read right, read object) & OS_LIVE
+    ) != 0u32 {
+        os_flow_error(
+            mut check,
+            read location,
+            "continuing paths must agree on the owner of live storage"
+        );
+        return;
+    }
+    os_write_owner(mut check, mut target, read object, read a);
+}
+
+fn os_join_construction(
+    check: mut OsCheck,
+    left: read OsState,
+    right: read OsState,
+    object: read OsPayload,
+    a: u32,
+    b: u32,
+    location: read CrustLoc
+) -> unit access(read, OsLifetime) {
+    var root: OsPayload = os_payload_root(read object);
+    if (os_state_flags(read left, read root) & OS_LIVE) == 0u32 && (
+        os_state_flags(read right, read root) & OS_LIVE
+    ) == 0u32 {
+        return;
+    }
+    if ((a ^ b) & (OS_READY | OS_PINNED | OS_DESTROYED)) != 0u32 {
+        os_flow_error(
+            mut check,
+            read location,
+            "continuing paths must agree on construction and stable storage"
+        );
+    }
+}
+
+fn os_check_summary(
+    check: mut OsCheck,
+    state: read OsState,
+    object: read OsPayload,
+    location: read CrustLoc
+) -> unit access(read, OsLifetime) {
+    if !os_absent_storage(mut check, read state, read object, read location) && !os_state_initialized(
+        mut check,
+        read state,
+        read object
+    ) {
+        os_flow_error(
+            mut check,
+            read location,
+            "continuing paths must preserve initialized owned storage"
+        );
+    }
+}

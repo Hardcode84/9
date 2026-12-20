@@ -806,3 +806,21 @@ fn os_function_value(check: *OsCheck, global: *RsGlobal, location: *CrustLoc) ->
     }
     return os_value(check, (*global).syntax, null(*OsObject), false);
 }
+
+fn os_access_origin(state: *OsState, object: *OsObject) -> *OsScope {
+    var scope: *OsScope = (*state).scope;
+    while scope != null(*OsScope) &&!(*scope).access {
+        scope = (*scope).parent;
+    }
+    if scope == null(*OsScope) {
+        scope = (*state).scope;
+    }
+    var root: *OsObject = os_root(object);
+    if!(*root).abstract && (*root).scope != null(*OsScope) && os_scope_contains(
+        scope,
+        (*root).scope
+    ) {
+        scope = (*root).scope;
+    }
+    return scope;
+}

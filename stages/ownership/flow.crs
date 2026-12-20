@@ -1,41 +1,70 @@
 // SPDX-License-Identifier: Apache-2.0
 
 fn os_join_value(
-    check: *OsCheck,
-    target: *OsState,
-    slot: *OsSlot,
-    a: *OsValue,
-    b: *OsValue,
-    location: *CrustLoc
-) -> unit {
-    if (*a).borrow_scope != (*b).borrow_scope || (*a).loan != (*b).loan {
-        os_error(check, location, "continuing paths must agree on borrow lifetimes");
+    check: mut OsCheck,
+    target: mut OsState,
+    slots: read OsSlots,
+    a: read OsHeld,
+    b: read OsHeld,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    if !os_same_borrow(read a, read b) {
+        os_flow_error(
+            mut check,
+            read location,
+            "continuing paths must agree on borrow lifetimes"
+        );
         return;
     }
-    var value: *OsValue = os_copy(check, a);
-    if value == null(*OsValue) {
+    var draft: OsDraft = os_draft(mut check, read a);
+    if os_forward_failed(read check) {
         return;
     }
-    if !os_native_compatible(a, b) {
-        os_error(
-            check,
-            location,
+    if !os_same_native(read a, read b) {
+        os_flow_error(
+            mut check,
+            read location,
             "continuing paths must agree on resource kind and acquisition failure value"
         );
         return;
     }
-    if (*a).known_tag != (*b).known_tag {
-        (*value).known_tag = null(*RsGuard);
-    }
-    (*value).presence = (*a).presence & (*b).presence;
-    (*value).literal_text = (*a).literal_text && (*b).literal_text;
-    if (*a).object != (*b).object {
-        if (*slot).owns ||!(*a).pointer ||!(*b).pointer {
-            os_error(check, location, "continuing paths must agree on storage ownership");
+    if !os_same_storage(read a, read b) {
+        if os_scan_owns(read slots) || !os_scan_pointer(read a) || !os_scan_pointer(read b) {
+            os_flow_error(
+                mut check,
+                read location,
+                "continuing paths must agree on storage ownership"
+            );
             return;
         }
-        os_error(check, location, "pointer branch merge requires a declared scoped view");
+        os_flow_error(
+            mut check,
+            read location,
+            "pointer branch merge requires a declared scoped view"
+        );
         return;
     }
-    os_set(check, target, slot as *u8, value, OS_READY);
+    var keep_tag: bool = os_same_tag(read a, read b);
+    var presence: u32 = os_held_presence(read a) & os_held_presence(read b);
+    var literal: bool = os_held_literal(read a) && os_held_literal(read b);
+    os_publish_join(
+        mut check,
+        mut target,
+        read slots,
+        move draft,
+        keep_tag,
+        presence,
+        literal
+    );
+}
+
+// A later failure test must be valid on every incoming path.
+fn os_same_native(a: read OsHeld, b: read OsHeld) -> bool access(read, OsLifetime) {
+    if !os_held_native(read a) {
+        return !os_held_native(read b);
+    }
+    return os_held_native(read b) && os_same_native_field(read a, read b) && os_same_invalid(
+        read a,
+        read b
+    );
 }

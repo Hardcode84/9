@@ -250,7 +250,7 @@ Generation 0 uses the [raw IR library](../../lib/ir/README.md) to lower
 moves, drops, and deferred calls. It can build the checked interface
 without using that interface itself. It skips ownership proofs.
 Use it only for trusted bootstrap inputs. It cannot issue a verified
-receipt. An attempt to check liveness, statements, conditions, or binding
+receipt. An attempt to check liveness, statements, conditions, or state
 joins in generation 0 traps.
 A check failure in a later generation stops the build.
 
@@ -259,27 +259,40 @@ for the [transfer rules](../resources/transfers.crs),
 [backward liveness pass](../ownership/live_checked.crs),
 [loan expiration](../ownership/live_end.crs),
 [forward branch walk](../ownership/branches.crs),
-[condition evaluation order](../ownership/conditions.crs), and
-[loan and binding joins](../ownership/joins.crs).
+[condition evaluation order](../ownership/conditions.crs),
+[loan and binding joins](../ownership/joins.crs),
+[value joins](../ownership/flow.crs), and
+[object joins](../ownership/object_joins.crs).
+It also checks [loop control](../ownership/loop.crs),
+[entry facts](../ownership/widen.crs), and [backedges](../ownership/backedges.crs).
 
 The manifest trusts the [graph handles](../../lib/ir/handles.crs),
 [liveness table accessors](../ownership/live_handles.crs),
 [loan and slot accessors](../ownership/live_state.crs),
 [statement adapters](../ownership/branch_handles.crs),
-[condition adapters](../ownership/condition_handles.crs), and
-[join adapters](../ownership/join_handles.crs).
+[condition adapters](../ownership/condition_handles.crs),
+[join adapters](../ownership/join_handles.crs),
+[object accessors](../ownership/object_handles.crs), and
+[loop adapters](../ownership/loop_handles.crs).
 The adapters supply source operands, loan markers, and binding identities.
 The join reads two input states and writes facts to the output state.
 It uses the same scoped handles for loans, locals, and fields as loan
-expiration. Graph construction, general expression evaluation, merges
-of distinct values, object joins, and loop checks use raw Crust.
+expiration. A merged value can be published only once.
+
+The loop adapter keeps the entry and exit states available during the
+condition and the body. The condition releases its mutable loan of the exit
+before the body can execute a `break`. The adapter restores the enclosing
+loop on success and on failure.
+
+Graph construction, general expression evaluation, storage queries, and
+cleanup operations use raw Crust.
 Each client package selects its own source options.
 
 Run `make check-ownership-generics`. The [bootstrap test](../../tests/ir_bootstrap.py)
 starts with an empty dependency cache for each generation. It compares
 the generated C and symbol maps. It also checks last use, cleanup order,
-handle lifetimes, and rejection of a loan conflict in each forward and
-backward analysis.
+handle lifetimes, rejection of a second publication, and rejection of a
+loan conflict in each forward and backward analysis.
 It verifies that a repeated source cannot change the selected check policy.
 
 ## Checks

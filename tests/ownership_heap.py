@@ -63,6 +63,10 @@ def main(body):
 
 def good_cases():
     return {
+        "restore-child-on-present-path": "var tree:Tree=tree_new();"
+        "if tree.root!=null(*Node) {var p:*Node=move tree.root.child;tree.root.child=move p;}"
+        "if tree.root!=null(*Node) {if tree.root.child!=null(*Node) {"
+        "if tree.root.child.value!=7i64 {trap;}}}",
         "release-or-null": "var p:*Cell=allocate(sizeof(Cell)) as *Cell;"
         "if p!=null(*Cell) {release(p as *u8);}",
         "disjoint-heap-fields": "var tree:Tree=tree_new();"

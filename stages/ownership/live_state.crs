@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The arena keeps loans, slots, and values live during expiration and joins.
-domain OsLifetime(OsScan, OsSlots, OsHeld, OsLender, OsPayload, OsAlternatives);
+domain OsLifetime(OsScan, OsSlots, OsHeld, OsLender, OsPayload, OsAlternatives, OsDraft);
 record OsScan {
     check: *OsCheck;
     state: *OsState;
@@ -76,12 +76,15 @@ fn os_state_locals(state: read OsState) -> OsSlots access(read, OsLifetime) {
     return move slots;
 }
 fn os_scan_fields(scan: read OsScan, payload: read OsPayload) -> OsSlots access(read, OsLifetime) {
-    if payload.object == null(*OsObject) {
-        trap;
-    }
+    return os_state_fields(read(*scan.state), read payload);
+}
+fn os_state_fields(state: read OsState, payload: read OsPayload) -> OsSlots access(
+    read,
+    OsLifetime
+) {
     return make OsSlots {
         scope: null(*OsScope),
-        slot: os_fields(scan.state, payload.object)
+        slot: os_fields(&state, os_scan_object(read payload))
     };
 }
 fn os_scan_more(slots: read OsSlots) -> bool access(read, OsLifetime) {

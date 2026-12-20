@@ -19,21 +19,11 @@ fn os_condition(
 ) -> unit {
     trap;
 }
-fn os_join_locals(
+fn os_join(
     check: *OsCheck,
     target: *OsState,
     left: *OsState,
     right: *OsState,
-    location: *CrustLoc
-) -> unit {
-    trap;
-}
-fn os_join_fields(
-    check: *OsCheck,
-    target: *OsState,
-    left: *OsState,
-    right: *OsState,
-    object: *OsObject,
     location: *CrustLoc
 ) -> unit {
     trap;

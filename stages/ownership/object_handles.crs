@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn os_flow_enter(check: mut OsCheck, location: read CrustLoc) -> bool {
+    return os_enter(&check, &location);
+}
+fn os_first_object(check: read OsCheck) -> OsPayload access(read, OsLifetime) {
+    return make OsPayload {
+        object: check.objects
+    };
+}
+fn os_has_payload(payload: read OsPayload) -> bool access(read, OsLifetime) {
+    return payload.object != null(*OsObject);
+}
+// The cursor must refer to an object.
+fn os_scan_object(payload: read OsPayload) -> *OsObject access(read, OsLifetime) {
+    if payload.object == null(*OsObject) {
+        trap;
+    }
+    return payload.object;
+}
+fn os_next_object(payload: mut OsPayload) -> unit access(read, OsLifetime) {
+    payload.object = os_scan_object(read payload) -> next;
+}
+fn os_slot_payload(slots: read OsSlots) -> OsPayload access(read, OsLifetime) {
+    return make OsPayload {
+        object: os_scan_slot(read slots) -> object
+    };
+}
+fn os_payload_root(payload: read OsPayload) -> OsPayload access(read, OsLifetime) {
+    return make OsPayload {
+        object: os_root(os_scan_object(read payload))
+    };
+}
+fn os_payload_parent(payload: read OsPayload) -> OsPayload access(read, OsLifetime) {
+    return make OsPayload {
+        object: os_scan_object(read payload) -> parent
+    };
+}
+fn os_payload_owner(state: read OsState, payload: read OsPayload) -> OsPayload access(
+    read,
+    OsLifetime
+) {
+    return make OsPayload {
+        object: os_owner(&state, os_scan_object(read payload))
+    };
+}
+fn os_same_payload(a: read OsPayload, b: read OsPayload) -> bool access(read, OsLifetime) {
+    return a.object == b.object;
+}
+fn os_state_has(state: read OsState, payload: read OsPayload) -> bool access(read, OsLifetime) {
+    return os_fact(&state, os_scan_object(read payload) as *u8) != null(*OsFact);
+}
+fn os_state_flags(state: read OsState, payload: read OsPayload) -> u32 access(read, OsLifetime) {
+    return os_flags(&state, os_scan_object(read payload));
+}
+fn os_state_initialized(check: mut OsCheck, state: read OsState, payload: read OsPayload) -> bool access(
+    read,
+    OsLifetime
+) {
+    return os_initialized(&check, &state, payload.object);
+}
+fn os_same_fields(left: read OsState, right: read OsState, payload: read OsPayload) -> bool access(
+    read,
+    OsLifetime
+) {
+    var object: *OsObject = os_scan_object(read payload);
+    return os_fields(&left, object) == os_fields(&right, object);
+}
+fn os_write_flags(
+    check: mut OsCheck,
+    state: mut OsState,
+    payload: read OsPayload,
+    flags: u32
+) -> unit access(edit, OsLifetime) {
+    os_mark(&check, &state, os_scan_object(read payload), flags);
+}
+fn os_write_owner(
+    check: mut OsCheck,
+    state: mut OsState,
+    payload: read OsPayload,
+    owner: read OsPayload
+) -> unit access(edit, OsLifetime) {
+    os_set_owner(&check, &state, os_scan_object(read payload), owner.object);
+}
+fn os_copy_fields(
+    check: mut OsCheck,
+    target: mut OsState,
+    source: read OsState,
+    payload: read OsPayload
+) -> unit access(edit, OsLifetime) {
+    var object: *OsObject = os_scan_object(read payload);
+    os_set_fields(&check, &target, object, os_fields(&source, object));
+}
+fn os_clear_fields(check: mut OsCheck, state: mut OsState, payload: read OsPayload) -> unit access(
+    edit,
+    OsLifetime
+) {
+    os_set_fields(&check, &state, os_scan_object(read payload), null(*OsSlot));
+}

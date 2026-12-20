@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn os_loop_scalars(
+    check: mut OsCheck,
+    state: mut OsState,
+    bindings: mut OsLoopBindings,
+    location: read CrustLoc
+) -> unit {
+    domain OsLifetime {
+        edit OsLifetime {
+            var slots: OsSlots = os_state_locals(read state);
+            while os_scan_more(read slots) && !os_forward_failed(read check) {
+                if !os_scan_owns(read slots) && os_slot_kind(read slots) < CRUST_T_POINTER {
+                    os_loop_slot(
+                        mut check,
+                        mut state,
+                        read slots,
+                        mut bindings,
+                        read location
+                    );
+                }
+                os_scan_advance(mut slots);
+            }
+        }
+    }
+}
+
+fn os_loop_assignment(
+    check: mut OsCheck,
+    state: mut OsState,
+    place: read CrustExpr,
+    bindings: mut OsLoopBindings
+) -> unit {
+    domain OsLifetime {
+        edit OsLifetime {
+            var slots: OsSlots = os_named_slot(read state, read place);
+            if !os_scan_more(read slots) {
+                return;
+            }
+            var location: read CrustLoc = os_place_location(read place);
+            if os_slot_borrowed(read check, read slots) {
+                var held: OsHeld = os_state_bound(read state, read slots);
+                if os_scan_present(read held) {
+                    var lender: OsLender = os_scan_loan(read held);
+                    if os_scan_has_loan(read lender) {
+                        var source: OsSlots = os_loan_place(read lender);
+                        if os_scan_more(read source) {
+                            os_loop_slot(
+                                mut check,
+                                mut state,
+                                read source,
+                                mut bindings,
+                                read location
+                            );
+                        }
+                        return;
+                    }
+                }
+            }
+            os_loop_slot(mut check, mut state, read slots, mut bindings, read location);
+        }
+    }
+}
+
+fn os_loop_slot(
+    check: mut OsCheck,
+    state: mut OsState,
+    slots: read OsSlots,
+    bindings: mut OsLoopBindings,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    var held: OsHeld = os_state_bound(read state, read slots);
+    if !os_scan_present(read held) || os_loop_contains(read bindings, read slots) {
+        return;
+    }
+    // An exit can initialize storage that must stay uninitialized at the backedge.
+    var object: OsPayload = os_scan_payload(read held);
+    if !os_state_initialized(mut check, read state, read object) {
+        return;
+    }
+    if os_scan_owns(read slots) {
+        if !os_loop_owner_ready(mut check, mut state, read slots, read held, read location) {
+            return;
+        }
+        os_expire_payload(mut check, mut state, read object, read location);
+        os_clear_fields(mut check, mut state, read object);
+        os_write_flags(
+            mut check,
+            mut state,
+            read object,
+            OS_LIVE | OS_NONNULL | OS_READY | OS_SUMMARY
+        );
+        os_abstract_payload(mut check, mut state, read object);
+        var owner: OsHeld = os_fresh_owner(mut check, read slots, read object);
+        os_loop_bind(mut check, mut state, read slots, mut bindings, read owner);
+        return;
+    }
+    if os_has_payload(read object) && os_slot_plain(mut check, read slots) {
+        var copy: OsHeld = os_copy_binding(mut check, read held);
+        os_loop_bind(mut check, mut state, read slots, mut bindings, read copy);
+        return;
+    }
+    if os_slot_borrowed(read check, read slots) || os_has_payload(read object) || os_scan_pointer(
+        read held
+    ) {
+        os_flow_error(
+            mut check,
+            read location,
+            "loop assignment requires an initialized scalar or owner"
+        );
+        return;
+    }
+    var scalar: OsHeld = os_fresh_scalar(mut check, read slots);
+    os_loop_bind(mut check, mut state, read slots, mut bindings, read scalar);
+}
+
+fn os_loop_bind(
+    check: mut OsCheck,
+    state: mut OsState,
+    slots: read OsSlots,
+    bindings: mut OsLoopBindings,
+    value: read OsHeld
+) -> unit access(edit, OsLifetime) {
+    if !os_scan_present(read value) {
+        return;
+    }
+    os_loop_remember(mut check, mut bindings, read slots);
+    if !os_forward_failed(read check) {
+        os_write_binding(mut check, mut state, read slots, read value, OS_READY);
+    }
+}
+
+fn os_loop_owner_ready(
+    check: mut OsCheck,
+    state: mut OsState,
+    slots: read OsSlots,
+    held: read OsHeld,
+    location: read CrustLoc
+) -> bool access(edit, OsLifetime) {
+    if !os_scan_present(read held) {
+        os_invalid_loop_owner(mut check, read location);
+        return false;
+    }
+    var object: OsPayload = os_scan_payload(read held);
+    if !os_has_payload(read object) || os_scan_pointer(read held) || os_slot_stores_view(
+        mut check,
+        read slots
+    ) {
+        os_invalid_loop_owner(mut check, read location);
+        return false;
+    }
+    if !os_state_initialized(mut check, read state, read object) {
+        os_flow_error(
+            mut check,
+            read location,
+            "loop backedge must preserve initialized owner fields"
+        );
+        return false;
+    }
+    os_check_published(mut check, mut state, read object, read location);
+    if os_forward_failed(read check) {
+        return false;
+    }
+    return os_can_move(mut check, mut state, read slots, read held, read location);
+}
+fn os_invalid_loop_owner(check: mut OsCheck, location: read CrustLoc) -> unit {
+    os_flow_error(
+        mut check,
+        read location,
+        "loop owner requires an initialized resource record without stored loans"
+    );
+}

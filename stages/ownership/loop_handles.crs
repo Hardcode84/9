@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record OsLoopBindings {
+    first: *OsLoopSlot;
+}
+opaque;
+
+fn os_node_location(node: read IrNode) -> read CrustLoc access(read, IrGraph) from node {
+    return read rs_source(node.op) -> loc;
+}
+fn os_node_exits(node: read IrNode) -> u32 access(read, IrGraph) {
+    return rs_transfer_info(node.op) -> exits;
+}
+fn os_condition_exit(node: read IrNode) -> bool access(read, IrGraph) {
+    return rs_transfer_info(node.op) -> condition_exit;
+}
+fn os_assignment_place(lhs: read CrustExpr) -> read CrustExpr from lhs {
+    return read(*rs_ungroup(&lhs));
+}
+fn os_place_location(place: read CrustExpr) -> read CrustLoc from place {
+    return read place.loc;
+}
+
+// The condition must release its exit loan before a jump can write the exit.
+// The enclosing loop is restored even if the body reports a diagnostic.
+fn os_with_loop(
+    check: mut OsCheck,
+    state: mut OsState,
+    entry: read OsState,
+    body: mut OsState,
+    exit: mut OsState,
+    bindings: read OsLoopBindings,
+    condition_exit: bool,
+    node: read IrNode,
+    inner: read IrNode
+) -> unit access(read, IrGraph) {
+    var frame: OsLoop = make OsLoop {
+        entry: &entry,
+        exit: &exit,
+        bindings: bindings.first,
+        parent: check.loop,
+        has_exit: condition_exit
+    };
+    check.loop = &frame;
+    os_loop_condition(mut check, mut state, mut body, mut exit, read node);
+    os_forward(mut check, mut body, read inner);
+    check.loop = frame.parent;
+}
+fn os_in_loop(check: read OsCheck) -> bool {
+    return check.loop != null(*OsLoop);
+}
+fn os_active_loop(check: read OsCheck) -> *OsLoop {
+    if check.loop == null(*OsLoop) {
+        trap;
+    }
+    return check.loop;
+}
+fn os_at_loop_scope(check: read OsCheck, state: read OsState) -> bool {
+    return state.scope == os_active_loop(read check) -> entry -> scope;
+}
+fn os_continue_edge(check: mut OsCheck, state: mut OsState, location: read CrustLoc) -> unit {
+    var frame: *OsLoop = os_active_loop(read check);
+    var bindings: OsLoopBindings = make OsLoopBindings {
+        first: frame -> bindings
+    };
+    os_loop_backedge(
+        mut check,
+        read(*frame -> entry),
+        mut state,
+        read bindings,
+        read location
+    );
+}
+fn os_has_exit(check: read OsCheck) -> bool {
+    return os_active_loop(read check) -> has_exit;
+}
+fn os_first_exit(check: mut OsCheck, state: read OsState) -> unit {
+    var frame: *OsLoop = os_active_loop(read check);
+    frame -> has_exit = true;
+    *frame -> exit = state;
+}
+fn os_merge_exit(check: mut OsCheck, state: read OsState, location: read CrustLoc) -> unit {
+    var exit: *OsState = os_active_loop(read check) -> exit;
+    var previous: OsState = *exit;
+    os_join(&check, exit, &previous, &state, &location);
+}
+
+fn os_empty_bindings() -> OsLoopBindings {
+    return make OsLoopBindings {
+        first: null(*OsLoopSlot)
+    };
+}
+fn os_loop_contains(bindings: read OsLoopBindings, slots: read OsSlots) -> bool access(
+    read,
+    OsLifetime
+) {
+    var slot: *OsSlot = os_scan_slot(read slots);
+    var item: *OsLoopSlot = bindings.first;
+    while item != null(*OsLoopSlot) {
+        if item -> slot == slot {
+            return true;
+        }
+        item = item -> next;
+    }
+    return false;
+}
+fn os_loop_remember(check: mut OsCheck, bindings: mut OsLoopBindings, slots: read OsSlots) -> unit access(
+    edit,
+    OsLifetime
+) {
+    var item: *OsLoopSlot = os_alloc(&check, sizeof(OsLoopSlot), alignof(OsLoopSlot)) as *OsLoopSlot;
+    if item == null(*OsLoopSlot) {
+        return;
+    }
+    item -> slot = os_scan_slot(read slots);
+    item -> next = bindings.first;
+    bindings.first = item;
+}
+fn os_named_slot(state: read OsState, place: read CrustExpr) -> OsSlots access(read, OsLifetime) {
+    return make OsSlots {
+        scope: null(*OsScope),
+        slot: os_local(&state, place.name)
+    };
+}
+fn os_loan_place(loan: read OsLender) -> OsSlots access(read, OsLifetime) {
+    return make OsSlots {
+        scope: null(*OsScope),
+        slot: os_scan_lender(read loan) -> place
+    };
+}
+fn os_slot_kind(slots: read OsSlots) -> u32 access(read, OsLifetime) {
+    return os_scan_slot(read slots) -> syntax -> kind;
+}
+fn os_slot_borrowed(check: read OsCheck, slots: read OsSlots) -> bool access(read, OsLifetime) {
+    return os_borrowed(&check, os_scan_slot(read slots) -> syntax);
+}
+fn os_slot_plain(check: mut OsCheck, slots: read OsSlots) -> bool access(read, OsLifetime) {
+    return os_plain_storage(&check, os_scan_slot(read slots) -> syntax);
+}
+fn os_slot_stores_view(check: mut OsCheck, slots: read OsSlots) -> bool access(read, OsLifetime) {
+    return os_view_mode(&check, os_scan_slot(read slots) -> syntax) >= rs_kind(
+        check.stage -> resources,
+        RS_READ
+    );
+}
+fn os_held_owner(held: read OsHeld) -> bool access(read, OsLifetime) {
+    return os_scan_value(read held) -> owner;
+}
+fn os_held_tag(held: read OsHeld) -> bool access(read, OsLifetime) {
+    return os_scan_value(read held) -> known_tag != null(*RsGuard);
+}
+fn os_check_published(
+    check: mut OsCheck,
+    state: mut OsState,
+    object: read OsPayload,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    os_publish_value(&check, &state, os_scan_object(read object), &location);
+}
+fn os_can_move(
+    check: mut OsCheck,
+    state: mut OsState,
+    slots: read OsSlots,
+    held: read OsHeld,
+    location: read CrustLoc
+) -> bool access(edit, OsLifetime) {
+    return os_move_allowed(
+        &check,
+        &state,
+        os_scan_slot(read slots),
+        os_scan_value(read held),
+        &location
+    );
+}
+fn os_expire_payload(
+    check: mut OsCheck,
+    state: mut OsState,
+    object: read OsPayload,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    os_expire_owned(&check, &state, os_scan_object(read object), &location);
+}
+fn os_abstract_payload(check: mut OsCheck, state: mut OsState, object: read OsPayload) -> unit access(
+    edit,
+    OsLifetime
+) {
+    os_abstract_value(&check, &state, os_scan_object(read object), true);
+}
+fn os_fresh_owner(check: mut OsCheck, slots: read OsSlots, object: read OsPayload) -> OsHeld access(
+    edit,
+    OsLifetime
+) {
+    var value: *OsValue = os_value(
+        &check,
+        os_scan_slot(read slots) -> syntax,
+        os_scan_object(read object),
+        false
+    );
+    if value != null(*OsValue) {
+        value -> owner = true;
+    }
+    return make OsHeld {
+        value: value
+    };
+}
+fn os_fresh_scalar(check: mut OsCheck, slots: read OsSlots) -> OsHeld access(edit, OsLifetime) {
+    return make OsHeld {
+        value: os_value(
+            &check,
+            os_scan_slot(read slots) -> syntax,
+            null(*OsObject),
+            false
+        )
+    };
+}
+fn os_copy_binding(check: mut OsCheck, held: read OsHeld) -> OsHeld access(edit, OsLifetime) {
+    return make OsHeld {
+        value: os_copy(&check, os_scan_value(read held))
+    };
+}

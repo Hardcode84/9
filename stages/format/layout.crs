@@ -8,7 +8,7 @@ fn fm_lines(layout: *FmLayout, count: usize) -> unit {
         return;
     }
     var existing: usize = 0usize;
-    while existing < output -> size && output -> bytes[output -> size - existing - 1usize] == 10u8 {
+    while existing < output -> size && output -> bytes[output -> size - existing - 1usize] == ASCII_LF {
         existing = existing + 1usize;
     }
     while existing < count {
@@ -26,7 +26,7 @@ fn fm_gap(layout: *FmLayout, index: usize) -> usize {
     var count: usize = 0usize;
     var source: *u8 = layout -> result -> lexical.source -> bytes;
     while cursor < end && count < 2usize {
-        if source[cursor] == 10u8 {
+        if source[cursor] == ASCII_LF {
             count = count + 1usize;
         }
         cursor = cursor + 1usize;
@@ -202,7 +202,7 @@ fn fm_token(layout: *FmLayout, index: usize) -> unit {
     }
     var size: usize = span -> end - span -> begin;
     var bytes: *u8 = layout -> result -> lexical.source -> bytes + span -> begin as isize;
-    if span -> kind == HL_COMMENT && bytes[size - 1usize] == 13u8 {
+    if span -> kind == HL_COMMENT && bytes[size - 1usize] == ASCII_CR {
         size = size - 1usize;
     }
     fm_bytes(layout -> result, bytes, size);

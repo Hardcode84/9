@@ -15,10 +15,11 @@ fn stage_setup(root: *CrustRun, base: *u8) -> bool {
     if api == null(*u8) || !host_source(root, api) {
         return false;
     }
-    var paths: [*u8; 18] = make [*u8; 18] {
+    var paths: [*u8; 19] = make [*u8; 19] {
         // Target frontend and backend callback contracts.
         "stages/c/api.crs",
         // Native library and process support.
+        "stages/ascii.crs",
         "stages/native/model.crs",
         stage_provider(root, "stages/native/files_", ".crs"),
         stage_provider(root, "stages/native/", ".crs"),
@@ -45,7 +46,7 @@ fn stage_setup(root: *CrustRun, base: *u8) -> bool {
         "stages/build/library.crs"
     };
     var index: usize = 0usize;
-    while index < 18usize {
+    while index < 19usize {
         if paths[index] == null(*u8) {
             return false;
         }
@@ -88,7 +89,7 @@ fn stage_path(root: *CrustRun, base: *u8, path: *u8) -> *u8 {
         joined[index] = base[index];
         index = index + 1usize;
     }
-    joined[a] = 47u8;
+    joined[a] = HOST_SLASH;
     index = 0usize;
     while index <= b {
         joined[a + 1usize + index] = path[index];

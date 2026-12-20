@@ -27,7 +27,7 @@ fn gs_digits(buffer: *u8, value: u64) -> usize {
     var index: usize = 20usize;
     while true {
         index = index - 1usize;
-        digits[index] = (value % 10u64) as u8 + 48u8;
+        digits[index] = (value % 10u64) as u8 + ASCII_DIGIT_0;
         value = value / 10u64;
         if value == 0u64 {
             break;
@@ -57,7 +57,7 @@ fn gs_number_name(context: *CrustContext, prefix: *u8, first: u64, second: u64) 
         index = index + 1usize;
     }
     index = index + gs_digits(output + index as isize, first);
-    output[index] = 95u8;
+    output[index] = ASCII_UNDERSCORE;
     index = index + 1usize;
     index = index + gs_digits(output + index as isize, second);
     output[index] = 0u8;

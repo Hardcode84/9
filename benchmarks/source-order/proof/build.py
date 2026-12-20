@@ -126,6 +126,7 @@ def main():
             "api/crust0_host.crs",
             "api/crust0_stage.crs",
             "stages/c/model.crs",
+            "stages/ascii.crs",
             "stages/c/base.crs",
             "stages/c/types.crs",
             "stages/c/emit.crs",

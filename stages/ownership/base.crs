@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const OS_SYNTAX_DEPTH_LIMIT: usize = 128usize;
+
 fn os_init(stage: *OsStage, resources: *RsStage) -> unit {
     (*stage).records = make CrustMap {
         entries: null(*CrustMapEntry),
@@ -187,7 +189,7 @@ fn os_enter(check: *OsCheck, location: *CrustLoc) -> bool {
     if os_failed(check) {
         return false;
     }
-    if (*check).depth >= 128usize {
+    if (*check).depth >= OS_SYNTAX_DEPTH_LIMIT {
         os_error(check, location, "ownership syntax nesting exceeds 128");
         return false;
     }

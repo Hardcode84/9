@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const OS_LOAN_ANCESTRY_LIMIT: usize = 128usize;
+const OS_OWNER_ANCESTRY_LIMIT: usize = 128usize;
+
 fn os_borrowed(check: *OsCheck, syntax: *CrustTypeSyntax) -> bool {
     return syntax != null(*CrustTypeSyntax) && (
         (*syntax).kind == rs_kind((*(*check).stage).resources, RS_READ) || (*syntax).kind == rs_kind(
@@ -19,8 +22,7 @@ fn os_loan_flags(state: *OsState, loan: *OsLoan) -> u32 {
 
 fn os_loan_ancestor(check: *OsCheck, ancestor: *OsLoan, loan: *OsLoan) -> bool {
     (*check).ancestry_stamp = (*check).ancestry_stamp + 1usize;
-    var budget: usize = 128usize;
-    return os_loan_search(check, ancestor, loan, budget);
+    return os_loan_search(check, ancestor, loan, OS_LOAN_ANCESTRY_LIMIT);
 }
 
 fn os_loan_search(check: *OsCheck, ancestor: *OsLoan, loan: *OsLoan, budget: usize) -> bool {
@@ -91,7 +93,7 @@ fn os_owner_root(
         }
         object = owner;
         depth = depth + 1usize;
-        if depth >= 128usize {
+        if depth >= OS_OWNER_ANCESTRY_LIMIT {
             os_error(check, location, "ownership ancestry exceeds 128");
             return null(*OsObject);
         }
@@ -212,7 +214,7 @@ fn os_region_owner(
         }
         object = owner;
         depth = depth + 1usize;
-        if depth >= 128usize {
+        if depth >= OS_OWNER_ANCESTRY_LIMIT {
             os_error(check, location, "ownership ancestry exceeds 128");
             return null(*OsObject);
         }

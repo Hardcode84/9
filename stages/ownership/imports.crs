@@ -11,7 +11,11 @@ fn os_library_hex(text: *u8, size: usize) -> bool {
     var index: usize = 0usize;
     while index < size {
         var byte: u8 = text[index];
-        if!((byte >= 48u8 && byte <= 57u8) || (byte >= 97u8 && byte <= 102u8)) {
+        if!(
+            (byte >= ASCII_DIGIT_0 && byte <= ASCII_DIGIT_9) || (
+                byte >= ASCII_LOWER_A && byte <= ASCII_LOWER_F
+            )
+        ) {
             return false;
         }
         index = index + 1usize;
@@ -36,7 +40,7 @@ fn os_library_location(context: *CrustContext, directory: *u8, receipt: *Ownersh
         artifact,
         selected,
         size
-    ) != 0i32 || artifact[size] != 47u8 || !os_library_hex(
+    ) != 0i32 || artifact[size] != ASCII_SLASH || !os_library_hex(
         artifact + (size + 1usize) as isize,
         64usize
     ) || !c_equal(artifact + (size + 65usize) as isize, OS_ARTIFACT_SUFFIX) {

@@ -88,15 +88,15 @@ fn c_driver_temporary_name(driver: *CDriver, destination: *u8) -> *u8 {
     var directory: usize = 0usize;
     var index: usize = 0usize;
     while destination[index] != 0u8 {
-        if destination[index] == 47u8 {
+        if destination[index] == ASCII_SLASH {
             directory = index + 1usize;
         }
         index = index + 1usize;
     }
     var buffer: CBuffer = uninit;
     c_driver_buffer(&(*(*driver).stage).status, &buffer);
-    if destination[0usize] != 47u8 &&!(
-        destination[0usize] == 46u8 && destination[1usize] == 47u8
+    if destination[0usize] != ASCII_SLASH &&!(
+        destination[0usize] == ASCII_DOT && destination[1usize] == ASCII_SLASH
     ) {
         c_buffer_text(&buffer, "./");
     }
@@ -355,7 +355,7 @@ fn c_driver_canonical(driver: *CDriver, path: *u8) -> *u8 {
         return null(*u8);
     }
     var split: usize = size;
-    while split != 0usize && path[split - 1usize] != 47u8 {
+    while split != 0usize && path[split - 1usize] != ASCII_SLASH {
         split = split - 1usize;
     }
     var parent: CBuffer = uninit;
@@ -382,7 +382,7 @@ fn c_driver_canonical(driver: *CDriver, path: *u8) -> *u8 {
     var result: CBuffer = uninit;
     c_driver_buffer(status, &result);
     c_buffer_text(&result, resolved);
-    if resolved[c_length(resolved) - 1usize] != 47u8 {
+    if resolved[c_length(resolved) - 1usize] != ASCII_SLASH {
         c_buffer_text(&result, "/");
     }
     c_buffer_bytes(&result, &path[split], size - split);

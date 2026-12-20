@@ -64,6 +64,7 @@ def main():
         api / "crust0.crs",
         api / "crust0_host.crs",
         api / "crust0_eval.crs",
+        ROOT / "stages/ascii.crs",
         *READER,
         ROOT / "stages/reader/test.crs",
     ]
@@ -139,6 +140,7 @@ def main():
     production = [
         *sorted((ROOT / "api").glob("*.crs")),
         *sorted((ROOT / "stages/c").glob("*.crs")),
+        ROOT / "stages/ascii.crs",
         *READER,
         ROOT / "stages/reader/test.crs",
         ROOT / "tests/runtime.crs",

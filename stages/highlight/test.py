@@ -54,7 +54,7 @@ def main():
     work = build / "highlight-tests"
     work.mkdir(parents=True, exist_ok=True)
     tool = build / "crust-highlight"
-    sources = [ROOT / "api/crust0.crs", ROOT / "api/crust0_host.crs"]
+    sources = [ROOT / "api/crust0.crs", ROOT / "api/crust0_host.crs", ROOT / "stages/ascii.crs"]
     sources += [ROOT / "stages/reader" / name for name in ("model.crs", "lex.crs")]
     sources += [
         ROOT / "stages/highlight" / name

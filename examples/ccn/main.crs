@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+host_source(run, "../../stages/ascii.crs");
 host_source(run, "../../stages/ccn/count.crs");
 host_source(run, "../../stages/ccn/read.crs");
 host_source(run, "../../stages/ccn/report.crs");

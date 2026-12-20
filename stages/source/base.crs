@@ -73,7 +73,7 @@ fn cs_number(context: *CrustContext, buffer: *CsText, value: u64) -> unit {
     var index: usize = 20usize;
     while true {
         index = index - 1usize;
-        digits[index] = (value % 10u64) as u8 + 48u8;
+        digits[index] = (value % 10u64) as u8 + ASCII_DIGIT_0;
         value = value / 10u64;
         if value == 0u64 {
             break;

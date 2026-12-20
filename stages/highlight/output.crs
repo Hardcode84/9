@@ -63,7 +63,7 @@ fn hl_number(result: *HlResult, text: *HlText, value: usize) -> unit {
     var begin: usize = 20usize;
     while true {
         begin = begin - 1usize;
-        digits[begin] = 48u8 + (value % 10usize) as u8;
+        digits[begin] = ASCII_DIGIT_0 + (value % 10usize) as u8;
         value = value / 10usize;
         if value == 0usize {
             break;
@@ -114,20 +114,20 @@ fn hl_html_bytes(result: *HlResult, text: *HlText, begin: usize, end: usize) -> 
     while begin < end &&!(*result).failed {
         var byte: u8 = bytes[begin];
         var size: usize = hl_utf8(bytes, begin, end);
-        if byte == 38u8 {
+        if byte == ASCII_AMPERSAND {
             hl_text(result, text, "&amp;");
         } else {
-            if byte == 60u8 {
+            if byte == ASCII_LT {
                 hl_text(result, text, "&lt;");
             } else {
-                if byte == 62u8 {
+                if byte == ASCII_GT {
                     hl_text(result, text, "&gt;");
                 } else {
-                    if size == 0usize || (byte < 32u8 && !hl_space(byte)) || byte == 127u8 {
+                    if size == 0usize || (byte < ASCII_SPACE && !rr_space(byte)) || byte == ASCII_DEL {
                         var hex: *u8 = "0123456789abcdef";
                         var escaped: [u8; 4] = make [u8; 4] {
-                            92u8,
-                            120u8,
+                            ASCII_BACKSLASH,
+                            ASCII_LOWER_X,
                             hex[(byte >> 4u8) as usize],
                             hex[(byte & 15u8) as usize]
                         };

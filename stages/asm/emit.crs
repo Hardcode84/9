@@ -16,12 +16,12 @@ fn x64_symbol_name(emitter: *CrustX64Emitter, name: *u8) -> unit {
     var cursor: *u8 = name;
     x64_output_text(emitter, "\"");
     while (*cursor) != 0u8 {
-        if (((*cursor) == 92u8) || ((*cursor) == 34u8)) {
+        if (((*cursor) == ASCII_BACKSLASH) || ((*cursor) == ASCII_QUOTE)) {
             x64_output_text(emitter, "\\");
             x64_output_byte(emitter, (*cursor));
             cursor = cursor + 1isize;
         } else {
-            if (((*cursor) < 32u8) || ((*cursor) >= 127u8)) {
+            if (((*cursor) < ASCII_SPACE) || ((*cursor) >= ASCII_DEL)) {
                 x64_output_text(emitter, "\\");
                 x64_output_number(emitter, (((*cursor)) as u32) as u64, 8u64, 3usize);
                 cursor = cursor + 1isize;
@@ -32,10 +32,10 @@ fn x64_symbol_name(emitter: *CrustX64Emitter, name: *u8) -> unit {
                     if!(
                         (
                             (
-                                (((*cursor) >= 32u8) && ((*cursor) < 127u8)) && (
-                                    (*cursor) != 92u8
+                                (((*cursor) >= ASCII_SPACE) && ((*cursor) < ASCII_DEL)) && (
+                                    (*cursor) != ASCII_BACKSLASH
                                 )
-                            ) && ((*cursor) != 34u8)
+                            ) && ((*cursor) != ASCII_QUOTE)
                         )
                     ) {
                         break;
@@ -763,7 +763,7 @@ fn x64_named_jump(emitter: *CrustX64Emitter, statement: *CrustStmt) -> unit {
     x64_output_number(emitter, (*(*emitter).function).identity, 10u64, 0usize);
     var index: usize = 0usize;
     while index < (*(*statement).name).size {
-        x64_output_byte(emitter, 95u8);
+        x64_output_byte(emitter, ASCII_UNDERSCORE);
         x64_output_number(
             emitter,
             (*(*statement).name).text[index] as u64,
@@ -773,9 +773,9 @@ fn x64_named_jump(emitter: *CrustX64Emitter, statement: *CrustStmt) -> unit {
         index = index + 1usize;
     }
     if (*statement).kind == CRUST_S_LABEL {
-        x64_output_byte(emitter, 58u8);
+        x64_output_byte(emitter, ASCII_COLON);
     }
-    x64_output_byte(emitter, 10u8);
+    x64_output_byte(emitter, ASCII_LF);
 }
 
 fn x64_block_statement(emitter: *CrustX64Emitter, statement: *CrustStmt) -> unit {

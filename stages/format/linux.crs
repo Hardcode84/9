@@ -77,7 +77,7 @@ fn fm_temporary(result: *FmResult) -> *u8 {
     var index: usize = 0usize;
     var directory: usize = 0usize;
     while path[index] != 0u8 {
-        if path[index] == 47u8 {
+        if path[index] == ASCII_SLASH {
             directory = index + 1usize;
         }
         index = index + 1usize;

@@ -35,7 +35,7 @@ fn ccn_number(output: *CcnText, value: usize) -> unit {
     var index: usize = 20usize;
     while true {
         index = index - 1usize;
-        digits[index] = 48u8 + (value % 10usize) as u8;
+        digits[index] = ASCII_DIGIT_0 + (value % 10usize) as u8;
         value = value / 10usize;
         if value == 0usize {
             break;

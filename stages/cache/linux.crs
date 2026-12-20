@@ -107,7 +107,7 @@ fn cache_digest(context: *CrustContext, path: *u8, scratch: *u8) -> *u8 {
     }
     // sha256sum prefixes escaped filenames with a backslash.
     var begin: usize = 0usize;
-    if source.size != 0usize && source.bytes[0usize] == 92u8 {
+    if source.size != 0usize && source.bytes[0usize] == ASCII_BACKSLASH {
         begin = 1usize;
     }
     if source.size < begin + 66usize {
@@ -117,7 +117,11 @@ fn cache_digest(context: *CrustContext, path: *u8, scratch: *u8) -> *u8 {
     var index: usize = begin;
     while index < begin + 64usize {
         var byte: u8 = source.bytes[index];
-        if!((byte >= 48u8 && byte <= 57u8) || (byte >= 97u8 && byte <= 102u8)) {
+        if!(
+            (byte >= ASCII_DIGIT_0 && byte <= ASCII_DIGIT_9) || (
+                byte >= ASCII_LOWER_A && byte <= ASCII_LOWER_F
+            )
+        ) {
             native_error(context, "invalid SHA-256 output");
             return null(*u8);
         }

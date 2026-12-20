@@ -128,7 +128,7 @@ fn fm_program(
     }
     if index < argc as usize && hl_equal(argv[index], "--") {
         index = index + 1usize;
-    } else if index < argc as usize && argv[index][0usize] == 45u8 {
+    } else if index < argc as usize && argv[index][0usize] == ASCII_DASH {
         index = argc as usize;
     }
     if index == argc as usize || (mode == FM_STDOUT && index + 1usize != argc as usize) {

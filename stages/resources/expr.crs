@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const RS_EXPRESSION_DEPTH_LIMIT: u32 = 256u32;
+
 fn rs_require_value(
     function: *RsFunction,
     value: *RsValue,
@@ -441,7 +443,7 @@ fn rs_immediate(function: *RsFunction, source: *CrustExpr, output: *RsStatements
     if (*(*function).stage).failed {
         return null(*RsValue);
     }
-    if (*function).expression_depth >= 256u32 {
+    if (*function).expression_depth >= RS_EXPRESSION_DEPTH_LIMIT {
         rs_error(
             (*function).stage,
             &(*source).loc,

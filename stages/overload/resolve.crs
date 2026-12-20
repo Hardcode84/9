@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const OV_WALK_DEPTH_LIMIT: usize = 256usize;
+
 fn ov_scope(walk: *OvWalk) -> unit {
     var scope: *OvScope = ov_alloc((*walk).stage, sizeof(OvScope), alignof(OvScope)) as *OvScope;
     if scope != null(*OvScope) {
@@ -137,7 +139,7 @@ fn ov_call(walk: *OvWalk, expression: *CrustExpr) -> *CrustTypeSyntax {
     var callee: *CrustExpr = (*expression).left;
     var groups: usize = 0usize;
     while (*callee).kind == CRUST_E_GROUP {
-        if (*walk).depth + groups >= 256usize {
+        if (*walk).depth + groups >= OV_WALK_DEPTH_LIMIT {
             ov_error(
                 stage,
                 &(*callee).loc,
@@ -248,7 +250,7 @@ fn ov_expression(walk: *OvWalk, expression: *CrustExpr, expected: *CrustTypeSynt
     if (*stage).failed {
         return null(*CrustTypeSyntax);
     }
-    if (*walk).depth >= 256usize {
+    if (*walk).depth >= OV_WALK_DEPTH_LIMIT {
         ov_error(
             stage,
             &(*expression).loc,
@@ -355,7 +357,7 @@ fn ov_statement(walk: *OvWalk, statement: *CrustStmt) -> unit {
     if (*stage).failed {
         return;
     }
-    if (*walk).depth >= 256usize {
+    if (*walk).depth >= OV_WALK_DEPTH_LIMIT {
         ov_error(
             stage,
             &(*statement).loc,

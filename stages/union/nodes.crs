@@ -33,14 +33,14 @@ fn su_fresh(builder: read SuBuilder) -> SuName access(edit, CompilerArena) {
     stage -> serial = stage -> serial + 1usize;
     while true {
         cursor = cursor - 1usize;
-        bytes[cursor] = (number % 10usize) as u8 + 48u8;
+        bytes[cursor] = (number % 10usize) as u8 + ASCII_DIGIT_0;
         number = number / 10usize;
         if number == 0usize {
             break;
         }
     }
     cursor = cursor - 1usize;
-    bytes[cursor] = 36u8;
+    bytes[cursor] = ASCII_DOLLAR;
     return make SuName {
         pointer: crust_try_intern(stage -> context, &bytes[cursor], 32usize - cursor)
     };

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const LL_FUNCTION_DEPTH_LIMIT: usize = 512usize;
+
 // Invoke the selected expression lowering. It must return an operand or report a diagnostic.
 fn ll_value(function: *LlFunction, input: *CrustExpr) -> *u8 {
     if !ll_ok(function -> stage) {
         return "";
     }
-    if function -> depth >= 512usize {
+    if function -> depth >= LL_FUNCTION_DEPTH_LIMIT {
         ll_error(function -> stage, "LLVM expression traversal depth exceeded");
         return "";
     }
@@ -35,7 +37,7 @@ fn ll_place(function: *LlFunction, input: *CrustExpr) -> *u8 {
     if !ll_ok(function -> stage) {
         return "";
     }
-    if function -> depth >= 512usize {
+    if function -> depth >= LL_FUNCTION_DEPTH_LIMIT {
         ll_error(function -> stage, "LLVM place traversal depth exceeded");
         return "";
     }

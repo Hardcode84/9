@@ -960,7 +960,7 @@ fn rr_standard_function_end(reader: *CrustReader, result: *CrustDecl) -> *CrustD
         var index: usize = 0usize;
         while index + 1usize < (*reader).token.byte_count {
             var byte: u8 = (*reader).token.bytes[index];
-            if byte == 0u8 || byte >= 128u8 {
+            if byte == 0u8 || byte >= ASCII_LIMIT {
                 rr_error(
                     reader,
                     (*reader).token.offset,

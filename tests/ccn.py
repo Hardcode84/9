@@ -229,6 +229,7 @@ def check_allocations(suite, source):
             fixture,
             ROOT / "api/crust0.crs",
             ROOT / "api/crust0_host.crs",
+            ROOT / "stages/ascii.crs",
             ROOT / "stages/ccn/count.crs",
             ROOT / "stages/ccn/read.crs",
             ROOT / "stages/ccn/report.crs",

@@ -21,6 +21,7 @@ STAGE = [
     "api/crust0.crs",
     "api/crust0_host.crs",
     "stages/reader/model.crs",
+    "stages/ascii.crs",
     "stages/reader/lex.crs",
     "stages/reader/parse.crs",
     *[

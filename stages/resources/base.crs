@@ -82,14 +82,14 @@ fn rs_name(stage: *RsStage) -> *CrustName {
     (*stage).next_name = value + 1usize;
     while true {
         end = end - 1usize;
-        bytes[end] = (value % 10usize) as u8 + 48u8;
+        bytes[end] = (value % 10usize) as u8 + ASCII_DIGIT_0;
         value = value / 10usize;
         if value == 0usize {
             break;
         }
     }
     end = end - 1usize;
-    bytes[end] = 36u8;
+    bytes[end] = ASCII_DOLLAR;
     var name: *CrustName = crust_try_intern(
         (*stage).context,
         &bytes[end],

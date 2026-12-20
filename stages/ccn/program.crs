@@ -18,7 +18,7 @@ fn ccn_limit(text: *u8, result: *usize) -> bool {
     var value: usize = 0usize;
     var index: usize = 0usize;
     while text[index] != 0u8 {
-        var digit: u8 = text[index] - 48u8;
+        var digit: u8 = text[index] - ASCII_DIGIT_0;
         if digit > 9u8 || value > ((~0usize) - digit as usize) / 10usize {
             return false;
         }
@@ -40,7 +40,7 @@ fn ccn_options(argc: i32, argv: **u8, options: *CcnOptions) -> bool {
     };
     while (*options).begin < argc {
         var argument: *u8 = argv[(*options).begin as usize];
-        if argument[0usize] != 45u8 {
+        if argument[0usize] != ASCII_DASH {
             break;
         }
         (*options).begin = (*options).begin + 1i32;

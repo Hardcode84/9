@@ -43,7 +43,7 @@ fn ccn_read_using(
                 return false;
             }
             while position < (*declaration).loc.offset {
-                if (*source).bytes[position] == 10u8 {
+                if (*source).bytes[position] == ASCII_LF {
                     line = line + 1usize;
                     column = 1usize;
                 } else {

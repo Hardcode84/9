@@ -187,7 +187,7 @@ fn win_number_error(context: *CrustContext, operation: *u8, separator: *u8, code
     digits[index] = 0u8;
     while true {
         index = index - 1usize;
-        digits[index] = (code % 10u32) as u8 + 48u8;
+        digits[index] = (code % 10u32) as u8 + ASCII_DIGIT_0;
         code = code / 10u32;
         if code == 0u32 {
             break;
@@ -274,8 +274,8 @@ fn win_utf8(context: *CrustContext, text: *u16) -> *u8 {
 fn win_slashes(path: *u8) -> *u8 {
     var index: usize = 0usize;
     while path[index] != 0u8 {
-        if path[index] == 92u8 {
-            path[index] = 47u8;
+        if path[index] == ASCII_BACKSLASH {
+            path[index] = ASCII_SLASH;
         }
         index = index + 1usize;
     }
@@ -350,7 +350,7 @@ fn win_existing_path(context: *CrustContext, path: *u8) -> *u8 {
     }
     win_slashes(result);
     // GetFinalPathNameByHandle supplies an extended DOS or UNC prefix.
-    if result[4usize] == 85u8 && result[5usize] == 78u8 && result[6usize] == 67u8 {
+    if result[4usize] == ASCII_UPPER_U && result[5usize] == ASCII_UPPER_N && result[6usize] == ASCII_UPPER_C {
         return native_join(context, "//", result + 8isize);
     }
     return result + 4isize;
@@ -386,7 +386,7 @@ fn win_seed_path(context: *CrustContext) -> *u8 {
 }
 fn win_directory_prefix(context: *CrustContext, path: *u8) -> *u8 {
     var size: usize = native_strlen(path);
-    while size != 0usize && path[size - 1usize] != 47u8 && path[size - 1usize] != 92u8 {
+    while size != 0usize && path[size - 1usize] != ASCII_SLASH && path[size - 1usize] != ASCII_BACKSLASH {
         size = size - 1usize;
     }
     return crust_try_copy_string(context, path, size);
@@ -516,35 +516,35 @@ fn win_publish(context: *CrustContext, source: *u8, target: *u8) -> bool {
 }
 
 fn win_quote(output: *u8, input: *u8) -> *u8 {
-    *output = 34u8;
+    *output = ASCII_QUOTE;
     output = output + 1isize;
     while *input != 0u8 {
         var slashes: usize = 0usize;
-        while *input == 92u8 {
+        while *input == ASCII_BACKSLASH {
             slashes = slashes + 1usize;
             input = input + 1isize;
         }
-        if *input == 34u8 || *input == 0u8 {
+        if *input == ASCII_QUOTE || *input == 0u8 {
             slashes = slashes * 2usize;
         }
         while slashes != 0usize {
-            *output = 92u8;
+            *output = ASCII_BACKSLASH;
             output = output + 1isize;
             slashes = slashes - 1usize;
         }
         if *input == 0u8 {
             break;
         }
-        if *input == 34u8 {
-            *output = 92u8;
+        if *input == ASCII_QUOTE {
+            *output = ASCII_BACKSLASH;
             output = output + 1isize;
         }
         * output = *input;
         output = output + 1isize;
         input = input + 1isize;
     }
-    * output = 34u8;
-    output[1usize] = 32u8;
+    * output = ASCII_QUOTE;
+    output[1usize] = ASCII_SPACE;
     return output + 2isize;
 }
 fn win_command(context: *CrustContext, arguments: **u8) -> *u16 {
@@ -863,7 +863,7 @@ fn win_basename(path: *u8) -> *u8 {
     var index: usize = 0usize;
     var base: usize = 0usize;
     while path[index] != 0u8 {
-        if path[index] == 47u8 || path[index] == 92u8 {
+        if path[index] == ASCII_SLASH || path[index] == ASCII_BACKSLASH {
             base = index + 1usize;
         }
         index = index + 1usize;
@@ -887,7 +887,7 @@ record WinMountPoint {
     path: [u16; 8192];
 }
 fn win_directory_link(context: *CrustContext, path: *u8, target: *u8) -> bool {
-    if target[0usize] == 0u8 || target[1usize] != 58u8 {
+    if target[0usize] == 0u8 || target[1usize] != ASCII_COLON {
         return native_error(
             context,
             "Unicode GCC installations require a local toolchain directory"
@@ -953,7 +953,7 @@ fn win_directory_link(context: *CrustContext, path: *u8, target: *u8) -> bool {
 fn win_ascii(text: *u8) -> bool {
     var index: usize = 0usize;
     while text[index] != 0u8 {
-        if text[index] >= 128u8 {
+        if text[index] >= ASCII_LIMIT {
             return false;
         }
         index = index + 1usize;
@@ -993,7 +993,7 @@ fn win_gcc_query(context: *CrustContext, compiler: *u8, query: *u8, directory: *
     var result: *u8 = null(*u8);
     if success {
         while size != 0usize && (
-            bytes[size - 1usize] == 10u8 || bytes[size - 1usize] == 13u8
+            bytes[size - 1usize] == ASCII_LF || bytes[size - 1usize] == ASCII_CR
         ) {
             size = size - 1usize;
         }
@@ -1018,7 +1018,7 @@ fn win_gcc_prefix(
         return file;
     }
     var size: usize = native_strlen(root);
-    if native_strlen(file) <= size || win_compare(file, root, size) != 0i32 || file[size] != 47u8 {
+    if native_strlen(file) <= size || win_compare(file, root, size) != 0i32 || file[size] != ASCII_SLASH {
         native_error(context, "GCC dependency is outside its installation");
         return null(*u8);
     }
@@ -1180,10 +1180,10 @@ record WinSymbolReader {
 extern fn win_symbol_compare(left: *u8, right: *u8) -> i32 = "strcmp";
 
 fn win_symbol_token(reader: *WinSymbolReader) -> *u8 {
-    while reader -> offset < reader -> size && reader -> bytes[reader -> offset] <= 32u8 {
+    while reader -> offset < reader -> size && reader -> bytes[reader -> offset] <= ASCII_SPACE {
         reader -> offset = reader -> offset + 1usize;
     }
-    if reader -> offset == reader -> size || reader -> bytes[reader -> offset] != 34u8 {
+    if reader -> offset == reader -> size || reader -> bytes[reader -> offset] != ASCII_QUOTE {
         return null(*u8);
     }
     reader -> offset = reader -> offset + 1usize;
@@ -1192,11 +1192,11 @@ fn win_symbol_token(reader: *WinSymbolReader) -> *u8 {
     while reader -> offset < reader -> size {
         var byte: u8 = reader -> bytes[reader -> offset];
         reader -> offset = reader -> offset + 1usize;
-        if byte == 34u8 {
+        if byte == ASCII_QUOTE {
             token[count] = 0u8;
             return token;
         }
-        if byte == 92u8 {
+        if byte == ASCII_BACKSLASH {
             if reader -> offset == reader -> size {
                 return null(*u8);
             }
@@ -1254,7 +1254,7 @@ fn win_symbol_inline(
         if !win_symbol_command(context, &arguments[0usize], directory) {
             return false;
         }
-        while reader -> offset < reader -> size && reader -> bytes[reader -> offset] <= 32u8 {
+        while reader -> offset < reader -> size && reader -> bytes[reader -> offset] <= ASCII_SPACE {
             reader -> offset = reader -> offset + 1usize;
         }
     }
@@ -1277,7 +1277,7 @@ fn win_symbols(
         return native_error(context, "cannot read symbol response");
     }
     var index: usize = 0usize;
-    while index < reader.size && reader.bytes[index] != 26u8 {
+    while index < reader.size && reader.bytes[index] != ASCII_SUB {
         index = index + 1usize;
     }
     var success: bool = false;

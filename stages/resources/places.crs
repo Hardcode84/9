@@ -198,7 +198,7 @@ fn rs_place(
     if (*stage).failed {
         return null(*RsValue);
     }
-    if (*function).expression_depth >= 256u32 {
+    if (*function).expression_depth >= RS_EXPRESSION_DEPTH_LIMIT {
         rs_error(stage, &(*source).loc, "resource expression nesting exceeds 256");
         return null(*RsValue);
     }

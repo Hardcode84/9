@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const OS_PROJECTION_DEPTH_LIMIT: usize = 128usize;
+
 fn os_selection_value(
     check: *OsCheck,
     state: *OsState,
@@ -155,7 +157,7 @@ fn os_selection_path(
     var place: *OsSlot = os_original((*value).place);
     var object: *OsObject = (*value).object;
     var depth: usize = 0usize;
-    while !os_failed(check) && depth < 128usize {
+    while !os_failed(check) && depth < OS_PROJECTION_DEPTH_LIMIT {
         if place == null(*OsSlot) || (*place).field == null(*CrustField) {
             if object == null(*OsObject) {
                 return false;

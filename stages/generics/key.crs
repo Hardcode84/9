@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const GS_FNV_PRIME: usize = 1099511628211usize;
+const GS_KEY_DEPTH_LIMIT: usize = 256usize;
+
+const GS_FNV_OFFSET_BASIS: usize = 14695981039346656037usize;
+
 fn gs_mix(hash: usize, value: u64) -> usize {
-    return (hash ^ value as usize) * 1099511628211usize;
+    return (hash ^ value as usize) * GS_FNV_PRIME;
 }
 
 fn gs_hash_type(context: *CrustContext, value: *CrustType, loc: *CrustLoc, depth: usize) -> usize {
     if (*context).error_count != 0usize {
         return 0usize;
     }
-    if value == null(*CrustType) || depth == 256usize {
+    if value == null(*CrustType) || depth == GS_KEY_DEPTH_LIMIT {
         gs_error(
             context,
             loc,
@@ -16,7 +21,7 @@ fn gs_hash_type(context: *CrustContext, value: *CrustType, loc: *CrustLoc, depth
         );
         return 0usize;
     }
-    var hash: usize = gs_mix(14695981039346656037usize, (*value).kind as u64);
+    var hash: usize = gs_mix(GS_FNV_OFFSET_BASIS, (*value).kind as u64);
     var kind: u32 = (*value).kind;
     if kind <= CRUST_T_UNIT {
         return hash;
@@ -89,7 +94,7 @@ fn gs_argument_key(definition: *GsDefinition, arguments: **CrustType, count: usi
         source: (*(*definition).unit_value).source,
         offset: 0usize
     };
-    var hash: usize = gs_mix(14695981039346656037usize, count as u64);
+    var hash: usize = gs_mix(GS_FNV_OFFSET_BASIS, count as u64);
     var index: usize = 0usize;
     while index < count && (*context).error_count == 0usize {
         hash = gs_mix(

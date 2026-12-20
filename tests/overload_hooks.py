@@ -36,6 +36,7 @@ def main():
             "api/crust0_stage.crs",
             "stages/c/api.crs",
             "stages/source/model.crs",
+            "stages/ascii.crs",
             "stages/source/base.crs",
             "stages/reader/model.crs",
             "stages/overload/model.crs",

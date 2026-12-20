@@ -31,8 +31,8 @@ var digits: *u8 = "0123456789abcdef";
 var index: usize = 0usize;
 while index < length {
     var offset: usize = begin + index * 4usize;
-    bytes[offset] = 92u8;
-    bytes[offset + 1usize] = 120u8;
+    bytes[offset] = ASCII_BACKSLASH;
+    bytes[offset + 1usize] = ASCII_LOWER_X;
     bytes[offset + 2usize] = digits[(directory[index] >> 4u8) as usize];
     bytes[offset + 3usize] = digits[(directory[index] & 15u8) as usize];
     index = index + 1usize;

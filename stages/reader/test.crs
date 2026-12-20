@@ -1,5 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const RT_ADVANCE: usize = 0usize;
+const RT_RECOGNIZE_WITHOUT_ADVANCE: usize = 1usize;
+const RT_SET_FAILED: usize = 2usize;
+const RT_REPORT_ERROR: usize = 3usize;
+const RT_CHANGE_OFFSET: usize = 4usize;
+const RT_CHANGE_LENGTH: usize = 5usize;
+const RT_CHANGE_TEXT: usize = 6usize;
+const RT_CHANGE_NAME: usize = 7usize;
+const RT_CHANGE_INTEGER: usize = 8usize;
+const RT_CHANGE_INTEGER_TYPE: usize = 9usize;
+const RT_CHANGE_BYTES: usize = 10usize;
+const RT_CHANGE_BYTE_COUNT: usize = 11usize;
+
 fn rt_text(left: *u8, right: *u8) -> bool {
     if left == null(*u8) || right == null(*u8) {
         return left == right;
@@ -204,14 +217,18 @@ fn rt_type_hook(reader: *CrustReader, user: *u8) -> *CrustTypeSyntax {
 
 fn rt_bad_hook(reader: *CrustReader, user: *u8) -> *CrustDecl {
     var mode: usize = *(user as *usize);
-    if mode == 0usize {
+    if mode == RT_ADVANCE {
         rr_next(reader);
         return null(*CrustDecl);
     }
-    if mode == 1usize {
+    if mode == RT_RECOGNIZE_WITHOUT_ADVANCE {
         return rr_new_decl(reader, CRUST_D_RECORD, (*reader).token.offset);
     }
-    if mode == 3usize {
+    if mode == RT_SET_FAILED {
+        (*reader).failed = true;
+        return null(*CrustDecl);
+    }
+    if mode == RT_REPORT_ERROR {
         crust_set_error(
             (*reader).context,
             (*reader).source,
@@ -220,40 +237,39 @@ fn rt_bad_hook(reader: *CrustReader, user: *u8) -> *CrustDecl {
         );
         return null(*CrustDecl);
     }
-    if mode == 4usize {
+    if mode == RT_CHANGE_OFFSET {
         (*reader).offset = (*reader).offset + 1usize;
         return null(*CrustDecl);
     }
-    if mode == 5usize {
+    if mode == RT_CHANGE_LENGTH {
         (*reader).token.length = (*reader).token.length + 1usize;
         return null(*CrustDecl);
     }
-    if mode == 6usize {
+    if mode == RT_CHANGE_TEXT {
         (*reader).token.text = (*reader).token.text + 1isize;
         return null(*CrustDecl);
     }
-    if mode == 7usize {
+    if mode == RT_CHANGE_NAME {
         (*reader).token.name = crust_try_intern((*reader).context, "changed", 7usize);
         return null(*CrustDecl);
     }
-    if mode == 8usize {
+    if mode == RT_CHANGE_INTEGER {
         (*reader).token.integer = (*reader).token.integer + 1u64;
         return null(*CrustDecl);
     }
-    if mode == 9usize {
+    if mode == RT_CHANGE_INTEGER_TYPE {
         (*reader).token.integer_type = (*reader).token.integer_type + 1u32;
         return null(*CrustDecl);
     }
-    if mode == 10usize {
+    if mode == RT_CHANGE_BYTES {
         (*reader).token.bytes = (*reader).token.text;
         return null(*CrustDecl);
     }
-    if mode == 11usize {
+    if mode == RT_CHANGE_BYTE_COUNT {
         (*reader).token.byte_count = (*reader).token.byte_count + 1usize;
         return null(*CrustDecl);
     }
-    (*reader).failed = true;
-    return null(*CrustDecl);
+    trap;
 }
 
 fn rt_bad_prefix(reader: *CrustReader, user: *u8) -> *CrustExpr {
@@ -354,8 +370,8 @@ fn rt_negative_hooks() -> bool {
     };
     var context: CrustContext = uninit;
     var equal: bool = true;
-    var mode: usize = 0usize;
-    while mode < 12usize {
+    var mode: usize = RT_ADVANCE;
+    while mode <= RT_CHANGE_BYTE_COUNT {
         crust_context_init(&context, null(*CrustAllocator));
         var hooks: CrustReaderHooks = make CrustReaderHooks {
             next: null(*CrustReaderHooks),
@@ -378,7 +394,7 @@ fn rt_negative_hooks() -> bool {
         ) {
             equal = false;
         }
-        if mode >= 5usize && !rt_text(
+        if mode >= RT_CHANGE_LENGTH && !rt_text(
             &context.error[0usize],
             "unhandled reader hook consumed or changed its token"
         ) {
@@ -416,8 +432,8 @@ fn rt_negative_endings() -> bool {
         size: rt_length(text),
         identity: 1u64
     };
-    var mode: usize = 0usize;
-    while mode < 4usize {
+    var mode: usize = RT_ADVANCE;
+    while mode <= RT_REPORT_ERROR {
         var context: CrustContext = uninit;
         crust_context_init(&context, null(*CrustAllocator));
         var hooks: CrustReaderHooks = make CrustReaderHooks {

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const X64_WIN_REG_COUNT: usize = 4usize;
+const X64_WIN_FRAME_HEADER_SIZE: u64 = 32u64;
+
 extern fn x64_errno() -> *i32 = "_errno";
 const X64_RODATA: *u8 = "\t.section .rdata,\"dr\"\n";
 const X64_FLOAT: bool = true;
@@ -59,7 +62,7 @@ fn x64_program_end(emitter: *CrustX64Emitter) -> unit {}
 // Reserve outgoing arguments once. RSP stays fixed between prologue and epilogue,
 // so unwind metadata needs no frame register or dynamic-stack recovery.
 fn x64_windows_frame(function: *CrustX64Function) -> u64 {
-    var outgoing: u64 = 32u64;
+    var outgoing: u64 = X64_WIN_REG_COUNT as u64 * 8u64;
     var index: usize = 0usize;
     while index < function -> expressions.capacity {
         var entry: *CrustMapEntry = &function -> expressions.entries[index];
@@ -93,7 +96,7 @@ fn x64_windows_prologue(emitter: *CrustX64Emitter, function: *CrustX64Function, 
     x64_output_text(emitter, "\n\t.seh_endprologue\n");
 }
 fn x64_windows_parameter(emitter: *CrustX64Emitter, parameter: *CrustParam, index: usize) -> unit {
-    if index < 4usize {
+    if index < X64_WIN_REG_COUNT {
         if parameter -> type -> kind == CRUST_T_F32 {
             x64_output_text(emitter, "\tmovd %xmm");
             x64_output_number(emitter, index as u64, 10u64, 0usize);
@@ -105,7 +108,12 @@ fn x64_windows_parameter(emitter: *CrustX64Emitter, parameter: *CrustParam, inde
         }
     } else {
         x64_output_text(emitter, "\tmovq ");
-        x64_output_number(emitter, 32u64 + index as u64 * 8u64, 10u64, 0usize);
+        x64_output_number(
+            emitter,
+            X64_WIN_FRAME_HEADER_SIZE + index as u64 * 8u64,
+            10u64,
+            0usize
+        );
         x64_output_text(emitter, "(%rbp), %rax\n");
     }
     var slot: *CrustX64Slot = crust_map_get(
@@ -181,7 +189,7 @@ fn x64_emit_call(emitter: *CrustX64Emitter, expression: *CrustExpr) -> unit {
     }
 }
 fn x64_windows_argument(emitter: *CrustX64Emitter, type: *CrustType, index: usize) -> unit {
-    if index >= 4usize {
+    if index >= X64_WIN_REG_COUNT {
         x64_output_text(emitter, "\tmovq %rax, ");
         x64_output_number(emitter, index as u64 * 8u64, 10u64, 0usize);
         x64_output_text(emitter, "(%rsp)\n");

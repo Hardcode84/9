@@ -259,11 +259,11 @@ fn c_buffer_number(buffer: *CBuffer, value: u64) -> unit {
     var index: usize = 20usize;
     while value >= 10u64 {
         index = index - 1usize;
-        digits[index] = (value % 10u64) as u8 + 48u8;
+        digits[index] = (value % 10u64) as u8 + ASCII_DIGIT_0;
         value = value / 10u64;
     }
     index = index - 1usize;
-    digits[index] = value as u8 + 48u8;
+    digits[index] = value as u8 + ASCII_DIGIT_0;
     c_buffer_bytes(buffer, &digits[index], 20usize - index);
 }
 
@@ -298,24 +298,24 @@ fn c_buffer_quote(buffer: *CBuffer, text: *u8, count: usize) -> unit {
         }
     }
     var out: usize = (*buffer).size;
-    (*buffer).data[out] = 34u8;
+    (*buffer).data[out] = ASCII_QUOTE;
     out = out + 1usize;
     var index: usize = 0usize;
     while index < count {
         var byte: u8 = text[index];
-        if byte >= 32u8 && byte <= 126u8 && byte != 34u8 && byte != 92u8 && byte != 63u8 {
+        if byte >= ASCII_SPACE && byte <= ASCII_TILDE && byte != ASCII_QUOTE && byte != ASCII_BACKSLASH && byte != ASCII_QUESTION {
             (*buffer).data[out] = byte;
             out = out + 1usize;
         } else {
-            (*buffer).data[out] = 92u8;
-            (*buffer).data[out + 1usize] = 48u8 + (byte >> 6u8);
-            (*buffer).data[out + 2usize] = 48u8 + ((byte >> 3u8) & 7u8);
-            (*buffer).data[out + 3usize] = 48u8 + (byte & 7u8);
+            (*buffer).data[out] = ASCII_BACKSLASH;
+            (*buffer).data[out + 1usize] = ASCII_DIGIT_0 + (byte >> 6u8);
+            (*buffer).data[out + 2usize] = ASCII_DIGIT_0 + ((byte >> 3u8) & 7u8);
+            (*buffer).data[out + 3usize] = ASCII_DIGIT_0 + (byte & 7u8);
             out = out + 4usize;
         }
         index = index + 1usize;
     }
-    (*buffer).data[out] = 34u8;
+    (*buffer).data[out] = ASCII_QUOTE;
     (*buffer).size = out + 1usize;
 }
 

@@ -7,6 +7,9 @@ const SQL_MISUSE: i32 = 21i32;
 const SQL_RANGE: i32 = 25i32;
 const SQL_ROW: i32 = 100i32;
 const SQL_DONE: i32 = 101i32;
+const SQL_INTEGER: i32 = 1i32;
+const SQL_TEXT: i32 = 3i32;
+const SQL_BLOB: i32 = 4i32;
 const SQL_NULL: i32 = 5i32;
 
 extern fn sql_open(path: *u8, result: **u8, flags: i32, vfs: *u8) -> i32 = "sqlite3_open_v2";
@@ -64,10 +67,11 @@ fn write_number(stream: i32, value: u64) -> i32 {
     var bytes: [u8; 20] = uninit;
     unsafe {
         var storage: *u8 = (&bytes) as *u8;
+        var digits: *u8 = "0123456789";
         var begin: usize = 20usize;
         while true {
             begin = begin - 1usize;
-            storage[begin] = 48u8 + ((value % 10u64) as u8);
+            storage[begin] = digits[(value % 10u64) as usize];
             value = value / 10u64;
             if value == 0u64 {
                 break;
@@ -232,20 +236,20 @@ fn with_blob(
 
 fn output_bytes(view: read Bytes, context: mut QueryContext) -> i32 {
     unsafe {
-        var marker: u8 = 82u8;
+        var marker: *u8 = "R";
         if view.kind == SQL_NULL {
-            marker = 78u8;
+            marker = "N";
         }
-        if view.kind == 4i32 {
-            marker = 66u8;
+        if view.kind == SQL_BLOB {
+            marker = "B";
         }
-        if view.kind == 3i32 {
-            marker = 84u8;
+        if view.kind == SQL_TEXT {
+            marker = "T";
         }
-        if view.kind == 1i32 {
-            marker = 73u8;
+        if view.kind == SQL_INTEGER {
+            marker = "I";
         }
-        var result: i32 = write_bytes(1i32, &marker, 1usize);
+        var result: i32 = write_bytes(1i32, marker, 1usize);
         if result == SQL_OK && view.kind != SQL_NULL {
             result = write_bytes(1i32, " ", 1usize);
         }

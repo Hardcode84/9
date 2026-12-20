@@ -247,7 +247,7 @@ fn c_driver_relative(driver: *CDriver, count: usize) -> unit {
     var index: usize = 1usize;
     while index < count {
         var argument: *u8 = driver -> command[index];
-        var prefix: bool = argument[0usize] == 64u8;
+        var prefix: bool = argument[0usize] == ASCII_AT;
         if prefix {
             argument = argument + 1isize;
         }

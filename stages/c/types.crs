@@ -585,7 +585,7 @@ fn c_emit_renames(stage: *CStage) -> unit {
         var name: *u8 = (*(*binding).source).link_name;
         var index: usize = 0usize;
         while name[index] != 0u8 {
-            if name[index] == 34u8 || name[index] == 92u8 {
+            if name[index] == ASCII_QUOTE || name[index] == ASCII_BACKSLASH {
                 c_buffer_text(buffer, "\\");
             }
             c_buffer_bytes(buffer, &name[index], 1usize);
@@ -658,7 +658,7 @@ fn c_link_name_valid(stage: *CStage, declaration: *CrustDecl) -> bool {
     }
     var index: usize = 0usize;
     while name[index] != 0u8 {
-        if name[index] > 127u8 {
+        if name[index] > ASCII_DEL {
             c_error(
                 &(*stage).status,
                 (*declaration).loc.source,

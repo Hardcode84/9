@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const RS_CLONE_DEPTH_LIMIT: u32 = 256u32;
+
 fn rs_clone_expr_depth(stage: *RsStage, source: *CrustExpr, depth: u32) -> *CrustExpr {
     if source == null(*CrustExpr) || (*stage).failed {
         return null(*CrustExpr);
     }
-    if depth >= 256u32 {
+    if depth >= RS_CLONE_DEPTH_LIMIT {
         rs_error(stage, &(*source).loc, "semantic traversal depth limit of 256 exceeded");
         return null(*CrustExpr);
     }
@@ -365,7 +367,7 @@ fn rs_clone_cleanup(stage: *RsStage, source: *CrustStmt, depth: u32) -> *CrustSt
     if source == null(*CrustStmt) || (*stage).failed {
         return null(*CrustStmt);
     }
-    if depth >= 256u32 {
+    if depth >= RS_CLONE_DEPTH_LIMIT {
         rs_error(stage, &(*source).loc, "semantic traversal depth limit of 256 exceeded");
         return null(*CrustStmt);
     }

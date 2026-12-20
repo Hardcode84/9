@@ -187,7 +187,7 @@ fn cache_request(
     }
     // Replace the private work directory's final component with the content key.
     var count: usize = native_strlen((*work).directory);
-    while count != 0usize && (*work).directory[count - 1usize] != 47u8 {
+    while count != 0usize && (*work).directory[count - 1usize] != ASCII_SLASH {
         count = count - 1usize;
     }
     var parent: *u8 = crust_try_copy_string(context, (*work).directory, count);
@@ -223,10 +223,10 @@ fn cache_absolute(path: *u8) -> bool {
     if path == null(*u8) {
         return false;
     }
-    if path[0usize] == 47u8 || path[0usize] == 92u8 {
+    if path[0usize] == ASCII_SLASH || path[0usize] == ASCII_BACKSLASH {
         return path[1usize] == path[0usize];
     }
-    return path[0usize] != 0u8 && path[1usize] == 58u8 && (
-        path[2usize] == 47u8 || path[2usize] == 92u8
+    return path[0usize] != 0u8 && path[1usize] == ASCII_COLON && (
+        path[2usize] == ASCII_SLASH || path[2usize] == ASCII_BACKSLASH
     );
 }

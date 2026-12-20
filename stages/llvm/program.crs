@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const LL_ABI_DEPTH_LIMIT: usize = 512usize;
+
 fn ll_native_equal(stage: *LlStage, left: *CrustType, right: *CrustType, depth: usize) -> bool {
-    if depth >= 512usize {
+    if depth >= LL_ABI_DEPTH_LIMIT {
         ll_error(stage, "LLVM ABI comparison depth exceeded");
         return false;
     }
@@ -63,7 +65,7 @@ fn ll_name_valid(stage: *LlStage, declaration: *CrustDecl) -> bool {
     }
     var index: usize = 0usize;
     while name[index] != 0u8 {
-        if name[index] > 127u8 {
+        if name[index] > ASCII_DEL {
             ll_error(stage, "native link name is not ASCII");
             return false;
         }
@@ -203,7 +205,7 @@ fn ll_constant(stage: *LlStage, input: *CrustExpr, out: *CBuffer) -> unit {
     if !ll_ok(stage) {
         return;
     }
-    if stage -> depth >= 512usize {
+    if stage -> depth >= LL_STAGE_DEPTH_LIMIT {
         ll_error(stage, "LLVM constant traversal depth exceeded");
         return;
     }
@@ -304,7 +306,7 @@ fn ll_rename(stage: *LlStage, binding: *LlBinding) -> unit {
     c_buffer_text(out, "=");
     var index: usize = 0usize;
     while name[index] != 0u8 {
-        if name[index] == 34u8 || name[index] == 92u8 {
+        if name[index] == ASCII_QUOTE || name[index] == ASCII_BACKSLASH {
             c_buffer_text(out, "\\");
         }
         c_buffer_bytes(out, &name[index], 1usize);

@@ -540,7 +540,7 @@ extern fn first_executor(current:*CrustRun,user:*u8,action:*u8)->bool="first_exe
 def check_interpreted_reader_depth(suite):
     prefix = "".join(
         f"host_source(run,{string(ROOT / 'stages/reader' / (name + '.crs'))});\n"
-        for name in ("model", "lex", "parse")
+        for name in ("../ascii", "model", "lex", "parse")
     )
     cases = [
         ("groups", "fn f()->u32{return " + "(" * 126 + "1u32" + ")" * 126 + ";}", True),

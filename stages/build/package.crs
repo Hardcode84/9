@@ -195,7 +195,7 @@ fn stage_include(stage: *StagePackage, path: *u8) -> bool {
     var saved: *u8 = stage -> base;
     // Use the source directory, without assuming a current working directory.
     var size: usize = native_strlen(source -> path);
-    while size != 0usize && source -> path[size - 1usize] != 47u8 {
+    while size != 0usize && source -> path[size - 1usize] != ASCII_SLASH {
         size = size - 1usize;
     }
     stage -> base = crust_try_copy_string(stage -> root -> context, source -> path, size);

@@ -364,7 +364,7 @@ build/crust-c -o build/crust-c-sanitize \
   --ldflag -fsanitize=address,undefined \
   --ldflag build/libcrust0.a --ldflag build/libcrust0_host.a \
   api/crust0.crs api/crust0_host.crs api/crust0_stage.crs \
-  stages/c/model.crs stages/c/base.crs stages/c/types.crs stages/c/emit.crs \
+  stages/ascii.crs stages/c/model.crs stages/c/base.crs stages/c/types.crs stages/c/emit.crs \
   stages/c/driver_model.crs stages/native/files_linux.crs stages/c/driver_linux.crs \
   stages/c/driver.crs stages/c/program.crs stages/c/main.crs
 ASAN_OPTIONS=detect_leaks=1 python3 tests/run.py --backend c \

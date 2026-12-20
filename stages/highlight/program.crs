@@ -26,7 +26,7 @@ fn hl_program(
             }
         }
     }
-    if argc < 1i32 || argc as usize != index + 1usize || argv[index][0usize] == 45u8 {
+    if argc < 1i32 || argc as usize != index + 1usize || argv[index][0usize] == ASCII_DASH {
         hl_stderr("usage: crust-highlight [--html|--tokens] SOURCE\n");
         return 2i32;
     }

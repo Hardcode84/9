@@ -15,7 +15,7 @@ fn cache_artifact(
         path: null(*u8),
         hit: false
     };
-    if directory == null(*u8) || directory[0usize] != 47u8 || (*request).build == null(
+    if directory == null(*u8) || directory[0usize] != ASCII_SLASH || (*request).build == null(
         fn(*CrustContext, *CacheBuild, *u8) -> bool
     ) {
         return native_error(context, "cache requires an absolute directory and a build function");
@@ -167,7 +167,7 @@ fn cache_request(
     }
     // Replace the private work directory's final component with the content key.
     var count: usize = native_strlen((*work).directory);
-    while count != 0usize && (*work).directory[count - 1usize] != 47u8 {
+    while count != 0usize && (*work).directory[count - 1usize] != ASCII_SLASH {
         count = count - 1usize;
     }
     var parent: *u8 = crust_try_copy_string(context, (*work).directory, count);

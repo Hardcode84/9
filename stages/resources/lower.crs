@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const RS_STATEMENT_DEPTH_LIMIT: u32 = 256u32;
+
 fn rs_jump(function: *RsFunction, kind: u32, chain: *RsChain, location: *CrustLoc) -> *CrustStmt {
     var statement: *CrustStmt = rs_stmt_node((*function).stage, kind, location);
     if statement != null(*CrustStmt) {
@@ -105,7 +107,7 @@ fn rs_seed_statement(
     if (*stage).failed {
         return;
     }
-    if depth >= 256u32 {
+    if depth >= RS_STATEMENT_DEPTH_LIMIT {
         rs_error(stage, &(*source).loc, "semantic traversal depth limit of 256 exceeded");
         return;
     }

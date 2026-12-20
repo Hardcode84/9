@@ -19,7 +19,7 @@ fn gp_type_hash(
     }
     * remaining = *remaining - 1usize;
     var kind: u32 = (*syntax).kind;
-    var hash: usize = gs_mix(14695981039346656037usize, kind as u64);
+    var hash: usize = gs_mix(GS_FNV_OFFSET_BASIS, kind as u64);
     if kind <= CRUST_T_UNIT {
         return hash;
     }
@@ -95,7 +95,7 @@ fn gp_arguments_hash(
     if !gs_depth(&(*program).context, location, 0u32) {
         return 0usize;
     }
-    var hash: usize = gs_mix(14695981039346656037usize, definition as usize as u64);
+    var hash: usize = gs_mix(GS_FNV_OFFSET_BASIS, definition as usize as u64);
     hash = gs_mix(hash, count as u64);
     var remaining: usize = 65536usize;
     var index: usize = 0usize;

@@ -17,7 +17,7 @@ fn ll_statement(function: *LlFunction, input: *CrustStmt) -> unit {
     if !ll_ok(function -> stage) {
         return;
     }
-    if function -> depth >= 512usize {
+    if function -> depth >= LL_FUNCTION_DEPTH_LIMIT {
         ll_error(function -> stage, "LLVM statement traversal depth exceeded");
         return;
     }

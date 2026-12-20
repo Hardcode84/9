@@ -169,8 +169,16 @@ class Matrix:
         database.unlink(missing_ok=True)
         with closing(sqlite3.connect(database)) as db, db:
             db.execute("create table input(seq integer,value)")
-            db.executemany("insert into input values(?,?)", [(1, "hello"), (2, 17), (3, None)])
-        self.execute(profile, binary, [database], stdout=b"T 68656c6c6f\nI 3137\nN\nrows 3\n")
+            db.executemany(
+                "insert into input values(?,?)",
+                [(1, "hello"), (2, 17), (3, None), (4, b"\x00\xff"), (5, 1.25)],
+            )
+        self.execute(
+            profile,
+            binary,
+            [database],
+            stdout=b"T 68656c6c6f\nI 3137\nN\nB 00ff\nR 312e3235\nrows 5\n",
+        )
         self.execute(profile, binary, [self.work / "absent/input.db"], 1, stderr=b"error 14 0 0\n")
 
     def rejections(self, profile, selection):

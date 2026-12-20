@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const X64_ASCII_CHUNK_SIZE: usize = 128usize;
+
 fn crust_x64_try_emit_expression(emitter: *CrustX64Emitter, expression: *CrustExpr) -> bool {
     (*emitter).failed = false;
     x64_default_expression(emitter, expression);
@@ -41,16 +43,16 @@ fn x64_emit_string(emitter: *CrustX64Emitter, expression: *CrustExpr) -> unit {
     var index: usize = 0usize;
     while index < (*expression).byte_count &&!(*emitter).failed {
         var byte: u8 = (*expression).bytes[index];
-        if index % 128usize == 0usize {
+        if index % X64_ASCII_CHUNK_SIZE == 0usize {
             x64_output_text(emitter, "\t.ascii \"");
         }
-        if byte >= 32u8 && byte <= 126u8 && byte != 34u8 && byte != 92u8 {
+        if byte >= ASCII_SPACE && byte <= ASCII_TILDE && byte != ASCII_QUOTE && byte != ASCII_BACKSLASH {
             x64_output_byte(emitter, byte);
         } else {
-            x64_output_byte(emitter, 92u8);
+            x64_output_byte(emitter, ASCII_BACKSLASH);
             x64_output_number(emitter, byte as u64, 8u64, 3usize);
         }
-        if index % 128usize == 127usize || index + 1usize == (*expression).byte_count {
+        if (index + 1usize) % X64_ASCII_CHUNK_SIZE == 0usize || index + 1usize == (*expression).byte_count {
             x64_output_text(emitter, "\"\n");
         }
         index = index + 1usize;

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const SU_LOWER_DEPTH_LIMIT: usize = 256usize;
+
 const SU_ORDINARY: u32 = 0u32;
 const SU_CONSTRUCT: u32 = 1u32;
 const SU_MATCH: u32 = 2u32;
@@ -111,7 +113,7 @@ fn su_checked_lower(arena: read SuArena, cursor: mut SuStatement, depth: usize) 
     if !su_has_statement(read cursor) || su_handle_failed(read arena) {
         return;
     }
-    if depth >= 256usize {
+    if depth >= SU_LOWER_DEPTH_LIMIT {
         su_lower_depth_error(read arena, read cursor);
         return;
     }

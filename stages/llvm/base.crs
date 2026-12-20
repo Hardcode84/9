@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const LL_STAGE_DEPTH_LIMIT: usize = 512usize;
+
 fn ll_init(stage: *LlStage, context: *CrustContext) -> unit {
     c_stage_init(&stage -> memory, context);
     var empty: CrustMap = make CrustMap {
@@ -125,7 +127,7 @@ fn ll_type(stage: *LlStage, type: *CrustType) -> *u8 {
     if old != null(*u8) {
         return old;
     }
-    if stage -> depth >= 512usize {
+    if stage -> depth >= LL_STAGE_DEPTH_LIMIT {
         ll_error(stage, "LLVM type traversal depth exceeded");
         return "i8";
     }

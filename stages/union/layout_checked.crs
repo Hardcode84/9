@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const SU_LAYOUT_DEPTH_LIMIT: usize = 256usize;
+
 const SU_LAYOUT_VISITING: u32 = 1u32;
 const SU_LAYOUT_COMPLETE: u32 = 2u32;
 
@@ -45,7 +47,7 @@ fn su_checked_layout_depth(arena: read SuArena, decl: read SuDeclaration, depth:
     edit,
     CompilerArena
 ) {
-    if depth < 256usize {
+    if depth < SU_LAYOUT_DEPTH_LIMIT {
         return true;
     }
     var location: SuLocation = su_handle_location(read decl);
@@ -106,7 +108,7 @@ fn su_checked_syntax(arena: read SuArena, cursor: mut SuTypeCursor, depth: usize
     CompilerArena
 ) {
     var location: SuLocation = su_type_location(read cursor);
-    if depth >= 256usize {
+    if depth >= SU_LAYOUT_DEPTH_LIMIT {
         su_layout_diagnostic(read arena, read location, SU_LAYOUT_DEPTH);
         return su_layout_error();
     }

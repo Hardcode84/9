@@ -22,6 +22,7 @@ STAGE = [
     "api/crust0.crs",
     "api/crust0_host.crs",
     "stages/c/model.crs",
+    "stages/ascii.crs",
     "stages/c/base.crs",
     "stages/source/model.crs",
     "stages/source/base.crs",

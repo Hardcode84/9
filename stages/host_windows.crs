@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const HOST_SLASH: u8 = 47u8;
+const HOST_COLON: u8 = 58u8;
+const HOST_BACKSLASH: u8 = 92u8;
+
 fn host_separator(byte: u8) -> bool {
-    return byte == 47u8 || byte == 92u8;
+    return byte == HOST_SLASH || byte == HOST_BACKSLASH;
 }
 
 fn host_path_prefix(run: *CrustRun, path: *u8, size: usize) -> usize {
     var base: *u8 = run -> source -> path;
-    if size >= 2usize && path[1usize] == 58u8 {
+    if size >= 2usize && path[1usize] == HOST_COLON {
         return 0usize;
     }
     if host_separator(path[0usize]) {
@@ -14,7 +18,7 @@ fn host_path_prefix(run: *CrustRun, path: *u8, size: usize) -> usize {
             return 0usize;
         }
         // A rooted path inherits the root source drive, never a later working directory.
-        if base[1usize] == 58u8 {
+        if base[1usize] == HOST_COLON {
             return 2usize;
         }
         crust_set_error(
@@ -46,7 +50,7 @@ fn host_path(run: *CrustRun, path: *u8) -> *u8 {
     while path[size] != 0u8 {
         size = size + 1usize;
     }
-    if size >= 2usize && path[1usize] == 58u8 {
+    if size >= 2usize && path[1usize] == HOST_COLON {
         if size < 3usize || !host_separator(path[2usize]) {
             crust_set_error(
                 run -> context,
@@ -73,8 +77,8 @@ fn host_path(run: *CrustRun, path: *u8) -> *u8 {
     crust0_host_move_bytes(result + prefix as isize, path, size + 1usize);
     var index: usize = 0usize;
     while index < prefix + size {
-        if result[index] == 92u8 {
-            result[index] = 47u8;
+        if result[index] == HOST_BACKSLASH {
+            result[index] = HOST_SLASH;
         }
         index = index + 1usize;
     }
@@ -86,7 +90,9 @@ fn host_platform_name() -> *u8 {
 }
 
 fn host_absolute(path: *u8) -> bool {
-    return host_separator(path[0usize]) || (path[0usize] != 0u8 && path[1usize] == 58u8);
+    return host_separator(path[0usize]) || (
+        path[0usize] != 0u8 && path[1usize] == HOST_COLON
+    );
 }
 
 const HOST_CP_UTF8: u32 = 65001u32;
@@ -169,7 +175,7 @@ fn host_profile_directory(run: *CrustRun) -> *u8 {
     var end: usize = 0usize;
     while result[index] != 0u8 {
         if host_separator(result[index]) {
-            result[index] = 47u8;
+            result[index] = HOST_SLASH;
             end = index + 1usize;
         }
         index = index + 1usize;

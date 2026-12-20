@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const OV_TYPE_DEPTH_LIMIT: usize = 256usize;
+
 fn ov_encode_type(
     stage: *OvStage,
     syntax: *CrustTypeSyntax,
@@ -9,7 +11,7 @@ fn ov_encode_type(
     if (*stage).failed {
         return;
     }
-    if depth == 256usize {
+    if depth == OV_TYPE_DEPTH_LIMIT {
         ov_error(stage, &(*syntax).loc, "overload type nesting exceeds 256");
         return;
     }

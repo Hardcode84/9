@@ -233,7 +233,7 @@ fn x64_link_name(
     }
     var count: usize = 0usize;
     while text[count] != 0u8 {
-        if text[count] > 127u8 {
+        if text[count] > ASCII_DEL {
             return x64_error(ctx, &(*declaration).loc, "native link name is not ASCII");
         }
         count = count + 1usize;
@@ -352,11 +352,11 @@ fn x64_mark_prefix(name: *u8, used: *u8, count: usize) -> unit {
         return;
     }
     var cursor: *u8 = name + 8isize;
-    if *cursor < 48u8 || *cursor > 57u8 {
+    if *cursor < ASCII_DIGIT_0 || *cursor > ASCII_DIGIT_9 {
         return;
     }
     var value: usize = 0usize;
-    while *cursor >= 48u8 && *cursor <= 57u8 {
+    while *cursor >= ASCII_DIGIT_0 && *cursor <= ASCII_DIGIT_9 {
         var digit: usize = *cursor as usize - 48usize;
         if digit > count || value > (count - digit) / 10usize {
             break;
@@ -364,7 +364,7 @@ fn x64_mark_prefix(name: *u8, used: *u8, count: usize) -> unit {
         value = value * 10usize + digit;
         cursor = cursor + 1isize;
     }
-    if *cursor == 95u8 && value <= count {
+    if *cursor == ASCII_UNDERSCORE && value <= count {
         used[value] = 1u8;
     }
 }
@@ -395,7 +395,7 @@ fn x64_choose_prefix(program: *CrustX64Program) -> bool {
     var begin: usize = x64_digits(&digits[0usize], candidate as u64, 10u64, 0usize);
     x64_memcpy(&(*program).label_prefix[0usize], ".Lcrust_", 8usize);
     x64_memcpy(&(*program).label_prefix[8usize], &digits[begin], 32usize - begin);
-    (*program).label_prefix[40usize - begin] = 95u8;
+    (*program).label_prefix[40usize - begin] = ASCII_UNDERSCORE;
     (*program).label_prefix[41usize - begin] = 0u8;
     return true;
 }

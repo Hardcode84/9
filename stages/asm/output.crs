@@ -54,7 +54,7 @@ fn x64_digits(buffer: *u8, value: u64, base: u64, width: usize) -> usize {
     }
     while 32usize - index < width {
         index = index - 1usize;
-        buffer[index] = 48u8;
+        buffer[index] = ASCII_DIGIT_0;
     }
     return index;
 }

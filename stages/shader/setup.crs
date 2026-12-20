@@ -11,8 +11,10 @@ fn sp_identifier(name: *u8) -> bool {
     var i: usize = 0usize;
     while name[i] != 0u8 {
         var c: u8 = name[i];
-        var letter: bool = (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 95u8;
-        if !letter &&!(i != 0usize && c >= 48u8 && c <= 57u8) {
+        var letter: bool = (c >= ASCII_UPPER_A && c <= ASCII_UPPER_Z) || (
+            c >= ASCII_LOWER_A && c <= ASCII_LOWER_Z
+        ) || c == ASCII_UNDERSCORE;
+        if !letter &&!(i != 0usize && c >= ASCII_DIGIT_0 && c <= ASCII_DIGIT_9) {
             return false;
         }
         i = i + 1usize;

@@ -75,6 +75,13 @@ Each function body is checked once with fresh atoms for its parameters.
 Callees contribute their substituted interfaces. Their bodies receive their
 own independent checks.
 
+For inputs with generic definitions, `og_check` registers all declarations
+once. The proof and concrete lowering share the source declarations and
+type parameter bindings. The proof checks local names against this complete
+set of declarations. Each pass has its own instance cache and ownership
+facts. For example, an ordinary signature can contain `Box!(i32)`. Each
+pass must resolve that type in its own context.
+
 The reader and clone callbacks preserve resource destructors, owned fields,
 effects, return origins, native resource contracts, access blocks, and trust.
 Domain membership can name a generic record family. All instances of that
@@ -112,8 +119,10 @@ an interface check with abstract parameters even if its body is trusted or
 the program has no instance of the definition.
 
 `og_prove` checks generic definitions and records their receipts. It permits
-additional source inputs before concrete lowering. Parsed declarations,
-annotations, source snapshots, and recorded receipts must remain unchanged.
+additional source inputs before concrete lowering. After a new input,
+`og_check` checks local names against the expanded set of declarations.
+Keep the parsed declarations, annotations, source snapshots, and recorded
+receipts unchanged.
 Domain membership becomes fixed with the receipt, including a record's
 domain-free status. Additional sources must preserve that membership.
 To transform a definition, supply new source and check it as a new definition.

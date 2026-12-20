@@ -87,6 +87,7 @@ fn gp_type_equal(left: *CrustTypeSyntax, right: *CrustTypeSyntax) -> bool {
 
 fn gp_arguments_hash(
     program: *GsProgram,
+    definition: *GpDefinition,
     arguments: **CrustTypeSyntax,
     count: usize,
     location: *CrustLoc
@@ -94,7 +95,8 @@ fn gp_arguments_hash(
     if !gs_depth(&(*program).context, location, 0u32) {
         return 0usize;
     }
-    var hash: usize = gs_mix(14695981039346656037usize, count as u64);
+    var hash: usize = gs_mix(14695981039346656037usize, definition as usize as u64);
+    hash = gs_mix(hash, count as u64);
     var remaining: usize = 65536usize;
     var index: usize = 0usize;
     while index < count && (*program).context.error_count == 0usize {

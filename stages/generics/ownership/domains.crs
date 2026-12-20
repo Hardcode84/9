@@ -4,19 +4,20 @@ fn og_domain_families(
     program: *OgProgram,
     domain: *OsDomain,
     families: *CrustMap,
-    definitions: *CrustMap
+    source: *OsDomain
 ) -> bool {
     var context: *CrustContext = &(*program).generics.context;
+    // The clone preserves member order. Only the source names key the declaration index.
     var position: **OsField = &(*domain).records;
-    while *position != null(*OsField) {
-        var member: *OsField = *position;
-        var name: *CrustName = gs_name(context, (*member).name);
-        if name == null(*CrustName) {
-            return false;
-        }
-        var definition: *GpDefinition = crust_map_get(definitions, name as usize) as *GpDefinition;
+    var member: *OsField = (*source).records;
+    while member != null(*OsField) {
+        var definition: *GpDefinition = crust_map_get(
+            &(*program).generics.declarations,
+            (*member).name as usize
+        ) as *GpDefinition;
+        member = (*member).next;
         if definition == null(*GpDefinition) || (*definition).parameters == null(*GpParameters) {
-            position = &(*member).next;
+            position = &(**position).next;
         } else {
             if (*(*definition).source).kind != CRUST_D_RECORD {
                 gs_error(
@@ -38,7 +39,7 @@ fn og_domain_families(
             if !crust_try_map_set(context, families, definition as usize, domain as *u8) {
                 return false;
             }
-            * position = (*member).next;
+            * position = (**position).next;
         }
     }
     return true;
@@ -46,48 +47,30 @@ fn og_domain_families(
 
 // A domain names a generic record family once. Each instance has that domain.
 fn og_domains(program: *OgProgram) -> bool {
+    if (*program).parsed.domains.count == 0usize {
+        return true;
+    }
     var families: CrustMap = make CrustMap {
         entries: null(*CrustMapEntry),
         count: 0usize,
         capacity: 0usize
     };
-    var definitions: CrustMap = families;
     var definition: *GpDefinition = (*program).generics.first;
     while definition != null(*GpDefinition) {
-        var name: *CrustName = gs_name(
-            &(*program).generics.context,
-            (*(*definition).source).name
-        );
-        if name == null(*CrustName) || !crust_try_map_set(
-            &(*program).generics.context,
-            &definitions,
-            name as usize,
-            definition as *u8
-        ) {
-            return false;
-        }
-        definition = (*definition).next;
-    }
-    definition = (*program).generics.first;
-    while definition != null(*GpDefinition) {
-        var name: *CrustName = gs_name(
-            &(*program).generics.context,
-            (*(*definition).source).name
-        );
-        if name == null(*CrustName) {
-            return false;
-        }
-        var domain: *OsDomain = crust_map_get(
-            &(*program).ownership.domains,
-            name as usize
-        ) as *OsDomain;
-        if domain != null(*OsDomain) && !og_domain_families(
-            program,
-            domain,
-            &families,
-            &definitions
-        ) {
-            return false;
+        var name: *CrustName = (*(*definition).source).name;
+        var source: *OsDomain = crust_map_get(&(*program).parsed.domains, name as usize) as *OsDomain;
+        if source != null(*OsDomain) {
+            var target: *CrustName = gs_name(&(*program).generics.context, name);
+            if target == null(*CrustName) {
+                return false;
+            }
+            var domain: *OsDomain = crust_map_get(
+                &(*program).ownership.domains,
+                target as usize
+            ) as *OsDomain;
+            if !og_domain_families(program, domain, &families, source) {
+                return false;
+            }
         }
         definition = (*definition).next;
     }

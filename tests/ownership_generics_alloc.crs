@@ -90,6 +90,35 @@ fn og_allocation_prepare(program: *OgProgram) -> bool {
     return gp_find(&(*program).generics, "main") != null(*CrustDecl);
 }
 
+fn og_allocation_incremental(program: *OgProgram) -> bool {
+    if !og_allocation_read(
+        program,
+        "fn first!(T)(x:T)->T{return move x;} fn forward!(T)(x:T)->T{first!(i32)(1i32);return move x;}",
+        1u64,
+        false
+    ) || !og_prove(program) {
+        return false;
+    }
+    if (*program).proof_checks != 2usize {
+        trap;
+    }
+    if !og_allocation_read(
+        program,
+        "fn second!(T)(x:T)->T{first!(i32)(2i32);return move x;} fn main(argc:i32,argv:**u8)->i32{return second!(i32)(forward!(i32)(first!(i32)(0i32)));}",
+        2u64,
+        false
+    ) || !og_check(program) {
+        return false;
+    }
+    // All three definitions take i32. Each proof and the concrete program request first!(i32).
+    if (*program).proof_checks != 3usize || (*program).generics.specializations != 3usize || (
+        *program
+    ).generics.hits != 2usize {
+        trap;
+    }
+    return gp_find(&(*program).generics, "main") != null(*CrustDecl);
+}
+
 fn og_allocation_ordinary(program: *OgProgram) -> bool {
     if !og_allocation_read(
         program,
@@ -221,7 +250,7 @@ fn og_allocation_invalid() -> unit {
     }
 }
 
-fn og_allocation_seal(source: *u8, extension: *u8) -> unit {
+fn og_reject_extension(source: *u8, extension: *u8, error_source: u64) -> unit {
     var counts: OgAllocation = make OgAllocation {
         calls: 0usize,
         fail_at: 0usize,
@@ -245,7 +274,7 @@ fn og_allocation_seal(source: *u8, extension: *u8) -> unit {
     var diagnostic: *CrustContext = og_allocation_diagnostic(&program);
     if (*diagnostic).error_loc.source == null(*CrustSource) || (
         *(*diagnostic).error_loc.source
-    ).identity != 2u64 {
+    ).identity != error_source {
         trap;
     }
     og_allocation_sticky(&program, &counts);
@@ -273,12 +302,19 @@ fn main(argc: i32, argv: **u8) -> i32 {
     }
     og_allocation_sweep(og_allocation_prepare);
     og_allocation_sweep(og_allocation_ordinary);
-    og_allocation_seal("record Cell{value:i32;}", "domain Added(Cell);");
+    og_allocation_sweep(og_allocation_incremental);
+    og_reject_extension("record Cell{value:i32;}", "domain Added(Cell);", 2u64);
     og_allocation_invalid();
-    og_allocation_seal(
-        "record Cell{value:i32;} fn inspect!(Payload)(payload:read Payload,value:read Cell)->i32{return value.value;}",
-        "domain Added(Cell);"
+    og_reject_extension(
+        "fn keep!(T)(value:T)->T{var later:i32=1i32;return move value;}",
+        "fn later()->unit{}",
+        1u64
     );
-    og_allocation_seal("record Cell!(Payload){value:Payload;}", "domain Added(Cell);");
+    og_reject_extension(
+        "record Cell{value:i32;} fn inspect!(Payload)(payload:read Payload,value:read Cell)->i32{return value.value;}",
+        "domain Added(Cell);",
+        2u64
+    );
+    og_reject_extension("record Cell!(Payload){value:Payload;}", "domain Added(Cell);", 2u64);
     return 0i32;
 }

@@ -109,20 +109,16 @@ fn og_proof_prepare(proof: *OgProgram, original: *OgProgram) -> bool {
     (*proof).references = (*original).references;
     (*proof).resource_index = (*original).resource_index;
     (*proof).verified = (*original).verified;
-    var context: *CrustContext = &(*proof).generics.context;
-    if !gp_declarations(&(*proof).generics) {
-        return false;
+    // An incremental proof owns its index. A closing check has already indexed all inputs.
+    if (*original).generics.first == null(*GpDefinition) {
+        if !gp_declarations(&(*proof).generics) {
+            return false;
+        }
+    } else {
+        (*proof).generics.declarations = (*original).generics.declarations;
+        (*proof).generics.first = (*original).generics.first;
+        (*proof).generics.last = (*original).generics.last;
     }
-    var output: *CrustUnit = crust_try_alloc(
-        context,
-        sizeof(CrustUnit),
-        alignof(CrustUnit)
-    ) as *CrustUnit;
-    if output == null(*CrustUnit) {
-        return false;
-    }
-    (*context).units = output;
-    (*context).last_unit = output;
     var definition: *GpDefinition = (*proof).generics.first;
     while definition != null(*GpDefinition) {
         if (*definition).parameters != null(*GpParameters) && !og_proof_root(proof, definition) {
@@ -130,9 +126,9 @@ fn og_proof_prepare(proof: *OgProgram, original: *OgProgram) -> bool {
         }
         definition = (*definition).next;
     }
-    return gp_lower_ordinary(&(*proof).generics) && gp_lower_instances(&(*proof).generics) &&!(
-        *proof
-    ).resources.failed && og_domains(proof);
+    return gp_lower_registered(&(*proof).generics, true) &&!(*proof).resources.failed && og_domains(
+        proof
+    );
 }
 
 fn og_proof_check(proof: *OgProgram) -> bool {
@@ -185,6 +181,10 @@ fn og_prove(program: *OgProgram) -> bool {
     if !og_resource_index(program) || !og_seal_domains(program) {
         return false;
     }
+    return og_prove_definitions(program);
+}
+
+fn og_prove_definitions(program: *OgProgram) -> bool {
     var proof: OgProgram = uninit;
     var success: bool = og_proof_prepare(&proof, program) && og_proof_check(&proof);
     (*program).proof_checks = (*program).proof_checks + proof.proof_checks;

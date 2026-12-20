@@ -166,11 +166,17 @@ function bodies. The `generic` and `arena` inputs each declare a trusted
 generic lookup function. Both require an abstract interface check. The
 `raw` and `generic-raw` inputs bypass the ownership checker.
 
+Use `arena` to measure a change to the checks for mixed inputs. Compare
+the medians for reading, checking, and emission separately. Use the paired
+frontend ratio and its interval for the total effect. A change in the
+executable layout can affect the raw reader time. Check the same phase in
+the raw control before you attribute a change to the ownership checker.
+
 Run `make check-ownership-generics` to check a program with ordinary
 definitions and a checked client. The allocation test checks that a fresh
 call to `og_check` uses zero bytes of separate proof storage for this class
-of input. An explicit call to `og_prove` can use that storage before the
-program receives more source files.
+of input. The test also adds source after `og_prove` and checks instance
+reuse when several generic functions take the same type argument.
 
 ### Compare changes to resource lowering
 

@@ -227,6 +227,7 @@ fn gp_cached_instance(
     (*program).requests = (*program).requests + 1usize;
     var hash: usize = gp_arguments_hash(
         program,
+        definition,
         arguments,
         (*source).param_count,
         &(*source).loc
@@ -234,10 +235,14 @@ fn gp_cached_instance(
     if (*context).error_count != 0usize {
         return null(*GpInstance);
     }
-    var previous: *GpInstance = crust_map_get(&(*definition).instances, hash) as *GpInstance;
+    var previous: *GpInstance = crust_map_get(&(*program).instance_cache, hash) as *GpInstance;
     var instance: *GpInstance = previous;
     while instance != null(*GpInstance) {
-        if gp_arguments_equal(instance, arguments, (*source).param_count) {
+        if (*instance).definition == definition && gp_arguments_equal(
+            instance,
+            arguments,
+            (*source).param_count
+        ) {
             (*program).hits = (*program).hits + 1usize;
             return instance;
         }
@@ -248,7 +253,7 @@ fn gp_cached_instance(
         return instance;
     }
     (*instance).bucket_next = previous;
-    if !crust_try_map_set(context, &(*definition).instances, hash, instance as *u8) {
+    if !crust_try_map_set(context, &(*program).instance_cache, hash, instance as *u8) {
         return null(*GpInstance);
     }
     (*program).specializations = (*program).specializations + 1usize;

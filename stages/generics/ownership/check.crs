@@ -42,9 +42,22 @@ fn og_check_definitions(program: *OgProgram) -> bool {
             stage
         ) && os_check_bodies(stage);
     }
-    return og_prove(program) && og_lower_syntax(program) && og_domains(program) && os_lower(stage) && og_arguments(
+    return og_lower_mixed(program) && os_lower(stage) && og_arguments(program) && og_instance_receipts(
         program
-    ) && og_instance_receipts(program) && os_verify(stage);
+    ) && os_verify(stage);
+}
+
+fn og_lower_mixed(program: *OgProgram) -> bool {
+    var generics: *GsProgram = &(*program).generics;
+    if !og_resource_index(program) || !og_seal_domains(program) || !gp_declarations(generics) || !og_prove_definitions(
+        program
+    ) {
+        return false;
+    }
+    // The proof checked local names against this complete declaration index.
+    return gp_lower_registered(generics, false) &&!(*program).resources.failed && og_domains(
+        program
+    );
 }
 
 // Check generic contracts, lower concrete cleanup, then verify ordinary bodies.

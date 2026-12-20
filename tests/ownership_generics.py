@@ -98,6 +98,19 @@ def emit_c(compiler, directory, name, sources, trusted=None):
 
 def rejection_cases():
     return {
+        "local-shadows-definition": (
+            "fn bad()->unit{var transfer:i32=0i32;}",
+            "local name conflicts with a top-level declaration",
+        ),
+        "function-as-domain-member": (
+            "domain Graph(transfer);",
+            "domain member must name a record family",
+        ),
+        "mixed-domain-family": (
+            "domain Graph(Left,Cell,Right);record Left{x:i32;}record Right{x:i32;}record Cell!(T){value:T;}"
+            "fn bad(x:read Cell!(i32))->unit{}",
+            "borrowed value requires its declared domain authority",
+        ),
         "narrowed-origins": (
             "fn bad!(T)(a:read T,b:read T)->read T from a{return select!(T)(read a,read b,true);}",
             "declared source",

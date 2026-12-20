@@ -10,6 +10,7 @@ fn gp_init(program: *GsProgram, allocator: *CrustAllocator, namespace: u64) -> u
         capacity: 0usize
     };
     (*program).declarations = (*program).parameters;
+    (*program).instance_cache = (*program).parameters;
     (*program).first = null(*GpDefinition);
     (*program).last = null(*GpDefinition);
     (*program).instances = null(*GpInstance);
@@ -254,10 +255,10 @@ fn gp_clone_definition(
     return declaration;
 }
 
-fn gp_lower_ordinary(program: *GsProgram) -> bool {
+fn gp_lower_ordinary(program: *GsProgram, check_locals: bool) -> bool {
     var definition: *GpDefinition = (*program).first;
     while definition != null(*GpDefinition) {
-        if !gp_locals(program, definition) {
+        if check_locals && !gp_locals(program, definition) {
             return false;
         }
         if (*definition).parameters == null(*GpParameters) {
@@ -306,10 +307,12 @@ fn gp_lower(program: *GsProgram) -> bool {
     if (*program).state != 0u32 {
         return true;
     }
+    return gp_declarations(program) && gp_lower_registered(program, true);
+}
+
+fn gp_lower_registered(program: *GsProgram, check_locals: bool) -> bool {
     (*program).state = 1u32;
-    if !gp_declarations(program) {
-        return false;
-    }
+    var context: *CrustContext = &(*program).context;
     var output: *CrustUnit = crust_try_alloc(
         context,
         sizeof(CrustUnit),
@@ -323,7 +326,7 @@ fn gp_lower(program: *GsProgram) -> bool {
     }
     (*context).units = output;
     (*context).last_unit = output;
-    return gp_lower_ordinary(program) && gp_lower_instances(program);
+    return gp_lower_ordinary(program, check_locals) && gp_lower_instances(program);
 }
 
 fn gp_check_arguments(program: *GsProgram) -> bool {

@@ -6,7 +6,6 @@ record GpParameters {
 }
 
 record GpDefinition {
-    instances: CrustMap;
     bindings: CrustMap;
     parameters: *GpParameters;
     source: *CrustDecl;
@@ -28,6 +27,7 @@ record GsProgram {
     context: CrustContext;
     parameters: CrustMap;
     declarations: CrustMap;
+    instance_cache: CrustMap;
     first: *GpDefinition;
     last: *GpDefinition;
     instances: *GpInstance;

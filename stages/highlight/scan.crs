@@ -110,7 +110,7 @@ fn hl_name(lexer: *HlLexer) -> unit {
     if (*lexer).previous == RR_RECORD {
         (*lexer).span.kind = HL_STRUCT;
     }
-    if (*lexer).previous == 46u32 {
+    if (*lexer).previous == RR_DOT {
         (*lexer).span.kind = HL_PROPERTY;
     }
     if (*lexer).previous == RR_FN || (*lexer).previous == RR_RECORD || (*lexer).previous == RR_VAR || (
@@ -169,7 +169,9 @@ fn hl_token(lexer: *HlLexer) -> unit {
         hl_string(lexer);
         return;
     }
-    if byte == 47u8 && (*lexer).cursor < (*lexer).end && (*lexer).bytes[(*lexer).cursor] == 47u8 {
+    if byte == RR_SLASH as u8 && (*lexer).cursor < (*lexer).end && (*lexer).bytes[
+        (*lexer).cursor
+    ] == RR_SLASH as u8 {
         hl_comment(lexer);
         return;
     }

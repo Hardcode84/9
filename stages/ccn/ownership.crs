@@ -47,7 +47,7 @@ fn ccn_ownership_action(
             if action -> statement != null(*CrustStmt) && !reader.failed {
                 var kind: u32 = action -> statement -> kind;
                 if kind == CRUST_S_BLOCK || kind == CRUST_S_IF || kind == CRUST_S_WHILE {
-                    rr_expect(&reader, 59u32, "expected ';' after root action");
+                    rr_expect(&reader, RR_SEMICOLON, "expected ';' after root action");
                 }
             }
         }

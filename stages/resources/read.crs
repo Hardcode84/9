@@ -18,7 +18,7 @@ fn rs_read_declaration(reader: *CrustReader, user: *u8) -> *CrustDecl {
         }
         rr_next(reader);
         var drop_name: *CrustName = rr_name(reader);
-        rr_expect(reader, 59u32, "expected ';' after resource drop function");
+        rr_expect(reader, RR_SEMICOLON, "expected ';' after resource drop function");
         if (*reader).failed {
             return null(*CrustDecl);
         }
@@ -115,7 +115,7 @@ fn rs_read_statement(reader: *CrustReader, user: *u8) -> *CrustStmt {
         (*statement).body = rr_block(reader);
     } else {
         (*statement).expr = rr_expression(reader);
-        rr_expect(reader, 59u32, "expected ';' after resource statement");
+        rr_expect(reader, RR_SEMICOLON, "expected ';' after resource statement");
     }
     return statement;
 }

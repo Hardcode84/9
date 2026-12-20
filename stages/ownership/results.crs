@@ -2,7 +2,7 @@
 
 fn os_read_result_path(reader: *CrustReader, origin: *OsOrigin) -> unit {
     var last: *OsField = null(*OsField);
-    while (*reader).token.kind == 46u32 &&!(*reader).failed {
+    while (*reader).token.kind == RR_DOT &&!(*reader).failed {
         rr_next(reader);
         var field: *OsField = rr_alloc(reader, sizeof(OsField), alignof(OsField)) as *OsField;
         if field == null(*OsField) {

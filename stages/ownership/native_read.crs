@@ -2,13 +2,13 @@
 
 fn os_read_owners(reader: *CrustReader, fields: **OsField) -> unit {
     rr_next(reader);
-    rr_expect(reader, 40u32, "expected '(' before owned fields");
+    rr_expect(reader, RR_LPAREN, "expected '(' before owned fields");
     while!(*reader).failed {
         var field: *OsField = os_read_field(reader, fields);
         if field == null(*OsField) {
             return;
         }
-        if (*reader).token.kind == 58u32 {
+        if (*reader).token.kind == RR_COLON {
             rr_next(reader);
             if !rr_is_name(reader, "storage") {
                 rr_error(reader, (*reader).token.offset, "expected storage ownership");
@@ -17,17 +17,17 @@ fn os_read_owners(reader: *CrustReader, fields: **OsField) -> unit {
             (*field).storage = true;
             rr_next(reader);
         } else {
-            if (*reader).token.kind == 61u32 {
+            if (*reader).token.kind == RR_ASSIGN {
                 rr_next(reader);
                 (*field).binding.invalid = rr_expression(reader);
             }
         }
-        if (*reader).token.kind != 44u32 {
+        if (*reader).token.kind != RR_COMMA {
             break;
         }
         rr_next(reader);
     }
-    rr_expect(reader, 41u32, "expected ')' after owned fields");
+    rr_expect(reader, RR_RPAREN, "expected ')' after owned fields");
 }
 
 fn os_native_mode(reader: *CrustReader, stage: *OsStage) -> u32 {
@@ -62,10 +62,10 @@ fn os_read_native(reader: *CrustReader, stage: *OsStage, function: *OsFunction) 
         rr_next(reader);
         if (*effect).mode != OS_ACQUIRE {
             (*effect).parameter = rr_name(reader);
-            rr_expect(reader, 58u32, "expected ':' before owned field type");
+            rr_expect(reader, RR_COLON, "expected ':' before owned field type");
         }
         (*effect).schema = os_read_reference(reader, stage, CRUST_D_RECORD);
-        rr_expect(reader, 46u32, "expected '.' before owned field name");
+        rr_expect(reader, RR_DOT, "expected '.' before owned field name");
         (*effect).field = rr_name(reader);
         if rr_is_name(reader, "invalid") {
             if (*effect).mode != OS_ACQUIRE {
@@ -81,12 +81,12 @@ fn os_read_native(reader: *CrustReader, stage: *OsStage, function: *OsFunction) 
         }
         (*effect).next = (*function).native;
         (*function).native = effect;
-        if (*reader).token.kind != 44u32 {
+        if (*reader).token.kind != RR_COMMA {
             break;
         }
         rr_next(reader);
     }
-    rr_expect(reader, 41u32, "expected ')' after foreign effects");
+    rr_expect(reader, RR_RPAREN, "expected ')' after foreign effects");
 }
 
 fn os_native_effect(contract: *OsFunction, name: *CrustName) -> *OsNative {

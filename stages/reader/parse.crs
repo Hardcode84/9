@@ -186,14 +186,14 @@ fn rr_standard_type(reader: *CrustReader) -> *CrustTypeSyntax {
         if (*reader).token.kind == RR_NAME {
             (*result).name = rr_name(reader);
         } else {
-            if rr_take(reader, 42u32) {
+            if rr_take(reader, RR_STAR) {
                 (*result).kind = CRUST_T_POINTER;
                 (*result).base = rr_type(reader);
             } else {
-                if rr_take(reader, 91u32) {
+                if rr_take(reader, RR_LBRACKET) {
                     (*result).kind = CRUST_T_ARRAY;
                     (*result).base = rr_type(reader);
-                    if !rr_expect(reader, 59u32, "expected ';' in array type") {
+                    if !rr_expect(reader, RR_SEMICOLON, "expected ';' in array type") {
                         return null(*CrustTypeSyntax);
                     }
                     if (*reader).token.kind != RR_COUNT {
@@ -205,7 +205,7 @@ fn rr_standard_type(reader: *CrustReader) -> *CrustTypeSyntax {
                         return null(*CrustTypeSyntax);
                     }
                     (*result).count = (*reader).token.integer;
-                    if !rr_next(reader) || !rr_expect(reader, 93u32, "expected ']'") {
+                    if !rr_next(reader) || !rr_expect(reader, RR_RBRACKET, "expected ']'") {
                         return null(*CrustTypeSyntax);
                     }
                 } else {
@@ -251,11 +251,11 @@ fn rr_arguments(reader: *CrustReader, expression: *CrustExpr, end: u32) -> bool 
         }
         (*expression).args[(*expression).arg_count] = argument;
         (*expression).arg_count = (*expression).arg_count + 1usize;
-        if !rr_take(reader, 44u32) {
+        if !rr_take(reader, RR_COMMA) {
             break;
         }
     }
-    if end == 41u32 {
+    if end == RR_RPAREN {
         return rr_expect(reader, end, "expected ')'");
     }
     return rr_expect(reader, end, "expected '}'");
@@ -263,13 +263,17 @@ fn rr_arguments(reader: *CrustReader, expression: *CrustExpr, end: u32) -> bool 
 
 fn rr_constructor(reader: *CrustReader, offset: usize) -> *CrustExpr {
     var result: *CrustExpr = null(*CrustExpr);
-    if (*reader).token.kind == 91u32 {
+    if (*reader).token.kind == RR_LBRACKET {
         result = rr_new_expr(reader, CRUST_E_ARRAY, offset);
         if result == null(*CrustExpr) {
             return result;
         }
         (*result).syntax_type = rr_type(reader);
-        if !rr_expect(reader, 123u32, "expected '{'") || !rr_arguments(reader, result, 125u32) {
+        if !rr_expect(reader, RR_LBRACE, "expected '{'") || !rr_arguments(
+            reader,
+            result,
+            RR_RBRACE
+        ) {
             return null(*CrustExpr);
         }
     } else {
@@ -287,10 +291,10 @@ fn rr_constructor(reader: *CrustReader, offset: usize) -> *CrustExpr {
         }
         (*result).syntax_type = rr_type(reader);
         var tail: **CrustInit = &(*result).inits;
-        if !rr_expect(reader, 123u32, "expected '{'") {
+        if !rr_expect(reader, RR_LBRACE, "expected '{'") {
             return null(*CrustExpr);
         }
-        while (*reader).token.kind != 125u32 &&!(*reader).failed {
+        while (*reader).token.kind != RR_RBRACE &&!(*reader).failed {
             var item: *CrustInit = rr_alloc(reader, sizeof(CrustInit), alignof(CrustInit)) as *CrustInit;
             if item == null(*CrustInit) {
                 return null(*CrustExpr);
@@ -300,7 +304,7 @@ fn rr_constructor(reader: *CrustReader, offset: usize) -> *CrustExpr {
                 offset: (*reader).token.offset
             };
             (*item).name = rr_name(reader);
-            if !rr_expect(reader, 58u32, "expected ':'") {
+            if !rr_expect(reader, RR_COLON, "expected ':'") {
                 return null(*CrustExpr);
             }
             (*item).value = rr_expression(reader);
@@ -309,11 +313,11 @@ fn rr_constructor(reader: *CrustReader, offset: usize) -> *CrustExpr {
             }
             * tail = item;
             tail = &(*item).next;
-            if !rr_take(reader, 44u32) {
+            if !rr_take(reader, RR_COMMA) {
                 break;
             }
         }
-        if !rr_expect(reader, 125u32, "expected '}'") {
+        if !rr_expect(reader, RR_RBRACE, "expected '}'") {
             return null(*CrustExpr);
         }
     }
@@ -409,28 +413,28 @@ fn rr_postfix_after(reader: *CrustReader, expression: *CrustExpr) -> *CrustExpr 
     while!(*reader).failed {
         var offset: usize = (*reader).token.offset;
         var next: *CrustExpr = null(*CrustExpr);
-        if rr_take(reader, 40u32) {
+        if rr_take(reader, RR_LPAREN) {
             next = rr_new_expr(reader, CRUST_E_CALL, offset);
             if next == null(*CrustExpr) {
                 return next;
             }
             (*next).left = expression;
-            if !rr_arguments(reader, next, 41u32) {
+            if !rr_arguments(reader, next, RR_RPAREN) {
                 return null(*CrustExpr);
             }
         } else {
-            if rr_take(reader, 91u32) {
+            if rr_take(reader, RR_LBRACKET) {
                 next = rr_new_expr(reader, CRUST_E_INDEX, offset);
                 if next == null(*CrustExpr) {
                     return next;
                 }
                 (*next).left = expression;
                 (*next).right = rr_expression(reader);
-                if !rr_expect(reader, 93u32, "expected ']'") {
+                if !rr_expect(reader, RR_RBRACKET, "expected ']'") {
                     return null(*CrustExpr);
                 }
             } else {
-                if (*reader).token.kind == 46u32 || (*reader).token.kind == RR_ARROW {
+                if (*reader).token.kind == RR_DOT || (*reader).token.kind == RR_ARROW {
                     next = rr_field(reader, expression);
                     if next == null(*CrustExpr) {
                         return next;
@@ -492,19 +496,19 @@ fn rr_standard_prefix(reader: *CrustReader) -> *CrustExpr {
     }
     var kind: u32 = (*reader).token.kind;
     var operation: u32 = CRUST_OP_NEG;
-    if kind == 33u32 {
+    if kind == RR_BANG {
         operation = CRUST_OP_NOT;
     }
-    if kind == 126u32 {
+    if kind == RR_TILDE {
         operation = CRUST_OP_BIT_NOT;
     }
-    if kind == 42u32 {
+    if kind == RR_STAR {
         operation = CRUST_OP_DEREF;
     }
-    if kind == 38u32 {
+    if kind == RR_AMP {
         operation = CRUST_OP_ADDRESS;
     }
-    if kind != 45u32 && kind != 33u32 && kind != 126u32 && kind != 42u32 && kind != 38u32 {
+    if kind != RR_MINUS && kind != RR_BANG && kind != RR_TILDE && kind != RR_STAR && kind != RR_AMP {
         return rr_postfix(reader);
     }
     var offset: usize = (*reader).token.offset;
@@ -556,15 +560,15 @@ fn rr_operator(token: u32, operation: *u32) -> u32 {
         *operation = CRUST_OP_AND;
         return 2u32;
     }
-    if token == 124u32 {
+    if token == RR_PIPE {
         *operation = CRUST_OP_BIT_OR;
         return 3u32;
     }
-    if token == 94u32 {
+    if token == RR_CARET {
         *operation = CRUST_OP_BIT_XOR;
         return 4u32;
     }
-    if token == 38u32 {
+    if token == RR_AMP {
         *operation = CRUST_OP_BIT_AND;
         return 5u32;
     }
@@ -580,23 +584,23 @@ fn rr_operator(token: u32, operation: *u32) -> u32 {
         *operation = CRUST_OP_SHR;
         return 8u32;
     }
-    if token == 43u32 {
+    if token == RR_PLUS {
         *operation = CRUST_OP_ADD;
         return 9u32;
     }
-    if token == 45u32 {
+    if token == RR_MINUS {
         *operation = CRUST_OP_SUB;
         return 9u32;
     }
-    if token == 42u32 {
+    if token == RR_STAR {
         *operation = CRUST_OP_MUL;
         return 10u32;
     }
-    if token == 47u32 {
+    if token == RR_SLASH {
         *operation = CRUST_OP_DIV;
         return 10u32;
     }
-    if token == 37u32 {
+    if token == RR_PERCENT {
         *operation = CRUST_OP_REM;
         return 10u32;
     }
@@ -693,7 +697,7 @@ fn rr_simple_statement(reader: *CrustReader) -> *CrustStmt {
                         if result == null(*CrustStmt) {
                             return result;
                         }
-                        if (*reader).token.kind != 59u32 {
+                        if (*reader).token.kind != RR_SEMICOLON {
                             (*result).expr = rr_expression(reader);
                         }
                     } else {
@@ -702,7 +706,7 @@ fn rr_simple_statement(reader: *CrustReader) -> *CrustStmt {
                             return result;
                         }
                         (*result).expr = rr_expression(reader);
-                        if rr_take(reader, 61u32) {
+                        if rr_take(reader, RR_ASSIGN) {
                             (*result).kind = CRUST_S_ASSIGN;
                             (*result).value = rr_expression(reader);
                         }
@@ -711,7 +715,7 @@ fn rr_simple_statement(reader: *CrustReader) -> *CrustStmt {
             }
         }
     }
-    if result == null(*CrustStmt) || !rr_expect(reader, 59u32, "expected ';'") {
+    if result == null(*CrustStmt) || !rr_expect(reader, RR_SEMICOLON, "expected ';'") {
         return null(*CrustStmt);
     }
     return result;
@@ -765,7 +769,7 @@ fn rr_standard_statement(reader: *CrustReader) -> *CrustStmt {
     if (*reader).failed {
         return null(*CrustStmt);
     }
-    if (*reader).token.kind == 123u32 {
+    if (*reader).token.kind == RR_LBRACE {
         return rr_block(reader);
     }
     var offset: usize = (*reader).token.offset;
@@ -813,12 +817,12 @@ fn rr_block(reader: *CrustReader) -> *CrustStmt {
         return null(*CrustStmt);
     }
     var result: *CrustStmt = rr_new_stmt(reader, CRUST_S_BLOCK, (*reader).token.offset);
-    if result == null(*CrustStmt) || !rr_expect(reader, 123u32, "expected '{'") {
+    if result == null(*CrustStmt) || !rr_expect(reader, RR_LBRACE, "expected '{'") {
         rr_leave(reader);
         return null(*CrustStmt);
     }
     var tail: **CrustStmt = &(*result).body;
-    while (*reader).token.kind != 125u32 &&!(*reader).failed {
+    while (*reader).token.kind != RR_RBRACE &&!(*reader).failed {
         if (*reader).token.kind == RR_EOF {
             rr_error(reader, (*reader).token.offset, "expected '}' before end of input");
             break;
@@ -830,7 +834,7 @@ fn rr_block(reader: *CrustReader) -> *CrustStmt {
         * tail = statement;
         tail = &(*statement).next;
     }
-    var complete: bool = rr_expect(reader, 125u32, "expected '}'");
+    var complete: bool = rr_expect(reader, RR_RBRACE, "expected '}'");
     rr_leave(reader);
     if !complete {
         return null(*CrustStmt);
@@ -850,7 +854,7 @@ fn rr_record(reader: *CrustReader) -> *CrustDecl {
 
 // Consume the fields and closing brace after a successful record name.
 fn rr_record_body(reader: *CrustReader, result: *CrustDecl) -> *CrustDecl {
-    if !rr_expect(reader, 123u32, "expected '{'") {
+    if !rr_expect(reader, RR_LBRACE, "expected '{'") {
         return null(*CrustDecl);
     }
     var tail: **CrustField = &(*result).fields;
@@ -864,22 +868,22 @@ fn rr_record_body(reader: *CrustReader, result: *CrustDecl) -> *CrustDecl {
             offset: (*reader).token.offset
         };
         (*field).name = rr_name(reader);
-        if !rr_expect(reader, 58u32, "expected ':'") {
+        if !rr_expect(reader, RR_COLON, "expected ':'") {
             return null(*CrustDecl);
         }
         (*field).syntax_type = rr_type(reader);
-        if !rr_expect(reader, 59u32, "expected ';'") {
+        if !rr_expect(reader, RR_SEMICOLON, "expected ';'") {
             return null(*CrustDecl);
         }
         (*field).index = (*result).field_count;
         (*result).field_count = (*result).field_count + 1usize;
         *tail = field;
         tail = &(*field).next;
-        if (*reader).token.kind == 125u32 {
+        if (*reader).token.kind == RR_RBRACE {
             break;
         }
     }
-    if !rr_expect(reader, 125u32, "expected '}'") {
+    if !rr_expect(reader, RR_RBRACE, "expected '}'") {
         return null(*CrustDecl);
     }
     return result;
@@ -910,13 +914,13 @@ fn rr_function_header(reader: *CrustReader) -> *CrustDecl {
 
 // Consume the parameter list and result type after a successful function name.
 fn rr_function_signature(reader: *CrustReader, result: *CrustDecl) -> *CrustDecl {
-    if !rr_expect(reader, 40u32, "expected '('") {
+    if !rr_expect(reader, RR_LPAREN, "expected '('") {
         return null(*CrustDecl);
     }
     if !rr_function_parameters(reader, result) {
         return null(*CrustDecl);
     }
-    if !rr_expect(reader, 41u32, "expected ')'") || !rr_expect(
+    if !rr_expect(reader, RR_RPAREN, "expected ')'") || !rr_expect(
         reader,
         RR_ARROW,
         "expected '->'"
@@ -938,7 +942,7 @@ fn rr_standard_function_end(reader: *CrustReader, result: *CrustDecl) -> *CrustD
     if (*result).kind == CRUST_D_FUNCTION {
         (*result).body = rr_block(reader);
     } else {
-        if !rr_expect(reader, 61u32, "expected '='") {
+        if !rr_expect(reader, RR_ASSIGN, "expected '='") {
             return null(*CrustDecl);
         }
         if (*reader).token.kind != RR_STRING {
@@ -967,7 +971,7 @@ fn rr_standard_function_end(reader: *CrustReader, result: *CrustDecl) -> *CrustD
             index = index + 1usize;
         }
         (*result).link_name = (*reader).token.bytes;
-        if !rr_next(reader) || !rr_expect(reader, 59u32, "expected ';'") {
+        if !rr_next(reader) || !rr_expect(reader, RR_SEMICOLON, "expected ';'") {
             return null(*CrustDecl);
         }
     }
@@ -1034,15 +1038,15 @@ fn rr_standard_declaration(reader: *CrustReader) -> *CrustDecl {
         return null(*CrustDecl);
     }
     (*result).name = rr_name(reader);
-    if !rr_expect(reader, 58u32, "expected ':'") {
+    if !rr_expect(reader, RR_COLON, "expected ':'") {
         return null(*CrustDecl);
     }
     (*result).syntax_type = rr_type(reader);
-    if !rr_expect(reader, 61u32, "expected '='") {
+    if !rr_expect(reader, RR_ASSIGN, "expected '='") {
         return null(*CrustDecl);
     }
     (*result).init = rr_expression(reader);
-    if !rr_expect(reader, 59u32, "expected ';'") {
+    if !rr_expect(reader, RR_SEMICOLON, "expected ';'") {
         return null(*CrustDecl);
     }
     return result;
@@ -1141,7 +1145,7 @@ fn rr_read(
 
 fn rr_function_type(reader: *CrustReader, result: *CrustTypeSyntax) -> *CrustTypeSyntax {
     (*result).kind = CRUST_T_FUNCTION;
-    if !rr_expect(reader, 40u32, "expected '('") || !rr_type_parameters(reader, result) {
+    if !rr_expect(reader, RR_LPAREN, "expected '('") || !rr_type_parameters(reader, result) {
         return null(*CrustTypeSyntax);
     }
     if !rr_expect(reader, RR_ARROW, "expected '->'") {
@@ -1157,7 +1161,7 @@ fn rr_function_type(reader: *CrustReader, result: *CrustTypeSyntax) -> *CrustTyp
 // Consume comma-separated types and the closing ')' after an opening '('.
 fn rr_type_parameters(reader: *CrustReader, result: *CrustTypeSyntax) -> bool {
     var capacity: usize = 0usize;
-    while (*reader).token.kind != 41u32 &&!(*reader).failed {
+    while (*reader).token.kind != RR_RPAREN &&!(*reader).failed {
         if (*result).param_count == capacity {
             capacity = rr_capacity(reader, capacity);
             if (*reader).failed {
@@ -1182,16 +1186,16 @@ fn rr_type_parameters(reader: *CrustReader, result: *CrustTypeSyntax) -> bool {
         }
         (*result).params[(*result).param_count] = parameter;
         (*result).param_count = (*result).param_count + 1usize;
-        if !rr_take(reader, 44u32) {
+        if !rr_take(reader, RR_COMMA) {
             break;
         }
     }
-    return rr_expect(reader, 41u32, "expected ')'");
+    return rr_expect(reader, RR_RPAREN, "expected ')'");
 }
 
 fn rr_primary_compound(reader: *CrustReader, token: *CrustReaderToken) -> *CrustExpr {
     var result: *CrustExpr = null(*CrustExpr);
-    if (*token).kind == 40u32 {
+    if (*token).kind == RR_LPAREN {
         if !rr_next(reader) {
             return null(*CrustExpr);
         }
@@ -1200,7 +1204,7 @@ fn rr_primary_compound(reader: *CrustReader, token: *CrustReaderToken) -> *Crust
             return result;
         }
         (*result).left = rr_expression(reader);
-        if !rr_expect(reader, 41u32, "expected ')'") {
+        if !rr_expect(reader, RR_RPAREN, "expected ')'") {
             return null(*CrustExpr);
         }
     } else {
@@ -1235,11 +1239,11 @@ fn rr_type_expression(reader: *CrustReader, token: *CrustReaderToken) -> *CrustE
         kind = CRUST_E_ALIGNOF;
     }
     result = rr_new_expr(reader, kind, (*token).offset);
-    if result == null(*CrustExpr) || !rr_expect(reader, 40u32, "expected '('") {
+    if result == null(*CrustExpr) || !rr_expect(reader, RR_LPAREN, "expected '('") {
         return null(*CrustExpr);
     }
     (*result).syntax_type = rr_type(reader);
-    if !rr_expect(reader, 41u32, "expected ')'") {
+    if !rr_expect(reader, RR_RPAREN, "expected ')'") {
         return null(*CrustExpr);
     }
     if (*reader).failed {
@@ -1258,7 +1262,7 @@ fn rr_offset_expression(reader: *CrustReader, token: *CrustReaderToken) -> *Crus
         return null(*CrustExpr);
     }
     result = rr_new_expr(reader, CRUST_E_OFFSETOF, (*token).offset);
-    if result == null(*CrustExpr) || !rr_expect(reader, 40u32, "expected '('") {
+    if result == null(*CrustExpr) || !rr_expect(reader, RR_LPAREN, "expected '('") {
         return null(*CrustExpr);
     }
     if (*reader).token.kind != RR_NAME {
@@ -1269,11 +1273,11 @@ fn rr_offset_expression(reader: *CrustReader, token: *CrustReaderToken) -> *Crus
     if (*result).syntax_type == null(*CrustTypeSyntax) {
         return null(*CrustExpr);
     }
-    if !rr_expect(reader, 44u32, "expected ','") {
+    if !rr_expect(reader, RR_COMMA, "expected ','") {
         return null(*CrustExpr);
     }
     (*result).field_name = rr_name(reader);
-    if !rr_expect(reader, 41u32, "expected ')'") {
+    if !rr_expect(reader, RR_RPAREN, "expected ')'") {
         return null(*CrustExpr);
     }
     if (*reader).failed {
@@ -1291,7 +1295,7 @@ fn rr_comparison_operator(token: u32, operation: *u32) -> u32 {
         *operation = CRUST_OP_NE;
         return 6u32;
     }
-    if token == 60u32 {
+    if token == RR_LT {
         *operation = CRUST_OP_LT;
         return 7u32;
     }
@@ -1299,7 +1303,7 @@ fn rr_comparison_operator(token: u32, operation: *u32) -> u32 {
         *operation = CRUST_OP_LE;
         return 7u32;
     }
-    if token == 62u32 {
+    if token == RR_GT {
         *operation = CRUST_OP_GT;
         return 7u32;
     }
@@ -1317,11 +1321,11 @@ fn rr_variable(reader: *CrustReader, offset: usize) -> *CrustStmt {
         return result;
     }
     (*result).name = rr_name(reader);
-    if !rr_expect(reader, 58u32, "expected ':'") {
+    if !rr_expect(reader, RR_COLON, "expected ':'") {
         return null(*CrustStmt);
     }
     (*result).syntax_type = rr_type(reader);
-    if !rr_expect(reader, 61u32, "expected '='") {
+    if !rr_expect(reader, RR_ASSIGN, "expected '='") {
         return null(*CrustStmt);
     }
     (*result).uninitialized = rr_take(reader, RR_UNINIT);
@@ -1333,7 +1337,7 @@ fn rr_variable(reader: *CrustReader, offset: usize) -> *CrustStmt {
 
 fn rr_function_parameters(reader: *CrustReader, result: *CrustDecl) -> bool {
     var tail: **CrustParam = &(*result).params;
-    while (*reader).token.kind != 41u32 &&!(*reader).failed {
+    while (*reader).token.kind != RR_RPAREN &&!(*reader).failed {
         var parameter: *CrustParam = rr_alloc(
             reader,
             sizeof(CrustParam),
@@ -1347,7 +1351,7 @@ fn rr_function_parameters(reader: *CrustReader, result: *CrustDecl) -> bool {
             offset: (*reader).token.offset
         };
         (*parameter).name = rr_name(reader);
-        if !rr_expect(reader, 58u32, "expected ':'") {
+        if !rr_expect(reader, RR_COLON, "expected ':'") {
             return false;
         }
         (*parameter).syntax_type = rr_type(reader);
@@ -1357,7 +1361,7 @@ fn rr_function_parameters(reader: *CrustReader, result: *CrustDecl) -> bool {
         * tail = parameter;
         tail = &(*parameter).next;
         (*result).param_count = (*result).param_count + 1usize;
-        if !rr_take(reader, 44u32) {
+        if !rr_take(reader, RR_COMMA) {
             break;
         }
     }

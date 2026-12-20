@@ -28,15 +28,15 @@ fn fm_word(layout: *FmLayout, index: usize, word: *u8) -> bool {
     return true;
 }
 fn fm_open(kind: u32) -> bool {
-    return kind == 40u32 || kind == 91u32 || kind == 123u32;
+    return kind == RR_LPAREN || kind == RR_LBRACKET || kind == RR_LBRACE;
 }
 fn fm_close(kind: u32) -> bool {
-    return kind == 41u32 || kind == 93u32 || kind == 125u32;
+    return kind == RR_RPAREN || kind == RR_RBRACKET || kind == RR_RBRACE;
 }
 fn fm_pair(open: u32, close: u32) -> bool {
-    return (open == 40u32 && close == 41u32) || (open == 91u32 && close == 93u32) || (
-        open == 123u32 && close == 125u32
-    );
+    return (open == RR_LPAREN && close == RR_RPAREN) || (
+        open == RR_LBRACKET && close == RR_RBRACKET
+    ) || (open == RR_LBRACE && close == RR_RBRACE);
 }
 fn fm_match(layout: *FmLayout, index: usize) -> bool {
     var kind: u32 = fm_kind(layout, index);
@@ -99,7 +99,7 @@ fn fm_plan(layout: *FmLayout) -> bool {
             return fm_error(layout -> result, span -> begin, "formatter input is too large");
         }
         width = width + size + 1usize;
-        if span -> kind == HL_COMMENT || fm_kind(layout, index) == 123u32 {
+        if span -> kind == HL_COMMENT || fm_kind(layout, index) == RR_LBRACE {
             hard = hard + 1usize;
         }
         layout -> tokens[index - layout -> first] = make FmToken {

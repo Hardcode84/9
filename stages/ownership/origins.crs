@@ -11,7 +11,7 @@ fn os_read_origins(reader: *CrustReader, function: *OsFunction) -> unit {
         os_read_result_path(reader, origin);
         *tail = origin;
         tail = &(*origin).next;
-        if (*reader).token.kind != 44u32 {
+        if (*reader).token.kind != RR_COMMA {
             return;
         }
         rr_next(reader);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 fn ov_read_function_end(reader: *CrustReader, declaration: *CrustDecl, user: *u8) -> bool {
-    if (*declaration).kind != CRUST_D_FUNCTION || (*reader).token.kind != 59u32 {
+    if (*declaration).kind != CRUST_D_FUNCTION || (*reader).token.kind != RR_SEMICOLON {
         return false;
     }
     rr_next(reader);

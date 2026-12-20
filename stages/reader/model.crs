@@ -1,6 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Single-byte punctuation uses its ASCII value. Other token kinds start at 256.
+const RR_LBRACE: u32 = 123u32;
+const RR_RBRACE: u32 = 125u32;
+const RR_LPAREN: u32 = 40u32;
+const RR_RPAREN: u32 = 41u32;
+const RR_LBRACKET: u32 = 91u32;
+const RR_RBRACKET: u32 = 93u32;
+const RR_COLON: u32 = 58u32;
+const RR_SEMICOLON: u32 = 59u32;
+const RR_COMMA: u32 = 44u32;
+const RR_DOT: u32 = 46u32;
+const RR_ASSIGN: u32 = 61u32;
+const RR_PLUS: u32 = 43u32;
+const RR_MINUS: u32 = 45u32;
+const RR_STAR: u32 = 42u32;
+const RR_SLASH: u32 = 47u32;
+const RR_PERCENT: u32 = 37u32;
+const RR_AMP: u32 = 38u32;
+const RR_PIPE: u32 = 124u32;
+const RR_CARET: u32 = 94u32;
+const RR_BANG: u32 = 33u32;
+const RR_TILDE: u32 = 126u32;
+const RR_LT: u32 = 60u32;
+const RR_GT: u32 = 62u32;
+
 const RR_EOF: u32 = 256u32;
 const RR_NAME: u32 = 257u32;
 const RR_INTEGER: u32 = 258u32;

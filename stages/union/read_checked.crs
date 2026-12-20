@@ -2,7 +2,7 @@
 
 fn su_checked_union(reader: read SuReader) -> SuSum access(edit, CompilerArena) {
     var sum: SuSum = su_reader_union(read reader);
-    if !su_reader_expect(read reader, 123u32) {
+    if !su_reader_expect(read reader, RR_LBRACE) {
         return move sum;
     }
     var count: usize = 0usize;
@@ -12,11 +12,11 @@ fn su_checked_union(reader: read SuReader) -> SuSum access(edit, CompilerArena) 
             return move sum;
         }
         var name: SuName = su_reader_name(read reader);
-        if !su_reader_expect(read reader, 58u32) {
+        if !su_reader_expect(read reader, RR_COLON) {
             return move sum;
         }
         var syntax: SuSyntax = su_reader_type(read reader);
-        if !su_reader_expect(read reader, 59u32) {
+        if !su_reader_expect(read reader, RR_SEMICOLON) {
             return move sum;
         }
         su_reader_variant(read reader, mut sum, read name, read syntax, count as u32);
@@ -26,7 +26,7 @@ fn su_checked_union(reader: read SuReader) -> SuSum access(edit, CompilerArena) 
         su_reader_error(read reader, false);
         return move sum;
     }
-    if su_reader_expect(read reader, 125u32) {
+    if su_reader_expect(read reader, RR_RBRACE) {
         su_reader_publish(read reader, read sum, count);
     }
     return move sum;
@@ -36,10 +36,10 @@ fn su_checked_read_arm(reader: read SuReader) -> SuArmHandle access(edit, Compil
     var arm: SuArmHandle = su_reader_arm(read reader);
     var name: SuName = su_reader_name(read reader);
     su_arm_name(read arm, read name, false);
-    if su_reader_take(read reader, 40u32) {
+    if su_reader_take(read reader, RR_LPAREN) {
         var binding: SuName = su_reader_name(read reader);
         su_arm_name(read arm, read binding, true);
-        if !su_reader_expect(read reader, 41u32) {
+        if !su_reader_expect(read reader, RR_RPAREN) {
             return move arm;
         }
     }
@@ -52,40 +52,43 @@ fn su_checked_read_match(reader: read SuReader, operation: mut SuParsedOperation
     edit,
     CompilerArena
 ) {
-    if !su_reader_expect(read reader, 40u32) {
+    if !su_reader_expect(read reader, RR_LPAREN) {
         return false;
     }
     var value: SuExpression = su_reader_expression(read reader);
     su_operation_value(read operation, read value, false);
-    if !su_reader_expect(read reader, 41u32) || !su_reader_expect(read reader, 123u32) {
+    if !su_reader_expect(read reader, RR_RPAREN) || !su_reader_expect(read reader, RR_LBRACE) {
         return false;
     }
     while su_reader_more(read reader) {
         var arm: SuArmHandle = su_checked_read_arm(read reader);
         su_operation_arm(mut operation, read arm);
     }
-    return su_reader_expect(read reader, 125u32);
+    return su_reader_expect(read reader, RR_RBRACE);
 }
 
 fn su_checked_read_construct(reader: read SuReader, operation: read SuParsedOperation) -> bool access(
     edit,
     CompilerArena
 ) {
-    if !su_reader_expect(read reader, 46u32) {
+    if !su_reader_expect(read reader, RR_DOT) {
         return false;
     }
     var name: SuName = su_reader_name(read reader);
     su_operation_variant(read operation, read name);
-    if !su_reader_expect(read reader, 40u32) {
+    if !su_reader_expect(read reader, RR_LPAREN) {
         return false;
     }
     var value: SuExpression = su_reader_expression(read reader);
     su_operation_value(read operation, read value, false);
-    if su_reader_take(read reader, 44u32) {
+    if su_reader_take(read reader, RR_COMMA) {
         var payload: SuExpression = su_reader_expression(read reader);
         su_operation_value(read operation, read payload, true);
     }
-    return su_reader_expect(read reader, 41u32) && su_reader_expect(read reader, 59u32);
+    return su_reader_expect(read reader, RR_RPAREN) && su_reader_expect(
+        read reader,
+        RR_SEMICOLON
+    );
 }
 
 fn su_checked_read_statement(reader: read SuReader, is_match: bool) -> SuParsedOperation access(

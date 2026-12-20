@@ -44,17 +44,17 @@ fn fm_value_end(layout: *FmLayout, index: usize) -> bool {
 }
 fn fm_prefix(layout: *FmLayout, index: usize) -> bool {
     var kind: u32 = fm_kind(layout, index);
-    if kind == 33u32 || kind == 126u32 {
+    if kind == RR_BANG || kind == RR_TILDE {
         return true;
     }
-    if kind != 42u32 && kind != 38u32 && kind != 45u32 && kind != 43u32 {
+    if kind != RR_STAR && kind != RR_AMP && kind != RR_MINUS && kind != RR_PLUS {
         return false;
     }
-    if kind == 45u32 && index >= layout -> first + 3usize && fm_word(
+    if kind == RR_MINUS && index >= layout -> first + 3usize && fm_word(
         layout,
         index - 1usize,
         "invalid"
-    ) && fm_kind(layout, index - 2usize) == RR_NAME && fm_kind(layout, index - 3usize) == 46u32 {
+    ) && fm_kind(layout, index - 2usize) == RR_NAME && fm_kind(layout, index - 3usize) == RR_DOT {
         return true;
     }
     return layout -> previous == layout -> end || !fm_value_end(layout, layout -> previous);
@@ -64,7 +64,9 @@ fn fm_join_hazard(layout: *FmLayout, index: usize) -> bool {
     var bytes: *u8 = layout -> result -> lexical.source -> bytes;
     var left: u8 = bytes[spans[index - 1usize].end - 1usize];
     var right: u8 = bytes[spans[index].begin];
-    return rr_pair(left, right) != left as u32 || (left == 47u8 && right == 47u8);
+    return rr_pair(left, right) != left as u32 || (
+        left == RR_SLASH as u8 && right == RR_SLASH as u8
+    );
 }
 fn fm_paren_space(layout: *FmLayout, previous: usize) -> bool {
     var kind: u32 = fm_kind(layout, previous);
@@ -78,7 +80,9 @@ fn fm_paren_space(layout: *FmLayout, previous: usize) -> bool {
     );
 }
 fn fm_tight(current: u32, previous: u32) -> bool {
-    return current == 44u32 || current == 59u32 || current == 58u32 || fm_close(current) || current == 46u32 || previous == 46u32;
+    return current == RR_COMMA || current == RR_SEMICOLON || current == RR_COLON || fm_close(
+        current
+    ) || current == RR_DOT || previous == RR_DOT;
 }
 fn fm_space(layout: *FmLayout, index: usize) -> bool {
     if fm_join_hazard(layout, index) {
@@ -89,26 +93,26 @@ fn fm_space(layout: *FmLayout, index: usize) -> bool {
     if fm_tight(current, previous) {
         return false;
     }
-    if current == 123u32 {
+    if current == RR_LBRACE {
         return true;
     }
     if fm_open(previous) || layout -> prefix {
         return false;
     }
-    if current == 40u32 {
+    if current == RR_LPAREN {
         return fm_paren_space(layout, index - 1usize);
     }
-    if current == 91u32 {
+    if current == RR_LBRACKET {
         return !fm_value_end(layout, index - 1usize);
     }
-    if current == 33u32 && index + 1usize < layout -> end && fm_kind(layout, index + 1usize) == 40u32 {
+    if current == RR_BANG && index + 1usize < layout -> end && fm_kind(layout, index + 1usize) == RR_LPAREN {
         return false;
     }
     return true;
 }
 fn fm_brace_continuation(layout: *FmLayout, index: usize) -> bool {
     var kind: u32 = fm_kind(layout, index);
-    return kind == 59u32 || kind == 44u32 || kind == 46u32 || kind == 41u32 || kind == 93u32 || fm_word(
+    return kind == RR_SEMICOLON || kind == RR_COMMA || kind == RR_DOT || kind == RR_RPAREN || kind == RR_RBRACKET || fm_word(
         layout,
         index,
         "else"
@@ -124,16 +128,16 @@ fn fm_break(layout: *FmLayout, index: usize, closing: bool) -> bool {
     }
     if layout -> depth != 0usize {
         var frame: *FmFrame = &layout -> frames[layout -> depth - 1usize];
-        if (fm_open(previous) || previous == 44u32) && frame -> multiline {
+        if (fm_open(previous) || previous == RR_COMMA) && frame -> multiline {
             return true;
         }
-        if previous == 59u32 {
-            return fm_kind(layout, frame -> token) == 123u32;
+        if previous == RR_SEMICOLON {
+            return fm_kind(layout, frame -> token) == RR_LBRACE;
         }
-    } else if previous == 59u32 {
+    } else if previous == RR_SEMICOLON {
         return true;
     }
-    return previous == 125u32 && !fm_brace_continuation(layout, index);
+    return previous == RR_RBRACE && !fm_brace_continuation(layout, index);
 }
 fn fm_before(layout: *FmLayout, index: usize, closing: bool) -> unit {
     if index == layout -> first {
@@ -163,7 +167,7 @@ fn fm_push(layout: *FmLayout, index: usize) -> unit {
     var last: *FmToken = &layout -> tokens[info -> mate - layout -> first];
     var multiline: bool = false;
     if info -> mate != index + 1usize {
-        multiline = fm_kind(layout, index) == 123u32 || last -> hard != info -> hard || layout -> column >= 100usize || last -> width - info -> width > 100usize - layout -> column;
+        multiline = fm_kind(layout, index) == RR_LBRACE || last -> hard != info -> hard || layout -> column >= 100usize || last -> width - info -> width > 100usize - layout -> column;
     }
     layout -> frames[layout -> depth] = make FmFrame {
         token: index,

@@ -440,9 +440,9 @@ fn rr_skip(reader: *CrustReader) -> bool {
             }
             (*reader).offset = (*reader).offset + 1usize;
         }
-        if (*reader).end - (*reader).offset < 2usize || source[(*reader).offset] != 47u8 || source[
+        if (*reader).end - (*reader).offset < 2usize || source[(*reader).offset] != RR_SLASH as u8 || source[
             (*reader).offset + 1usize
-        ] != 47u8 {
+        ] != RR_SLASH as u8 {
             break;
         }
         (*reader).offset = (*reader).offset + 2usize;
@@ -691,39 +691,41 @@ fn rr_identifier(reader: *CrustReader, source: *u8, start: usize) -> bool {
 }
 
 // Return a two-byte token kind, or the first byte when no pair matches.
-fn rr_pair(byte: u8, second: u8) -> u32 {
-    if second == 61u8 {
-        if byte == 61u8 {
+fn rr_pair(left: u8, right: u8) -> u32 {
+    var first: u32 = left as u32;
+    var second: u32 = right as u32;
+    if second == RR_ASSIGN {
+        if first == RR_ASSIGN {
             return RR_EQ;
         }
-        if byte == 33u8 {
+        if first == RR_BANG {
             return RR_NE;
         }
-        if byte == 60u8 {
+        if first == RR_LT {
             return RR_LE;
         }
-        if byte == 62u8 {
+        if first == RR_GT {
             return RR_GE;
         }
     }
-    if byte == second {
-        if byte == 60u8 {
+    if first == second {
+        if first == RR_LT {
             return RR_SHL;
         }
-        if byte == 62u8 {
+        if first == RR_GT {
             return RR_SHR;
         }
-        if byte == 38u8 {
+        if first == RR_AMP {
             return RR_AND;
         }
-        if byte == 124u8 {
+        if first == RR_PIPE {
             return RR_OR;
         }
     }
-    if byte == 45u8 && second == 62u8 {
+    if first == RR_MINUS && second == RR_GT {
         return RR_ARROW;
     }
-    return byte as u32;
+    return first;
 }
 
 fn rr_float_suffix(bytes: *u8, begin: usize, end: usize) -> bool {
@@ -740,7 +742,7 @@ fn rr_number_end(bytes: *u8, begin: usize, end: usize) -> usize {
     var hex: bool = end - begin >= 2usize && bytes[begin] == 48u8 && bytes[begin + 1usize] == 120u8;
     if !hex {
         at = rr_decimal_digits(bytes, at, end);
-        if at + 1usize < end && bytes[at] == 46u8 && bytes[at + 1usize] >= 48u8 && bytes[
+        if at + 1usize < end && bytes[at] == RR_DOT as u8 && bytes[at + 1usize] >= 48u8 && bytes[
             at + 1usize
         ] <= 57u8 {
             at = rr_decimal_digits(bytes, at + 1usize, end);
@@ -757,7 +759,7 @@ fn rr_decimal_exponent(bytes: *u8, at: usize, end: usize) -> usize {
         return at;
     }
     at = at + 1usize;
-    if at < end && (bytes[at] == 43u8 || bytes[at] == 45u8) {
+    if at < end && (bytes[at] == RR_PLUS as u8 || bytes[at] == RR_MINUS as u8) {
         at = at + 1usize;
     }
     return rr_decimal_digits(bytes, at, end);
@@ -774,7 +776,7 @@ fn rr_float_spelling(bytes: *u8, begin: usize, end: usize) -> bool {
     if at == begin {
         return false;
     }
-    if at < end && bytes[at] == 46u8 {
+    if at < end && bytes[at] == RR_DOT as u8 {
         var start: usize = at + 1usize;
         at = rr_decimal_digits(bytes, start, end);
         if at == start {
@@ -783,7 +785,7 @@ fn rr_float_spelling(bytes: *u8, begin: usize, end: usize) -> bool {
     }
     if at < end && (bytes[at] == 101u8 || bytes[at] == 69u8) {
         at = at + 1usize;
-        if at < end && (bytes[at] == 43u8 || bytes[at] == 45u8) {
+        if at < end && (bytes[at] == RR_PLUS as u8 || bytes[at] == RR_MINUS as u8) {
             at = at + 1usize;
         }
         var start: usize = at;

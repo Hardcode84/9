@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 fn gp_reader_application(reader: *CrustReader, application: *CrustTypeSyntax) -> bool {
-    if !rr_expect(reader, 33u32, "expected '!'") || !rr_expect(
+    if !rr_expect(reader, RR_BANG, "expected '!'") || !rr_expect(
         reader,
-        40u32,
+        RR_LPAREN,
         "expected '(' after '!'"
     ) {
         return false;
     }
-    if (*reader).token.kind == 41u32 {
+    if (*reader).token.kind == RR_RPAREN {
         rr_error(
             reader,
             (*reader).token.offset,
@@ -32,7 +32,7 @@ fn gp_reader_type(reader: *CrustReader, user: *u8) -> *CrustTypeSyntax {
         return result;
     }
     (*result).name = rr_name(reader);
-    if (*reader).token.kind == 33u32 && !gp_reader_application(reader, result) {
+    if (*reader).token.kind == RR_BANG && !gp_reader_application(reader, result) {
         return null(*CrustTypeSyntax);
     }
     if (*reader).failed {
@@ -49,7 +49,7 @@ fn gp_reader_prefix(reader: *CrustReader, user: *u8) -> *CrustExpr {
     if result == null(*CrustExpr) {
         return result;
     }
-    if (*reader).token.kind == 33u32 {
+    if (*reader).token.kind == RR_BANG {
         var application: *CrustTypeSyntax = rr_new_type(
             reader,
             CRUST_T_NAME,
@@ -99,7 +99,7 @@ fn gp_reader_parameter_list(
         count: 0usize,
         capacity: 0usize
     };
-    while (*reader).token.kind != 41u32 &&!(*reader).failed {
+    while (*reader).token.kind != RR_RPAREN &&!(*reader).failed {
         if (*parameters).count == capacity {
             capacity = rr_capacity(reader, capacity);
             if (*reader).failed {
@@ -124,15 +124,15 @@ fn gp_reader_parameter_list(
         }
         (*parameters).names[(*parameters).count] = name;
         (*parameters).count = (*parameters).count + 1usize;
-        if !rr_take(reader, 44u32) {
+        if !rr_take(reader, RR_COMMA) {
             break;
         }
     }
-    return rr_expect(reader, 41u32, "expected ')'");
+    return rr_expect(reader, RR_RPAREN, "expected ')'");
 }
 
 fn gp_reader_parameters(reader: *CrustReader, declaration: *CrustDecl) -> *GpParameters {
-    if !rr_take(reader, 33u32) {
+    if !rr_take(reader, RR_BANG) {
         return null(*GpParameters);
     }
     if (*declaration).kind == CRUST_D_EXTERN {
@@ -143,10 +143,10 @@ fn gp_reader_parameters(reader: *CrustReader, declaration: *CrustDecl) -> *GpPar
         );
         return null(*GpParameters);
     }
-    if !rr_expect(reader, 40u32, "expected '(' after '!'") {
+    if !rr_expect(reader, RR_LPAREN, "expected '(' after '!'") {
         return null(*GpParameters);
     }
-    if (*reader).token.kind == 41u32 {
+    if (*reader).token.kind == RR_RPAREN {
         rr_error(
             reader,
             (*reader).token.offset,

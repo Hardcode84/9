@@ -44,7 +44,7 @@ fn cf_type(reader: *CrustReader, user: *u8) -> *CrustTypeSyntax {
         return null(*CrustTypeSyntax);
     }
     (*guard).kind = CRUST_T_BOOL;
-    var negative: bool = rr_take(reader, 33u32);
+    var negative: bool = rr_take(reader, RR_BANG);
     (*guard).tag = rr_name(reader);
     if !negative {
         (*guard).value = 1u64;
@@ -144,23 +144,27 @@ fn cf_branches(reader: *CrustReader, op: *CfOperation) -> bool {
 }
 
 fn cf_read_match(reader: *CrustReader, op: *CfOperation) -> bool {
-    if !rr_expect(reader, 40u32, "expected '('") {
+    if !rr_expect(reader, RR_LPAREN, "expected '('") {
         return false;
     }
     (*(*op).statement).value = rr_expression(reader);
-    if !rr_expect(reader, 41u32, "expected ')'") || !rr_expect(reader, 123u32, "expected '{'") {
+    if !rr_expect(reader, RR_RPAREN, "expected ')'") || !rr_expect(
+        reader,
+        RR_LBRACE,
+        "expected '{'"
+    ) {
         return false;
     }
     var tail: **CfArm = &(*op).arms;
-    while (*reader).token.kind != 125u32 &&!(*reader).failed {
+    while (*reader).token.kind != RR_RBRACE &&!(*reader).failed {
         var arm: *CfArm = rr_alloc(reader, sizeof(CfArm), alignof(CfArm)) as *CfArm;
         if arm == null(*CfArm) {
             return false;
         }
         (*arm).name = rr_name(reader);
-        if rr_take(reader, 40u32) {
+        if rr_take(reader, RR_LPAREN) {
             (*arm).binding = rr_name(reader);
-            if !rr_expect(reader, 41u32, "expected ')'") {
+            if !rr_expect(reader, RR_RPAREN, "expected ')'") {
                 return false;
             }
         }
@@ -168,7 +172,7 @@ fn cf_read_match(reader: *CrustReader, op: *CfOperation) -> bool {
         *tail = arm;
         tail = &(*arm).next;
     }
-    return rr_expect(reader, 125u32, "expected '}'") && cf_branches(reader, op);
+    return rr_expect(reader, RR_RBRACE, "expected '}'") && cf_branches(reader, op);
 }
 
 fn cf_statement(reader: *CrustReader, user: *u8) -> *CrustStmt {

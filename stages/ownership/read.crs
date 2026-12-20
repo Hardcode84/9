@@ -32,15 +32,15 @@ fn os_read_field(reader: *CrustReader, list: **OsField) -> *OsField {
 
 fn os_read_fields(reader: *CrustReader, fields: **OsField) -> unit {
     rr_next(reader);
-    rr_expect(reader, 40u32, "expected '(' before ownership fields");
+    rr_expect(reader, RR_LPAREN, "expected '(' before ownership fields");
     while!(*reader).failed {
         os_read_field(reader, fields);
-        if (*reader).token.kind != 44u32 {
+        if (*reader).token.kind != RR_COMMA {
             break;
         }
         rr_next(reader);
     }
-    rr_expect(reader, 41u32, "expected ')' after ownership fields");
+    rr_expect(reader, RR_RPAREN, "expected ')' after ownership fields");
 }
 
 fn os_read_record_clause(reader: *CrustReader, contract: *OsRecord) -> bool {
@@ -98,7 +98,7 @@ fn os_read_drop(reader: *CrustReader, stage: *OsStage, declaration: *CrustDecl) 
     (*resource).drop_name = os_read_reference(reader, stage, CRUST_D_FUNCTION);
     (*resource).next = (*(*stage).resources).resources;
     (*(*stage).resources).resources = resource;
-    rr_expect(reader, 59u32, "expected ';' after resource drop function");
+    rr_expect(reader, RR_SEMICOLON, "expected ';' after resource drop function");
 }
 
 fn os_read_record(reader: *CrustReader, stage: *OsStage, resource: bool) -> *CrustDecl {
@@ -135,7 +135,7 @@ fn os_read_record_suffix(
         os_read_drop(reader, stage, declaration);
     } else {
         if annotated {
-            rr_expect(reader, 59u32, "expected ';' after schema contract");
+            rr_expect(reader, RR_SEMICOLON, "expected ';' after schema contract");
         }
     }
     return declaration;
@@ -157,17 +157,17 @@ fn os_read_effect(reader: *CrustReader) -> u32 {
 
 fn os_read_function_access(reader: *CrustReader, stage: *OsStage, function: *OsFunction) -> unit {
     rr_next(reader);
-    rr_expect(reader, 40u32, "expected '(' after access");
+    rr_expect(reader, RR_LPAREN, "expected '(' after access");
     (*function).effect = os_read_effect(reader);
     rr_next(reader);
-    rr_expect(reader, 44u32, "expected ',' before access domain");
+    rr_expect(reader, RR_COMMA, "expected ',' before access domain");
     (*function).domain = os_read_reference(reader, stage, CRUST_D_CONST);
-    rr_expect(reader, 41u32, "expected ')' after access domain");
+    rr_expect(reader, RR_RPAREN, "expected ')' after access domain");
 }
 
 fn os_read_foreign(reader: *CrustReader, stage: *OsStage, function: *OsFunction) -> unit {
     rr_next(reader);
-    rr_expect(reader, 40u32, "expected '(' after foreign");
+    rr_expect(reader, RR_LPAREN, "expected '(' after foreign");
     if !rr_is_name(reader, "allocate") && !rr_is_name(reader, "release") && !rr_is_name(
         reader,
         "scalar"
@@ -193,7 +193,7 @@ fn os_read_foreign(reader: *CrustReader, stage: *OsStage, function: *OsFunction)
         }
     }
     rr_next(reader);
-    rr_expect(reader, 41u32, "expected ')' after foreign contract");
+    rr_expect(reader, RR_RPAREN, "expected ')' after foreign contract");
 }
 
 fn os_read_function_clause(reader: *CrustReader, stage: *OsStage, function: *OsFunction) -> bool {

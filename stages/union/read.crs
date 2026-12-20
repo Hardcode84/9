@@ -77,28 +77,28 @@ fn su_read_statement(reader: *CrustReader, user: *u8) -> *CrustStmt {
 }
 fn su_reader_expect(session: read SuReader, kind: u32) -> bool access(edit, CompilerArena) {
     var message: *u8 = "expected ';'";
-    if kind == 123u32 {
+    if kind == RR_LBRACE {
         message = "expected '{'";
     }
-    if kind == 125u32 {
+    if kind == RR_RBRACE {
         message = "expected '}'";
     }
-    if kind == 58u32 {
+    if kind == RR_COLON {
         message = "expected ':'";
     }
-    if kind == 40u32 {
+    if kind == RR_LPAREN {
         message = "expected '('";
     }
-    if kind == 41u32 {
+    if kind == RR_RPAREN {
         message = "expected ')'";
     }
-    if kind == 46u32 {
+    if kind == RR_DOT {
         message = "expected '.' after construct type";
     }
     return rr_expect(session.reader, kind, message);
 }
 fn su_reader_more(session: read SuReader) -> bool access(read, CompilerArena) {
-    return session.reader -> token.kind != 125u32 && !session.reader -> failed && session.stage -> context -> error_count == 0usize;
+    return session.reader -> token.kind != RR_RBRACE && !session.reader -> failed && session.stage -> context -> error_count == 0usize;
 }
 fn su_reader_take(session: read SuReader, kind: u32) -> bool access(edit, CompilerArena) {
     return rr_take(session.reader, kind);

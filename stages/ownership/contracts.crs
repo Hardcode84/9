@@ -2,23 +2,23 @@
 
 fn os_read_modifies(reader: *CrustReader, stage: *OsStage, list: **OsField) -> unit {
     rr_next(reader);
-    rr_expect(reader, 40u32, "expected '(' before modified fields");
-    while!(*reader).failed && (*reader).token.kind != 41u32 {
+    rr_expect(reader, RR_LPAREN, "expected '(' before modified fields");
+    while!(*reader).failed && (*reader).token.kind != RR_RPAREN {
         var item: *OsField = rr_alloc(reader, sizeof(OsField), alignof(OsField)) as *OsField;
         if item == null(*OsField) {
             return;
         }
         (*item).record_name = os_read_reference(reader, stage, CRUST_D_RECORD);
-        rr_expect(reader, 46u32, "expected '.' between schema and modified field");
+        rr_expect(reader, RR_DOT, "expected '.' between schema and modified field");
         (*item).name = rr_name(reader);
         (*item).next = *list;
         *list = item;
-        if (*reader).token.kind != 44u32 {
+        if (*reader).token.kind != RR_COMMA {
             break;
         }
         rr_next(reader);
     }
-    rr_expect(reader, 41u32, "expected ')' after modified fields");
+    rr_expect(reader, RR_RPAREN, "expected ')' after modified fields");
 }
 
 fn os_read_schema(reader: *CrustReader, stage: *OsStage) -> *CrustDecl {
@@ -31,16 +31,16 @@ fn os_read_schema(reader: *CrustReader, stage: *OsStage) -> *CrustDecl {
     }
     (*declaration).name = rr_name(reader);
     (*schema).declaration = declaration;
-    rr_expect(reader, 40u32, "expected '(' before domain storage types");
-    while!(*reader).failed && (*reader).token.kind != 41u32 {
+    rr_expect(reader, RR_LPAREN, "expected '(' before domain storage types");
+    while!(*reader).failed && (*reader).token.kind != RR_RPAREN {
         os_read_field(reader, &(*schema).records);
-        if (*reader).token.kind != 44u32 {
+        if (*reader).token.kind != RR_COMMA {
             break;
         }
         rr_next(reader);
     }
-    rr_expect(reader, 41u32, "expected ')' after domain storage types");
-    rr_expect(reader, 59u32, "expected ';' after domain schema");
+    rr_expect(reader, RR_RPAREN, "expected ')' after domain storage types");
+    rr_expect(reader, RR_SEMICOLON, "expected ';' after domain schema");
     (*declaration).syntax_type = rr_new_type(reader, CRUST_T_BOOL, offset);
     (*declaration).init = rr_new_expr(reader, CRUST_E_BOOL, offset);
     if (*declaration).init == null(*CrustExpr) {

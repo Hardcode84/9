@@ -572,7 +572,9 @@ python3 benchmarks/bootstrap/storage.py --before build/before --after build/afte
 ### Test Vulkan compute
 
 `make check-shader LLVM_DIRECTORY=... SPIRV_TOOLS=...` selects the LLVM
-installation and the directory with `spirv-val` and `spirv-dis`. The test also
+installation and the directory with `spirv-val` and `spirv-dis`. Use the
+[shader LLVM build](../examples/shader/README.md#build-the-shader) with the
+SPIR-V target and resource name metadata support. The test also
 requires Vulkan headers, the Vulkan loader, and a compute driver. Use
 `VULKAN_INCLUDE` for a separate header directory. See the
 [shader tutorial](../examples/shader/README.md) for device requirements and

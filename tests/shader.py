@@ -11,7 +11,7 @@ from pathlib import Path
 from shader_atomics import check_atomic_interfaces, check_atomics
 from shader_collectives import check_collectives
 from shader_composition import check_composition
-from shader_features import check_features
+from shader_features import check_features, check_resource_names
 from shader_graphics import check_graphics
 from shader_policy import check_policy
 from vulkan.abi import check_abi
@@ -323,6 +323,10 @@ fn compute()->unit {
         assert b"OpEntryPoint GLCompute" in assembly
         assert b"OpCapability Kernel" not in assembly
         assert b"OpTypeInt 64" not in assembly
+        if name == "image":
+            check_resource_names(assembly, b"values", b"pixels", b"-status")
+        else:
+            check_resource_names(assembly, b"-status")
         expected = work / f"{name}.expected"
         expected.write_bytes(struct.pack("=4f4I", *values, *status))
         run(

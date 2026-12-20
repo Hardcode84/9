@@ -33,16 +33,8 @@ fn device_profile(v: *Vulkan) -> bool {
     zero(&props as *u8, sizeof(VkPhysicalDeviceProperties2));
     props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
     props.pNext = &controls as *u8;
-    var support: VkPhysicalDeviceVulkan12Features = uninit;
-    zero(&support as *u8, sizeof(VkPhysicalDeviceVulkan12Features));
-    support.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-    var query: VkPhysicalDeviceFeatures2 = uninit;
-    zero(&query as *u8, sizeof(VkPhysicalDeviceFeatures2));
-    query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    query.pNext = &support as *u8;
     vkGetPhysicalDeviceProperties2(v -> physical, &props);
-    vkGetPhysicalDeviceFeatures2(v -> physical, &query);
-    if props.properties.apiVersion < VK_API_VERSION_1_2 || support.shaderInt8 == 0u32 || controls.shaderRoundingModeRTEFloat32 == 0u32 || controls.shaderSignedZeroInfNanPreserveFloat32 == 0u32 || props.properties.limits.minStorageBufferOffsetAlignment > 256u64 {
+    if props.properties.apiVersion < VK_API_VERSION_1_2 || controls.shaderRoundingModeRTEFloat32 == 0u32 || controls.shaderSignedZeroInfNanPreserveFloat32 == 0u32 || props.properties.limits.minStorageBufferOffsetAlignment > 256u64 {
         return error("Vulkan device does not meet the shader profile");
     }
     return true;
@@ -56,14 +48,9 @@ fn device_create(v: *Vulkan) -> bool {
     qci.queueFamilyIndex = v -> family;
     qci.queueCount = 1u32;
     qci.pQueuePriorities = &priority;
-    var features: VkPhysicalDeviceVulkan12Features = uninit;
-    zero(&features as *u8, sizeof(VkPhysicalDeviceVulkan12Features));
-    features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-    features.shaderInt8 = VK_TRUE;
     var dci: VkDeviceCreateInfo = uninit;
     zero(&dci as *u8, sizeof(VkDeviceCreateInfo));
     dci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    dci.pNext = &features as *u8;
     dci.queueCreateInfoCount = 1u32;
     dci.pQueueCreateInfos = &qci;
     if !vk_ok(

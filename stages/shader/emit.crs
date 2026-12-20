@@ -6,10 +6,7 @@ fn sp_intrinsics(stage: *SpStage) -> unit {
         "target triple = \"spirv1.5-unknown-vulkan1.2\"\ndeclare i32 @llvm.spv.thread.id.i32(i32)\ndeclare i32 @llvm.spv.thread.id.in.group.i32(i32)\ndeclare void @llvm.spv.all.memory.barrier.with.group.sync()\ndeclare void @llvm.spv.group.memory.barrier.with.group.sync()\n"
     );
     if shader_checked(stage -> config) {
-        sp_text(
-            stage,
-            "@sp_status_name = private unnamed_addr constant [8 x i8] c\"-status\\00\"\n@sp_failed = internal addrspace(10) global i1 false\n"
-        );
+        sp_text(stage, "@sp_failed = internal addrspace(10) global i1 false\n");
     }
     if sp_used(stage, "shader_sqrt") {
         sp_text(stage, "declare float @llvm.sqrt.f32(float)\n");
@@ -29,11 +26,11 @@ fn sp_intrinsics(stage: *SpStage) -> unit {
         var suffix: *u8 = sp_suffix(&resource);
         sp_text(stage, "declare ");
         sp_text(stage, type);
-        sp_text(stage, " @llvm.spv.resource.handlefrombinding.");
+        sp_text(stage, " @llvm.spv.resource.handlefrombinding.mdname.");
         sp_text(stage, suffix);
         sp_text(
             stage,
-            "(i32, i32, i32, i32, ptr)\ndeclare ptr addrspace(11) @llvm.spv.resource.getpointer.p11."
+            "(i32, i32, i32, i32, metadata)\ndeclare ptr addrspace(11) @llvm.spv.resource.getpointer.p11."
         );
         sp_text(stage, suffix);
         var coord: *u8 = "i32";
@@ -169,7 +166,7 @@ fn sp_float_modes(stage: *SpStage) -> unit {
 }
 fn sp_status(stage: *SpStage) -> unit {
     var status: ShaderResource = make ShaderResource {
-        name: "",
+        name: "-status",
         kind: SHADER_BUFFER_U32,
         layout: SHADER_FIXED,
         set: stage -> config -> status_set,
@@ -196,8 +193,8 @@ fn sp_emit(stage: *SpStage) -> bool {
         }
         if shader_workgroup(resource -> kind) {
             sp_shared_init(stage, resource);
-        } else {
-            sp_resource_name(stage, resource);
+        } else if resource -> layout == SHADER_COUNTED && shader_checked(stage -> config) {
+            sp_runtime_size(stage, resource);
         }
         sp_resource_access(stage, resource, false);
         sp_resource_access(stage, resource, true);

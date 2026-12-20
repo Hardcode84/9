@@ -9,12 +9,26 @@ resource interface, LLVM installation, and output file.
 
 ## Build the shader
 
-Build the seed and select a released LLVM toolchain:
+Use `opt` and `llc` from the same LLVM build. The build must include
+the SPIR-V target and the
+[resource name metadata intrinsic](https://github.com/llvm/llvm-project/commit/2fcb2d3403190ac9353eddd23a92716e937e0739).
+LLVM 23.1.3 rejects this intrinsic. The [CI workflow](../../.github/workflows/ci.yml)
+uses LLVM revision `ae6f45ae3f3c7c07b9ac7598a3caddc35ef6d21f` for shaders.
+The host compiler can use the separate LLVM release.
+
+To build the shader tools from the [main source snapshot](../../docs/bootstrap.md#fetch-llvm),
+install CMake and Ninja. Run the following commands from the repository root.
 
 ```sh
 make all
-make fetch-llvm-release
-CRUST_LLVM=$(python3 tools/fetch_llvm.py release --locked)
+make fetch-llvm-main
+LLVM_SOURCE=$(python3 tools/fetch_llvm.py main --locked)
+CRUST_LLVM="$PWD/build/spirv-llvm"
+cmake -G Ninja -S "$LLVM_SOURCE/llvm" -B "$CRUST_LLVM" \
+  -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD=SPIRV \
+  -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF \
+  -DLLVM_INCLUDE_BENCHMARKS=OFF
+cmake --build "$CRUST_LLVM" --parallel 4 --target opt llc
 ```
 
 Install SPIRV-Tools, which provides `spirv-val` and `spirv-dis`. Select its
@@ -32,10 +46,6 @@ Vulkan descriptor bindings. The shader stage selects the LLVM emitter's `single_
 structured exits from helpers and loops. The stage runs `spirv-val --target-env vulkan1.2`
 before it replaces the output file. A failed compile preserves the previous
 file. The root can accept another device source as a fourth argument.
-
-To select a built LLVM main checkout, pass its installation directory as the
-first argument. [LLVM acquisition](../../docs/bootstrap.md#fetch-llvm)
-describes the separate release and main pins.
 
 ## Write the device program
 
@@ -240,10 +250,10 @@ subnormal behavior. NaN payloads have no preservation contract.
 
 The host must select Vulkan 1.2 or later and check the required
 [float-control properties](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceFloatControlsProperties.html).
-The emitted module also requires `shaderInt8`: LLVM emits unused byte arrays
-for resource names. Enable that feature when creating the device. Removing
-this requirement needs LLVM to delete these name values before it collects
-SPIR-V capabilities. The stage validates the complete emitted module.
+The shader stage passes buffer, image and status names as LLVM metadata.
+The SPIR-V module retains these names in `OpName` instructions.
+These resources require no `Int8` capability. The Vulkan runner leaves
+`shaderInt8` disabled.
 
 `local_size` is 1 through 128. `invocations` must be a multiple of that size,
 with at most 65535 workgroups. Dispatch at most

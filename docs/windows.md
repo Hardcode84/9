@@ -198,14 +198,16 @@ syntax or proof rules.
 
 Vulkan execution uses the shared `check-shader` target. Install a Vulkan compute driver,
 Windows SPIRV-Tools, Vulkan headers, and a MinGW-compatible Vulkan import library.
-Select a Windows LLVM build with the SPIR-V target. Check that
-`llc.exe --version` lists `spirv`; a host-only LLVM distribution is insufficient.
-The MSYS2 UCRT64 LLVM package includes this target.
+Use the [shader LLVM build](../examples/shader/README.md#build-the-shader)
+with the SPIR-V target and resource name metadata support. Check that
+`llc.exe --version` lists `spirv`. The command below uses the shader build
+directory from the tutorial.
 
 ```sh
 UCRT64_PATH=$(cygpath -m /ucrt64)
+SHADER_LLVM=$(cygpath -am build/spirv-llvm)
 make PROFILE=windows_x64 check-shader \
-  LLVM_DIRECTORY="$UCRT64_PATH" SPIRV_TOOLS="$UCRT64_PATH/bin" \
+  LLVM_DIRECTORY="$SHADER_LLVM" SPIRV_TOOLS="$UCRT64_PATH/bin" \
   VULKAN_INCLUDE="$UCRT64_PATH/include" \
   VULKAN_LIBRARY="$UCRT64_PATH/lib/libvulkan-1.dll.a" \
   WGSL_VALIDATOR="$(cygpath -m build/tools/naga.exe)"

@@ -46,16 +46,13 @@ const VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO: u32 = 15u32;
 const VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO: u32 = 1u32;
 const VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO: u32 = 5u32;
 const VK_STRUCTURE_TYPE_MEMORY_BARRIER: u32 = 46u32;
-const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2: u32 = 1000059000u32;
 const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FLOAT_CONTROLS_PROPERTIES: u32 = 1000197000u32;
 const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2: u32 = 1000059001u32;
-const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES: u32 = 51u32;
 const VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO: u32 = 30u32;
 const VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO: u32 = 18u32;
 const VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO: u32 = 16u32;
 const VK_STRUCTURE_TYPE_SUBMIT_INFO: u32 = 4u32;
 const VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET: u32 = 35u32;
-const VK_TRUE: u32 = 1u32;
 const VK_SUCCESS: i32 = 0i32;
 const VK_INCOMPLETE: i32 = 5i32;
 
@@ -346,12 +343,6 @@ record VkPhysicalDeviceFeatures {
     inheritedQueries: u32;
 }
 
-record VkPhysicalDeviceFeatures2 {
-    sType: u32;
-    pNext: *u8;
-    features: VkPhysicalDeviceFeatures;
-}
-
 record VkPhysicalDeviceFloatControlsProperties {
     sType: u32;
     pNext: *u8;
@@ -514,58 +505,6 @@ record VkPhysicalDeviceSparseProperties {
     residencyStandard3DBlockShape: u32;
     residencyAlignedMipSize: u32;
     residencyNonResidentStrict: u32;
-}
-
-record VkPhysicalDeviceVulkan12Features {
-    sType: u32;
-    pNext: *u8;
-    samplerMirrorClampToEdge: u32;
-    drawIndirectCount: u32;
-    storageBuffer8BitAccess: u32;
-    uniformAndStorageBuffer8BitAccess: u32;
-    storagePushConstant8: u32;
-    shaderBufferInt64Atomics: u32;
-    shaderSharedInt64Atomics: u32;
-    shaderFloat16: u32;
-    shaderInt8: u32;
-    descriptorIndexing: u32;
-    shaderInputAttachmentArrayDynamicIndexing: u32;
-    shaderUniformTexelBufferArrayDynamicIndexing: u32;
-    shaderStorageTexelBufferArrayDynamicIndexing: u32;
-    shaderUniformBufferArrayNonUniformIndexing: u32;
-    shaderSampledImageArrayNonUniformIndexing: u32;
-    shaderStorageBufferArrayNonUniformIndexing: u32;
-    shaderStorageImageArrayNonUniformIndexing: u32;
-    shaderInputAttachmentArrayNonUniformIndexing: u32;
-    shaderUniformTexelBufferArrayNonUniformIndexing: u32;
-    shaderStorageTexelBufferArrayNonUniformIndexing: u32;
-    descriptorBindingUniformBufferUpdateAfterBind: u32;
-    descriptorBindingSampledImageUpdateAfterBind: u32;
-    descriptorBindingStorageImageUpdateAfterBind: u32;
-    descriptorBindingStorageBufferUpdateAfterBind: u32;
-    descriptorBindingUniformTexelBufferUpdateAfterBind: u32;
-    descriptorBindingStorageTexelBufferUpdateAfterBind: u32;
-    descriptorBindingUpdateUnusedWhilePending: u32;
-    descriptorBindingPartiallyBound: u32;
-    descriptorBindingVariableDescriptorCount: u32;
-    runtimeDescriptorArray: u32;
-    samplerFilterMinmax: u32;
-    scalarBlockLayout: u32;
-    imagelessFramebuffer: u32;
-    uniformBufferStandardLayout: u32;
-    shaderSubgroupExtendedTypes: u32;
-    separateDepthStencilLayouts: u32;
-    hostQueryReset: u32;
-    timelineSemaphore: u32;
-    bufferDeviceAddress: u32;
-    bufferDeviceAddressCaptureReplay: u32;
-    bufferDeviceAddressMultiDevice: u32;
-    vulkanMemoryModel: u32;
-    vulkanMemoryModelDeviceScope: u32;
-    vulkanMemoryModelAvailabilityVisibilityChains: u32;
-    shaderOutputViewportIndex: u32;
-    shaderOutputLayer: u32;
-    subgroupBroadcastDynamicId: u32;
 }
 
 record VkPipelineLayoutCreateInfo {
@@ -781,10 +720,6 @@ extern fn vkGetImageMemoryRequirements(
     image: *u8,
     pMemoryRequirements: *VkMemoryRequirements
 ) -> unit = "vkGetImageMemoryRequirements";
-extern fn vkGetPhysicalDeviceFeatures2(
-    physicalDevice: *u8,
-    pFeatures: *VkPhysicalDeviceFeatures2
-) -> unit = "vkGetPhysicalDeviceFeatures2";
 extern fn vkGetPhysicalDeviceMemoryProperties(
     physicalDevice: *u8,
     pMemoryProperties: *VkPhysicalDeviceMemoryProperties

@@ -96,20 +96,15 @@ fn sp_resource_pointer(stage: *SpStage, resource: *ShaderResource, index: *u8) -
     }
     sp_text(stage, "  %h = call ");
     sp_text(stage, sp_handle_type(resource));
-    sp_text(stage, " @llvm.spv.resource.handlefrombinding.");
+    sp_text(stage, " @llvm.spv.resource.handlefrombinding.mdname.");
     sp_text(stage, sp_suffix(resource));
     sp_text(stage, "(i32 ");
     sp_number(stage, resource -> set);
     sp_text(stage, ", i32 ");
     sp_number(stage, resource -> binding);
-    sp_text(stage, ", i32 1, i32 0, ptr ");
-    if resource -> name[0usize] == 0u8 {
-        sp_text(stage, "@sp_status_name");
-    } else {
-        sp_text(stage, "@sp_name_");
-        sp_text(stage, resource -> name);
-    }
-    sp_text(stage, ")\n  %p = call ptr addrspace(11) @llvm.spv.resource.getpointer.p11.");
+    sp_text(stage, ", i32 1, i32 0, metadata !{!\"");
+    sp_text(stage, resource -> name);
+    sp_text(stage, "\"})\n  %p = call ptr addrspace(11) @llvm.spv.resource.getpointer.p11.");
     sp_text(stage, sp_suffix(resource));
     var coord: *u8 = ".i32";
     if resource -> kind == SHADER_IMAGE_R32F {
@@ -275,26 +270,6 @@ fn sp_shared_init(stage: *SpStage, resource: *ShaderResource) -> unit {
     sp_text(stage, " zeroinitializer, ptr addrspace(3) %p, align 4\n  %next = add i32 %index, ");
     sp_number(stage, stage -> config -> local_size);
     sp_text(stage, "\n  br label %test\nend:\n  ret void\n}\n");
-}
-
-fn sp_resource_name(stage: *SpStage, resource: *ShaderResource) -> unit {
-    if resource -> layout == SHADER_COUNTED && shader_checked(stage -> config) {
-        sp_runtime_size(stage, resource);
-    }
-    sp_text(stage, "@sp_name_");
-    sp_text(stage, resource -> name);
-    sp_text(stage, " = private unnamed_addr constant [");
-    c_buffer_number(
-        &stage -> llvm.memory.header,
-        c_length(resource -> name) as u64 + 1u64
-    );
-    sp_text(stage, " x i8] ");
-    ll_quoted(
-        &stage -> llvm.memory.header,
-        resource -> name,
-        c_length(resource -> name) + 1usize
-    );
-    sp_text(stage, "\n");
 }
 
 fn sp_runtime_size(stage: *SpStage, resource: *ShaderResource) -> unit {

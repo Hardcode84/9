@@ -42,7 +42,7 @@ jobs:
   test:
     name: ${{ matrix.os }}-${{ matrix.suite.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.suite.name == 'llvm' && 150 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -74,6 +74,8 @@ jobs:
       TEST_TARGETS: ${{ matrix.suite.targets }}
       BUILD: ${{ matrix.os == 'windows-2022' && 'build/windows' || 'build' }}
       LP_NUM_THREADS: '1'
+      LLVM_DIRECTORY: build/spirv-llvm
+      SHADER_LLVM_REVISION: ae6f45ae3f3c7c07b9ac7598a3caddc35ef6d21f
     defaults:
       run:
         shell: ${{ matrix.os == 'windows-2022' && 'msys2 {0}' || 'bash' }}
@@ -108,10 +110,9 @@ jobs:
       - name: Install Windows shader tools
         if: runner.os == 'Windows' && (matrix.suite.name == 'llvm')
         run: |
-          pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-llvm mingw-w64-ucrt-x86_64-spirv-tools mingw-w64-ucrt-x86_64-vulkan-headers mingw-w64-ucrt-x86_64-vulkan-loader mingw-w64-ucrt-x86_64-mesa
+          pacman -S --noconfirm --needed mingw-w64-clang-x86_64-cmake mingw-w64-clang-x86_64-ninja mingw-w64-clang-x86_64-lld mingw-w64-ucrt-x86_64-spirv-tools mingw-w64-ucrt-x86_64-vulkan-headers mingw-w64-ucrt-x86_64-vulkan-loader mingw-w64-ucrt-x86_64-mesa
           cargo install naga-cli --version 27.0.0 --locked --jobs 1 --root "$(cygpath -m "$RUNNER_TEMP/naga")"
           echo "WGSL_VALIDATOR=$(cygpath -m "$RUNNER_TEMP/naga/bin/naga.exe")" >> "$GITHUB_ENV"
-          echo "LLVM_DIRECTORY=$(cygpath -m /ucrt64)" >> "$GITHUB_ENV"
           echo "SPIRV_TOOLS=$(cygpath -m /ucrt64/bin)" >> "$GITHUB_ENV"
           echo "VULKAN_INCLUDE=$(cygpath -m /ucrt64/include)" >> "$GITHUB_ENV"
           echo "VULKAN_LIBRARY=$(cygpath -m /ucrt64/lib/libvulkan-1.dll.a)" >> "$GITHUB_ENV"
@@ -136,7 +137,7 @@ jobs:
       - name: Install shader tools
         if: runner.os == 'Linux' && (matrix.suite.name == 'llvm')
         run: |
-          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers spirv-tools
+          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers spirv-tools cmake ninja-build
           rustup toolchain install 1.89.0 --profile minimal
           cargo +1.89.0 install naga-cli --version 27.0.0 --locked --root "$RUNNER_TEMP/naga"
           echo "WGSL_VALIDATOR=$RUNNER_TEMP/naga/bin/naga" >> "$GITHUB_ENV"
@@ -149,7 +150,43 @@ jobs:
         run: |
           llvm_directory=$(python3 tools/fetch_llvm.py release)
           echo "CRUST_LLVM_DIRECTORY=$llvm_directory" >> "$GITHUB_ENV"
-          echo "LLVM_DIRECTORY=$llvm_directory" >> "$GITHUB_ENV"
+      - name: Restore SPIR-V tools with resource name metadata
+        if: matrix.suite.name == 'llvm'
+        id: shader-tools
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            build/spirv-llvm/bin/opt*
+            build/spirv-llvm/bin/llc*
+          key: shader-llvm-${{ matrix.os }}-${{ env.SHADER_LLVM_REVISION }}-1
+      - name: Fetch shader LLVM sources
+        if: matrix.suite.name == 'llvm' && steps.shader-tools.outputs.cache-hit != 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: llvm/llvm-project
+          ref: ${{ env.SHADER_LLVM_REVISION }}
+          persist-credentials: false
+          path: build/spirv-src
+          sparse-checkout: |
+            cmake
+            libc
+            llvm
+            third-party
+      - name: Build shader LLVM tools
+        if: matrix.suite.name == 'llvm' && steps.shader-tools.outputs.cache-hit != 'true'
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export PATH="/clang64/bin:$PATH"
+          else
+            export PATH="$CRUST_LLVM_DIRECTORY/bin:$PATH"
+          fi
+          cmake -G Ninja -S build/spirv-src/llvm -B build/spirv-llvm \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DLLVM_USE_LINKER=lld \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG" \
+            -DLLVM_TARGETS_TO_BUILD=SPIRV -DLLVM_INCLUDE_TESTS=OFF \
+            -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
+            -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_LIBXML2=OFF
+          cmake --build build/spirv-llvm --parallel 4 --target opt llc
       - name: Prepare the pinned SQLite tutorial input
         if: matrix.suite.name == 'llvm'
         run: |

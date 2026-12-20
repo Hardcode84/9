@@ -2,7 +2,9 @@
 
 # Vulkan vertex and fragment shaders
 
-Run from the Crust repository:
+Select the [shader LLVM tools](../shader/README.md#build-the-shader).
+Set `LLVM_DIRECTORY` to that build directory and `SPIRV_VAL` to the validator
+path. Run the command from the repository root.
 
 ```sh
 build/crust examples/graphics/main.crs "$LLVM_DIRECTORY" \

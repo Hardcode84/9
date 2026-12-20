@@ -3,6 +3,8 @@
 
 import struct
 
+from shader_features import check_resource_names
+
 
 def check_policy(run, compiler, root, llvm, tools, work, native, environment):
     script = root.read_text(encoding="utf-8").replace(
@@ -32,6 +34,7 @@ def check_policy(run, compiler, root, llvm, tools, work, native, environment):
     )
     run(command, env=environment)
     assembly = run([tools / "spirv-dis", output.name], cwd=output.parent).stdout
+    check_resource_names(assembly, b"values")
     assert b"sp_failed" not in assembly and b"init_scratch" not in assembly
     expected.write_bytes(struct.pack("<4f4I", 3, 4, 5, 6, 0, 0, 0, 0))
     run([native, output, expected], env=environment)

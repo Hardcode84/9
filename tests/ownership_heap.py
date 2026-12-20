@@ -63,6 +63,8 @@ def main(body):
 
 def good_cases():
     return {
+        "release-or-null": "var p:*Cell=allocate(sizeof(Cell)) as *Cell;"
+        "if p!=null(*Cell) {release(p as *u8);}",
         "disjoint-heap-fields": "var tree:Tree=tree_new();"
         "if tree.root==null(*Node) {return 0i32;}"
         "{var left:mut i64=mut tree.root.value;"
@@ -91,6 +93,13 @@ def good_cases():
 def bad_cases():
     borrowed = START + "var view:read Cell=cell_view(read owner);"
     return {
+        "move-after-release-or-null": (
+            main(
+                "var p:*Cell=allocate(sizeof(Cell)) as *Cell;"
+                "if p!=null(*Cell) {release(p as *u8);}var q:*Cell=move p;"
+            ),
+            "has been moved",
+        ),
         "overlapping-heap-field": (
             main(
                 "var tree:Tree=tree_new();if tree.root==null(*Node) {return 0i32;}"

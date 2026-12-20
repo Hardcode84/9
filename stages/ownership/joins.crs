@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn os_join_loans(
+    check: mut OsCheck,
+    target: mut OsState,
+    left: read OsState,
+    right: read OsState
+) -> unit access(edit, OsLifetime) {
+    var loan: OsLender = os_first_loan(read check);
+    while os_scan_has_loan(read loan) && !os_forward_failed(read check) {
+        var flags: u32 = os_state_loan(read left, read loan) | os_state_loan(
+            read right,
+            read loan
+        );
+        if flags != os_state_loan(read target, read loan) {
+            os_write_loan(mut check, mut target, read loan, flags);
+        }
+        os_next_loan(mut loan);
+    }
+}
+
+fn os_join_slots(
+    check: mut OsCheck,
+    target: mut OsState,
+    left: read OsState,
+    right: read OsState,
+    slots: mut OsSlots,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    while os_scan_more(read slots) && !os_forward_failed(read check) {
+        os_join_slot(mut check, mut target, read left, read right, read slots, read location);
+        os_scan_advance(mut slots);
+    }
+}
+
+fn os_join_slot(
+    check: mut OsCheck,
+    target: mut OsState,
+    left: read OsState,
+    right: read OsState,
+    slots: read OsSlots,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    var a: OsHeld = os_state_bound(read left, read slots);
+    var b: OsHeld = os_state_bound(read right, read slots);
+    var absent_left: bool = os_slot_absent(mut check, read left, read slots, read location);
+    var absent_right: bool = os_slot_absent(mut check, read right, read slots, read location);
+    if absent_left {
+        os_select_binding(mut check, mut target, read slots, read b);
+        return;
+    }
+    if absent_right || os_same_binding(read a, read b) {
+        os_select_binding(mut check, mut target, read slots, read a);
+        return;
+    }
+    if !os_scan_present(read a) {
+        os_join_absent(
+            mut check,
+            mut target,
+            read right,
+            read slots,
+            read b,
+            read a,
+            read location
+        );
+        return;
+    }
+    if !os_scan_present(read b) {
+        os_join_absent(
+            mut check,
+            mut target,
+            read left,
+            read slots,
+            read a,
+            read b,
+            read location
+        );
+        return;
+    }
+    os_merge_values(mut check, mut target, read slots, read a, read b, read location);
+}
+
+fn os_select_binding(
+    check: mut OsCheck,
+    target: mut OsState,
+    slots: read OsSlots,
+    selected: read OsHeld
+) -> unit access(edit, OsLifetime) {
+    // Equal arms can still differ from the binding before the split.
+    var before: OsHeld = os_state_bound(read target, read slots);
+    if !os_same_binding(read before, read selected) {
+        os_write_binding(mut check, mut target, read slots, read selected);
+    }
+}
+
+fn os_join_absent(
+    check: mut OsCheck,
+    target: mut OsState,
+    branch: read OsState,
+    slots: read OsSlots,
+    live: read OsHeld,
+    missing: read OsHeld,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    if os_scan_owns(read slots) && !os_missing_owner(read branch, read live) {
+        os_consumption_error(mut check, read location);
+        return;
+    }
+    os_write_binding(mut check, mut target, read slots, read missing);
+}
+
+fn os_missing_owner(branch: read OsState, live: read OsHeld) -> bool access(read, OsLifetime) {
+    if os_held_native(read live) && os_held_presence(read live) == OS_ABSENT {
+        return true;
+    }
+    return os_scan_pointer(read live) && (os_held_flags(read branch, read live) & OS_ABSENT) != 0u32;
+}

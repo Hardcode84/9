@@ -726,17 +726,6 @@ fn os_loan_storage(
     return slot;
 }
 
-fn os_join_loans(check: *OsCheck, target: *OsState, left: *OsState, right: *OsState) -> unit {
-    var loan: *OsLoan = (*check).loans;
-    while loan != null(*OsLoan) && !os_failed(check) {
-        var flags: u32 = os_loan_flags(left, loan) | os_loan_flags(right, loan);
-        if flags != os_loan_flags(target, loan) {
-            os_set(check, target, loan as *u8, null(*OsValue), flags);
-        }
-        loan = (*loan).next;
-    }
-}
-
 fn os_domain_loan_conflict(
     check: *OsCheck,
     state: *OsState,

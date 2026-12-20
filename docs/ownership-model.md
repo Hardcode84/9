@@ -473,9 +473,15 @@ If the `else` arm is absent, the false path ends loans at the boundary
 after the `if`. The [bootstrap](../stages/conditional/README.md#bootstrap-the-compiler)
 checks which paths to join and when to apply condition facts.
 
-Continuing branches must agree on owner consumption and loan origins. Scalar
-initialization uses intersection. No drop flags reconcile different owner
-states. Initialize or consume owners explicitly in both branches.
+The [join](../stages/ownership/joins.crs) keeps a loan active if it is active
+on either continuing path. A scalar must be initialized on both paths before
+use. Continuing branches must agree on owner consumption and loan origins.
+Initialize or consume owners explicitly in both branches. The compiler
+adds no drop flags.
+
+An acquisition can fail on one path. If that path proves that a native
+handle or heap allocation is absent, the other path can release the owner.
+The binding is then unavailable after the join.
 
 The checker checks a loop condition and body from their local type state.
 The condition executes before each iteration and can call checked functions.

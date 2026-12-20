@@ -242,7 +242,7 @@ fn escape_regions(storage:read IrStorage)->IrRegions access(reclaim,IrGraph){
     emit("downgrade", diagnostic=b"conflicting stage source options")
 
     # A proof failure in any checked analysis must stop the rebuild.
-    for name in ("live_checked", "live_end", "branches", "conditions"):
+    for name in ("live_checked", "live_end", "branches", "conditions", "joins"):
         source = work / f"stages/ownership/{name}.crs"
         original = source.read_text()
         source.write_text(original + CONFLICT.replace("fn main(", "fn bad_loan("))

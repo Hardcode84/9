@@ -44,6 +44,10 @@ while i<1i32 {
 
 
 def good_cases():
+    yield "join-dropped-view", (
+        "var x:i64=65i64;var view:View=make View{value:mut x};"
+        "if argc>0i32 {drop view;}else{drop view;}x=66i64;observe(read x);"
+    ), b"B"
     yield "wide-loop", wide_loans() + WIDE_LOOP + "a64=66i64;a63=67i64;", b"A"
     yield "scalar", "var x:i64=1i64;var r:read i64=read x;var y:i64=r;x=2i64;if x+y!=3i64 {trap;}", b""
     yield "unused", "var x:i64=1i64;var r:mut i64=mut x;x=2i64;", b""
@@ -78,6 +82,12 @@ def good_cases():
 
 
 def bad_cases():
+    for arm, split in (("left", "{drop r;}else{}"), ("right", "{}else{drop r;}")):
+        yield f"join-drop-{arm}", (
+            "var x:i64=65i64;var r:read i64=read x;if argc>0i32 "
+            + split
+            + "x=66i64;observe(read r);"
+        ), "active payload loan"
     for index in (63, 64):
         yield f"wide-loop-{index}", wide_loans() + f"a{index}=66i64;" + WIDE_LOOP, "active"
     yield "later-read", "var x:i64=1i64;var r:read i64=read x;x=2i64;observe(read r);", "active"

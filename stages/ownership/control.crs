@@ -109,16 +109,7 @@ fn os_join(
     right: *OsState,
     location: *CrustLoc
 ) -> unit {
-    os_join_loans(check, target, left, right);
-    var scope: *OsScope = (*target).scope;
-    while scope != null(*OsScope) && !os_failed(check) {
-        var slot: *OsSlot = (*scope).locals;
-        while slot != null(*OsSlot) && !os_failed(check) {
-            os_join_slot(check, target, left, right, slot, location);
-            slot = (*slot).next;
-        }
-        scope = (*scope).parent;
-    }
+    os_join_locals(check, target, left, right, location);
     var object: *OsObject = (*check).objects;
     while object != null(*OsObject) && !os_failed(check) {
         if !os_shared_object(target, left, right, object) {
@@ -141,11 +132,7 @@ fn os_join(
         os_join_construction(check, left, right, object, a, b, location);
         os_join_owner(check, target, left, right, object, location);
         os_mark(check, target, object, a & b);
-        var field: *OsSlot = os_fields(target, object);
-        while field != null(*OsSlot) && !os_failed(check) {
-            os_join_slot(check, target, left, right, field, location);
-            field = (*field).next;
-        }
+        os_join_fields(check, target, left, right, object, location);
         object = (*object).next;
     }
 }
@@ -277,71 +264,6 @@ fn os_join_construction(
             "continuing paths must agree on construction and stable storage"
         );
     }
-}
-
-fn os_join_slot(
-    check: *OsCheck,
-    target: *OsState,
-    left: *OsState,
-    right: *OsState,
-    slot: *OsSlot,
-    location: *CrustLoc
-) -> unit {
-    var a: *OsValue = os_bound(left, slot);
-    var b: *OsValue = os_bound(right, slot);
-    if (*slot).object != null(*OsObject) {
-        if os_absent_storage(check, left, (*slot).object, location) {
-            a = b;
-        }
-        if os_absent_storage(check, right, (*slot).object, location) {
-            b = a;
-        }
-    }
-    if a == b {
-        // Equal branches can still differ from the incoming binding.
-        if os_bound(target, slot) != a {
-            os_set(check, target, slot as *u8, a, 0u32);
-        }
-        return;
-    }
-    if a == null(*OsValue) || b == null(*OsValue) {
-        os_join_absent(check, target, left, right, slot, a, b, location);
-        return;
-    }
-    os_join_value(check, target, left, right, slot, a, b, location);
-}
-
-fn os_join_absent(
-    check: *OsCheck,
-    target: *OsState,
-    left: *OsState,
-    right: *OsState,
-    slot: *OsSlot,
-    a: *OsValue,
-    b: *OsValue,
-    location: *CrustLoc
-) -> unit {
-    var live: *OsValue = a;
-    var branch: *OsState = left;
-    if live == null(*OsValue) {
-        live = b;
-        branch = right;
-    }
-    if live != null(*OsValue) && (*live).native != null(*OsFieldBinding) && (*live).presence == OS_ABSENT {
-        os_set(check, target, slot as *u8, null(*OsValue), 0u32);
-        return;
-    }
-    if (*slot).owns && live != null(*OsValue) && (*live).pointer && (*live).object != null(
-        *OsObject
-    ) && (os_flags(branch, (*live).object) & OS_ABSENT) != 0u32 {
-        os_set(check, target, slot as *u8, null(*OsValue), 0u32);
-        return;
-    }
-    if (*slot).owns {
-        os_error(check, location, "continuing paths must agree on owner consumption");
-        return;
-    }
-    os_set(check, target, slot as *u8, null(*OsValue), 0u32);
 }
 
 fn os_return(check: *OsCheck, state: *OsState, statement: *CrustStmt) -> unit {

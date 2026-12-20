@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Each input state is a snapshot. Only the target receives new facts.
+fn os_join_locals(
+    check: *OsCheck,
+    target: *OsState,
+    left: *OsState,
+    right: *OsState,
+    location: *CrustLoc
+) -> unit {
+    domain OsLifetime {
+        edit OsLifetime {
+            os_join_loans(mut(*check), mut(*target), read(*left), read(*right));
+            var slots: OsSlots = os_state_locals(read(*target));
+            os_join_slots(
+                mut(*check),
+                mut(*target),
+                read(*left),
+                read(*right),
+                mut slots,
+                read(*location)
+            );
+        }
+    }
+}
+
+fn os_join_fields(
+    check: *OsCheck,
+    target: *OsState,
+    left: *OsState,
+    right: *OsState,
+    object: *OsObject,
+    location: *CrustLoc
+) -> unit {
+    domain OsLifetime {
+        edit OsLifetime {
+            var slots: OsSlots = make OsSlots {
+                scope: null(*OsScope),
+                slot: os_fields(target, object)
+            };
+            os_join_slots(
+                mut(*check),
+                mut(*target),
+                read(*left),
+                read(*right),
+                mut slots,
+                read(*location)
+            );
+        }
+    }
+}
+
+fn os_first_loan(check: read OsCheck) -> OsLender access(read, OsLifetime) {
+    return make OsLender {
+        loan: check.loans
+    };
+}
+fn os_next_loan(lender: mut OsLender) -> unit access(read, OsLifetime) {
+    lender.loan = os_scan_lender(read lender) -> next;
+}
+fn os_state_loan(state: read OsState, lender: read OsLender) -> u32 access(read, OsLifetime) {
+    return os_loan_flags(&state, os_scan_lender(read lender));
+}
+fn os_write_loan(check: mut OsCheck, state: mut OsState, lender: read OsLender, flags: u32) -> unit access(
+    edit,
+    OsLifetime
+) {
+    os_set(
+        &check,
+        &state,
+        os_scan_lender(read lender) as *u8,
+        null(*OsValue),
+        flags
+    );
+}
+
+fn os_slot_absent(
+    check: mut OsCheck,
+    state: read OsState,
+    slots: read OsSlots,
+    location: read CrustLoc
+) -> bool access(read, OsLifetime) {
+    var object: *OsObject = os_scan_slot(read slots) -> object;
+    return object != null(*OsObject) && os_absent_storage(&check, &state, object, &location);
+}
+fn os_same_binding(a: read OsHeld, b: read OsHeld) -> bool access(read, OsLifetime) {
+    return a.value == b.value;
+}
+fn os_held_native(held: read OsHeld) -> bool access(read, OsLifetime) {
+    return os_scan_value(read held) -> native != null(*OsFieldBinding);
+}
+fn os_held_presence(held: read OsHeld) -> u32 access(read, OsLifetime) {
+    return os_scan_value(read held) -> presence;
+}
+fn os_held_flags(state: read OsState, held: read OsHeld) -> u32 access(read, OsLifetime) {
+    var object: *OsObject = os_scan_value(read held) -> object;
+    if object == null(*OsObject) {
+        return 0u32;
+    }
+    return os_flags(&state, object);
+}
+fn os_write_binding(
+    check: mut OsCheck,
+    target: mut OsState,
+    slots: read OsSlots,
+    held: read OsHeld
+) -> unit access(edit, OsLifetime) {
+    os_set(&check, &target, os_scan_slot(read slots) as *u8, held.value, 0u32);
+}
+fn os_consumption_error(check: mut OsCheck, location: read CrustLoc) -> unit {
+    os_error(&check, &location, "continuing paths must agree on owner consumption");
+}
+fn os_merge_values(
+    check: mut OsCheck,
+    target: mut OsState,
+    slots: read OsSlots,
+    a: read OsHeld,
+    b: read OsHeld,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    os_join_value(
+        &check,
+        &target,
+        os_scan_slot(read slots),
+        os_scan_value(read a),
+        os_scan_value(read b),
+        &location
+    );
+}

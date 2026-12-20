@@ -31,6 +31,10 @@ def rejects(provider):
             body("var p:i32=acquire_fd(1i32);close_fd(move p);"),
             "successful acquisition",
         ),
+        "use-after-failure-or-close": (
+            body("var p:i32=acquire_fd(1i32);if p==-1i32 {}else{close_fd(move p);}query_fd(p);"),
+            "has been moved",
+        ),
         "copy-close": (body(start + "close_fd(f.handle);"), "explicit move"),
         "double-close": (
             body(start + "close_fd(move f.handle);close_fd(move f.handle);"),

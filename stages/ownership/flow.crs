@@ -3,8 +3,6 @@
 fn os_join_value(
     check: *OsCheck,
     target: *OsState,
-    left: *OsState,
-    right: *OsState,
     slot: *OsSlot,
     a: *OsValue,
     b: *OsValue,

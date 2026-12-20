@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The state and arena remain live throughout both passes. Only facts and stamps change.
+// The arena keeps loans, slots, and values live during expiration and joins.
 domain OsLifetime(OsScan, OsSlots, OsHeld, OsLender, OsPayload, OsAlternatives);
 record OsScan {
     check: *OsCheck;
@@ -65,8 +65,11 @@ fn os_scan_seek(slots: *OsSlots) -> unit {
     }
 }
 fn os_scan_locals(scan: read OsScan) -> OsSlots access(read, OsLifetime) {
+    return os_state_locals(read(*scan.state));
+}
+fn os_state_locals(state: read OsState) -> OsSlots access(read, OsLifetime) {
     var slots: OsSlots = make OsSlots {
-        scope: scan.state -> scope,
+        scope: state.scope,
         slot: null(*OsSlot)
     };
     os_scan_seek(&slots);
@@ -98,8 +101,11 @@ fn os_scan_slot(slots: read OsSlots) -> *OsSlot access(read, OsLifetime) {
     return slots.slot;
 }
 fn os_scan_bound(scan: read OsScan, slots: read OsSlots) -> OsHeld access(read, OsLifetime) {
+    return os_state_bound(read(*scan.state), read slots);
+}
+fn os_state_bound(state: read OsState, slots: read OsSlots) -> OsHeld access(read, OsLifetime) {
     return make OsHeld {
-        value: os_bound(scan.state, os_scan_slot(read slots))
+        value: os_bound(&state, os_scan_slot(read slots))
     };
 }
 fn os_scan_arg(slots: read OsSlots) -> bool access(read, OsLifetime) {
@@ -162,45 +168,38 @@ fn os_scan_has_loan(lender: read OsLender) -> bool access(read, OsLifetime) {
 fn os_scan_loan_marked(scan: read OsScan, lender: read OsLender) -> bool access(read, OsLifetime) {
     return lender.loan != null(*OsLoan) && lender.loan -> live_stamp == scan.check -> liveness -> stamp;
 }
-fn os_scan_mark_loan(scan: mut OsScan, lender: read OsLender) -> bool access(edit, OsLifetime) {
+// The cursor must refer to a loan.
+fn os_scan_lender(lender: read OsLender) -> *OsLoan access(read, OsLifetime) {
     if lender.loan == null(*OsLoan) {
         trap;
     }
+    return lender.loan;
+}
+fn os_scan_mark_loan(scan: mut OsScan, lender: read OsLender) -> bool access(edit, OsLifetime) {
+    var loan: *OsLoan = os_scan_lender(read lender);
     if !os_enter(scan.check, &scan.check -> function -> declaration -> loc) {
         return false;
     }
-    lender.loan -> live_stamp = scan.check -> liveness -> stamp;
+    loan -> live_stamp = scan.check -> liveness -> stamp;
     return true;
 }
 fn os_scan_parent(lender: read OsLender) -> OsLender access(read, OsLifetime) {
-    if lender.loan == null(*OsLoan) {
-        trap;
-    }
     return make OsLender {
-        loan: lender.loan -> parent
+        loan: os_scan_lender(read lender) -> parent
     };
 }
 fn os_scan_via(lender: read OsLender) -> OsLender access(read, OsLifetime) {
-    if lender.loan == null(*OsLoan) {
-        trap;
-    }
     return make OsLender {
-        loan: lender.loan -> via
+        loan: os_scan_lender(read lender) -> via
     };
 }
 fn os_scan_storage(lender: read OsLender) -> OsPayload access(read, OsLifetime) {
-    if lender.loan == null(*OsLoan) {
-        trap;
-    }
     return make OsPayload {
-        object: lender.loan -> object
+        object: os_scan_lender(read lender) -> object
     };
 }
 fn os_scan_choices(lender: read OsLender) -> OsAlternatives access(read, OsLifetime) {
-    if lender.loan == null(*OsLoan) {
-        trap;
-    }
-    var selection: *OsSelection = lender.loan -> selection;
+    var selection: *OsSelection = os_scan_lender(read lender) -> selection;
     var first: *OsChoice = null(*OsChoice);
     if selection != null(*OsSelection) {
         first = selection -> sources;

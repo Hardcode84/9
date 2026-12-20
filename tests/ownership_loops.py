@@ -138,6 +138,14 @@ def bad_cases():
             ),
             "active payload loan",
         ),
+        "break-restores-active-loan": (
+            HELPERS
+            + main_body(
+                "var x:i64=0i64;var loan:read i64=read x;while true {"
+                "if argc>0i32 {drop loan;break;} else {break;}}x=7i64;var later:i64=loan;"
+            ),
+            "active payload loan",
+        ),
         "break-borrow-disagreement": (
             HELPERS
             + main_body(

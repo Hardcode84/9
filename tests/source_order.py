@@ -94,13 +94,10 @@ class Suite:
         self.ldflags = shlex.split(arguments.ldflags)
         self.checks = 0
         self.native = self.work / "native.plugin"
-        self.backend = self.work / "copied libraries" / "ordinary output.plugin"
-        self.backend.parent.mkdir(exist_ok=True)
-        shutil.copyfile(self.build / "crust-c-library.so", self.backend)
 
-    def command(self, command, expected=0, stdout=subprocess.PIPE, **options):
+    def command(self, command, expected=0, stdout=subprocess.PIPE, timeout=60, **options):
         result = RUNTIME.checked_command(
-            command, expected=expected, timeout=60, stdout=stdout, text_output=True, **options
+            command, expected=expected, timeout=timeout, stdout=stdout, text_output=True, **options
         )
         self.checks += 1
         return result
@@ -744,9 +741,12 @@ def check_foreign_errors(suite):
 
 
 def check_target(suite):
+    backend = suite.work / "copied libraries" / "ordinary output.plugin"
+    backend.parent.mkdir(exist_ok=True)
+    shutil.copyfile(suite.build / "crust-c-library.so", backend)
     target = ROOT / "examples/intrusive/raw.crs"
     response = suite.work / "intrusive.rsp"
-    code = compilation_root(suite.build, target, suite.backend, allocator_checks=True)
+    code = compilation_root(suite.build, target, backend, allocator_checks=True)
     result = suite.root("intrusive-stage", code, ["--emit", "--symbols", response])
     c_path = suite.write("intrusive.c", result.stdout)
     reference = suite.work / "reference.rsp"
@@ -754,7 +754,7 @@ def check_target(suite):
     assert result.stdout == prepared.stdout and response.read_bytes() == reference.read_bytes()
     prefix = (
         f'host_source(run,{string(api_path(suite.build, "crust0_stage.crs"))});\n'
-        f'host_import(run,host_open(run,{string(suite.backend)}),{string(ROOT / "stages/c/api.crs")});\n'
+        f'host_import(run,host_open(run,{string(backend)}),{string(ROOT / "stages/c/api.crs")});\n'
         f'host_source(run,{string(ROOT / "stages/c/build.crs")});\n'
         f"var captured:*CrustSource=host_input(run,{string(target)},1u64);\n"
     )
@@ -812,14 +812,14 @@ def check_target(suite):
     needed = suite.command(
         ["objdump", "-p", executable] if WINDOWS else ["readelf", "-dW", executable]
     ).stdout
-    assert b"libffi" not in needed and suite.backend.name.encode() not in needed
+    assert b"libffi" not in needed and backend.name.encode() not in needed
     later = suite.write(
         "forward-target.crs",
         "fn main(argc:i32,argv:**u8)->i32{return later();}\nfn later()->i32{return 0i32;}\n",
     )
     suite.root(
         "target-forward",
-        compilation_root(suite.build, later, suite.backend),
+        compilation_root(suite.build, later, backend),
         ["--emit", "--symbols", suite.work / "forward.symbols"],
     )
     bad = suite.write(
@@ -827,16 +827,16 @@ def check_target(suite):
     )
     result = suite.root(
         "target-separate-names",
-        compilation_root(suite.build, bad, suite.backend),
+        compilation_root(suite.build, bad, backend),
         ["--emit", "--symbols", suite.work / "bad.symbols"],
         expected=1,
         diagnostic=b"unknown name 'host_source'",
     )
     assert bad.as_posix().encode() + b":1:" in result.stderr, result.stderr
-    check_backend_reuse(suite)
+    check_backend_reuse(suite, backend)
 
 
-def check_backend_reuse(suite):
+def check_backend_reuse(suite, backend):
     extra_text = """record Extra { value: i32; }
 const extra_value: i32 = 42i32;
 const extra_callback: fn(*Extra) -> i32 = helper;
@@ -912,7 +912,7 @@ fn build(request:*CrustBuild)->i32 {
 }
 """
     target_path = suite.write("retained-target.crs", target)
-    program = compilation_root(suite.build, target_path, suite.backend)
+    program = compilation_root(suite.build, target_path, backend)
     program = program.replace(
         "var target_context:CrustContext = uninit;",
         body + "\nvar target_context:CrustContext = uninit;",
@@ -969,7 +969,8 @@ def check_examples(suite):
 
     def compile_example(name, arguments=(), root_file="main.crs"):
         path = package / "examples" / name / root_file
-        result = suite.command([suite.runner, path, *arguments], cwd=elsewhere)
+        # A fresh package must bootstrap the stages before it can compile the example.
+        result = suite.command([suite.runner, path, *arguments], cwd=elsewhere, timeout=240)
         assert not result.stdout and not result.stderr, (name, result)
         return path
 
@@ -1081,7 +1082,7 @@ def main():
     )
     parser.add_argument(
         "--group",
-        choices=("all", "root", "runtime", "readers", "foreign", "target", "examples"),
+        choices=("all", "stage", "root", "runtime", "readers", "foreign", "target", "examples"),
         default="all",
     )
     arguments = parser.parse_args()
@@ -1095,7 +1096,7 @@ def main():
         ("target", check_target),
         ("examples", check_examples),
     ):
-        if arguments.group in ("all", name):
+        if arguments.group in ("all", name) or (arguments.group == "stage" and name != "examples"):
             function(suite)
             print(f"source order: {name} passed", flush=True)
     print(f"source order: {suite.checks} process checks passed")

@@ -110,7 +110,11 @@ jobs:
       - name: Install Windows shader tools
         if: runner.os == 'Windows' && (matrix.suite.name == 'llvm')
         run: |
-          pacman -S --noconfirm --needed mingw-w64-clang-x86_64-cmake mingw-w64-clang-x86_64-ninja mingw-w64-clang-x86_64-lld mingw-w64-ucrt-x86_64-spirv-tools mingw-w64-ucrt-x86_64-vulkan-headers mingw-w64-ucrt-x86_64-vulkan-loader mingw-w64-ucrt-x86_64-mesa
+          pacman -S --noconfirm --needed \
+            mingw-w64-clang-x86_64-cmake mingw-w64-clang-x86_64-ninja \
+            mingw-w64-clang-x86_64-lld mingw-w64-clang-x86_64-python \
+            mingw-w64-ucrt-x86_64-spirv-tools mingw-w64-ucrt-x86_64-vulkan-headers \
+            mingw-w64-ucrt-x86_64-vulkan-loader mingw-w64-ucrt-x86_64-mesa
           cargo install naga-cli --version 27.0.0 --locked --jobs 1 --root "$(cygpath -m "$RUNNER_TEMP/naga")"
           echo "WGSL_VALIDATOR=$(cygpath -m "$RUNNER_TEMP/naga/bin/naga.exe")" >> "$GITHUB_ENV"
           echo "SPIRV_TOOLS=$(cygpath -m /ucrt64/bin)" >> "$GITHUB_ENV"
@@ -174,9 +178,13 @@ jobs:
             third-party
       - name: Build shader LLVM tools
         if: matrix.suite.name == 'llvm' && steps.shader-tools.outputs.cache-hit != 'true'
+        # Select the compiler and its header and library prefixes before MSYS2 starts.
+        env:
+          MSYSTEM: CLANG64
+          MSYS2_PATH_TYPE: minimal
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then
-            export PATH="/clang64/bin:$PATH"
+            test "$MINGW_PREFIX" = /clang64
           else
             export PATH="$CRUST_LLVM_DIRECTORY/bin:$PATH"
           fi

@@ -56,6 +56,7 @@ def build_driver(suite):
         libraries,
     )
     if WINDOWS:
+        driver = driver.with_suffix(".exe")
         # Windows can attach compatibility images on the first launch. Receipts
         # below require the same loaded-image set in both independent processes.
         suite.command([driver], expected=2)
@@ -425,7 +426,7 @@ def check_tampering(suite, driver, args, receipt):
     wrong_trust[5] = "trusted"
     result = suite.command(wrong_trust, expected=1)
     assert b"root trust receipt differs" in result.stderr, result.stderr
-    changed = suite.work / "changed-checker"
+    changed = driver.with_stem("changed-checker")
     shutil.copy2(driver, changed)
     with changed.open("ab") as stream:
         stream.write(b"different checker image")

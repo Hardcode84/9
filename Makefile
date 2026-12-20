@@ -352,7 +352,7 @@ check-resource-alloc: all test-tools
 check-examples: all test-tools
 	python3 tests/source_order.py --build $(BUILD) --cc '$(CC)' --cflags='$(CFLAGS)' --ldflags='$(LDFLAGS)' --group examples
 
-check-modules: all test-tools
+check-modules: check-examples
 	python3 tests/modules.py --build $(BUILD) --cc '$(CC)' --cflags='$(CFLAGS)' --ldflags='$(LDFLAGS)'
 
 check-asm: all test-tools $(BUILD)/crust0$(EXE)
@@ -401,8 +401,8 @@ $(BUILD)/ownership-cost$(EXE): benchmarks/ownership/driver-package.crs $(BUILD)/
 ownership-benchmark-config:
 	@printf '%s\n' 'CC=$(CC) CFLAGS=$(CFLAGS) LDFLAGS=$(LDFLAGS) AMALGAMATION=$(AMALGAMATION)'
 
-check-stage: all test-tools
-	python3 tests/source_order.py --build $(BUILD) --cc '$(CC)' --cflags='$(CFLAGS)' --ldflags='$(LDFLAGS)'
+check-stage: check-examples $(BUILD)/crust0$(EXE)
+	python3 tests/source_order.py --build $(BUILD) --cc '$(CC)' --cflags='$(CFLAGS)' --ldflags='$(LDFLAGS)' --group stage
 	python3 tests/abi.py --build $(BUILD) --cc '$(CC)' --cflags='$(CFLAGS)' --ldflags='$(LDFLAGS)' --amalgamation $(AMALGAMATION)
 
 .PHONY: check-llvm

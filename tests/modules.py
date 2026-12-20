@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from host import WINDOWS, failed_output
-from source_order import ROOT, Suite, check_examples, string
+from source_order import ROOT, Suite, string
 
 
 def check_bindings(suite):
@@ -178,7 +178,6 @@ def main():
     suite = Suite(parser.parse_args())
     suite.work = suite.build / "module-tests"
     suite.work.mkdir(exist_ok=True)
-    check_examples(suite)
     check_bindings(suite)
     check_exports(suite)
     check_allocations(suite)

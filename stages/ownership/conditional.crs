@@ -16,12 +16,19 @@ fn os_tag_slot(check: *OsCheck, slot: *OsSlot) -> bool {
     ) != null(*RsGuard);
 }
 
-fn os_check_tag_write(check: *OsCheck, slot: *OsSlot, loc: *CrustLoc) -> bool {
-    if slot != null(*OsSlot) && rs_overlap(
+fn os_storage_slot(check: *OsCheck, slot: *OsSlot) -> bool {
+    if slot == null(*OsSlot) || (*(*(*check).stage).resources).shapes.count == 0usize {
+        return false;
+    }
+    return rs_storage_field(os_shape(check, (*slot).object), (*slot).name) || rs_overlap(
         (*(*check).stage).resources,
         (*(*slot).syntax).name
-    ) {
-        os_error(check, loc, "union storage cannot escape its tag");
+    );
+}
+
+fn os_check_tag_write(check: *OsCheck, slot: *OsSlot, loc: *CrustLoc) -> bool {
+    if os_storage_slot(check, slot) {
+        os_error(check, loc, "conditional storage cannot escape its tag");
         return false;
     }
     if os_tag_slot(check, slot) {
@@ -59,19 +66,26 @@ fn os_guard_access(
     name: *CrustName,
     loc: *CrustLoc
 ) -> bool {
+    var stage: *RsStage = (*(*check).stage).resources;
+    if (*stage).shapes.count == 0usize {
+        return true;
+    }
     var object: *OsObject = (*base).object;
-    var shape: *RsShape = os_shape(check, object);
-    var guard: *RsGuard = rs_guard(shape, name, null(*CrustName));
-    if shape != null(*RsShape) && (*shape).overlap {
-        var slot: *OsSlot = (*base).place;
-        if slot != null(*OsSlot) {
-            object = (*slot).object;
-            guard = rs_guard(os_shape(check, object), (*slot).name, name);
-        }
+    var guard: *RsGuard = rs_guard(os_shape(check, object), name, null(*CrustName));
+    var storage: *OsSlot = (*base).place;
+    if storage != null(*OsSlot) && rs_storage_field(
+        os_shape(check, (*storage).object),
+        (*storage).name
+    ) {
+        object = (*storage).object;
+        guard = rs_guard(os_shape(check, object), (*storage).name, name);
         if guard == null(*RsGuard) {
-            os_error(check, loc, "bare union has no proven active member");
+            os_error(check, loc, "conditional storage member has no tag condition");
             return false;
         }
+    } else if rs_overlap(stage, (*(*object).syntax).name) {
+        os_error(check, loc, "bare union has no proven active member");
+        return false;
     }
     if guard == null(*RsGuard) {
         return true;
@@ -100,7 +114,7 @@ fn os_conditional_make(
     }
     var shape: *RsShape = os_shape(check, object);
     var stage: *RsStage = (*(*check).stage).resources;
-    if shape == null(*RsShape) {
+    if shape == null(*RsShape) && !rs_storage_initializer(stage, expr) {
         return;
     }
     var slot: *OsSlot = os_fields(state, object);
@@ -130,15 +144,33 @@ fn os_inside_conditional(check: *OsCheck, object: *OsObject) -> bool {
     return false;
 }
 
+fn os_conditional_payload(check: *OsCheck, slot: *OsSlot, operand: *CrustExpr) -> bool {
+    var object: *OsObject = (*slot).object;
+    if rs_guard(os_shape(check, object), (*slot).name, null(*CrustName)) != null(*RsGuard) {
+        return true;
+    }
+    var parent: *RsShape = os_shape(check, (*object).parent);
+    if parent == null(*RsShape) {
+        return false;
+    }
+    operand = rs_ungroup(operand);
+    if (*operand).kind != CRUST_E_FIELD {
+        return false;
+    }
+    var base: *CrustExpr = rs_ungroup((*operand).left);
+    return (*base).kind == CRUST_E_FIELD && rs_guard(
+        parent,
+        (*base).field_name,
+        (*slot).name
+    ) != null(*RsGuard);
+}
+
 fn os_take_owner(check: *OsCheck, state: *OsState, operand: *CrustExpr, slot: *OsSlot) -> *OsSlot {
     var stage: *RsStage = (*(*check).stage).resources;
     if (*stage).shapes.count == 0usize || (*slot).object == null(*OsObject) {
         return null(*OsSlot);
     }
-    var shape: *RsShape = os_shape(check, (*slot).object);
-    if shape == null(*RsShape) || (
-        !(*shape).overlap && rs_guard(shape, (*slot).name, null(*CrustName)) == null(*RsGuard)
-    ) {
+    if !os_conditional_payload(check, slot, operand) {
         if (*slot).owns && os_inside_conditional(check, (*slot).object) {
             os_error(
                 check,

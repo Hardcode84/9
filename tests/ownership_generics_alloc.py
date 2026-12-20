@@ -21,7 +21,7 @@ def main():
     parser.add_argument("--amalgamation", type=int, choices=(0, 1), default=1)
     args = parser.parse_args()
     args.build = args.build.resolve()
-    stage_sources = sources(args.build, "union/ownership/package.crs")
+    stage_sources = sources(args.build, "union/ownership/sources.crs")
     environment = sanitizer_environment()
 
     def run(command):

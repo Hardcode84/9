@@ -193,3 +193,35 @@ fn rs_ungroup(expr: *CrustExpr) -> *CrustExpr {
     }
     return expr;
 }
+
+fn rs_shape(stage: *RsStage, name: *CrustName) -> *RsShape {
+    if (*stage).shapes.count == 0usize || name == null(*CrustName) {
+        return null(*RsShape);
+    }
+    return crust_map_get(&(*stage).shapes, name as usize) as *RsShape;
+}
+
+fn rs_record_layout(stage: *RsStage, name: *CrustName) -> *RsRecordLayout {
+    var shape: *RsShape = rs_shape(stage, name);
+    if shape == null(*RsShape) {
+        return null(*RsRecordLayout);
+    }
+    return (*shape).layout;
+}
+
+fn rs_overlap(stage: *RsStage, name: *CrustName) -> bool {
+    var layout: *RsRecordLayout = rs_record_layout(stage, name);
+    return layout != null(*RsRecordLayout) && (*layout).overlapping;
+}
+
+fn rs_global(stage: *RsStage, name: *CrustName) -> *RsGlobal {
+    return crust_map_get(&(*stage).globals, name as usize) as *RsGlobal;
+}
+
+fn rs_pointer(stage: *RsStage, base: *CrustTypeSyntax) -> *CrustTypeSyntax {
+    var result: *CrustTypeSyntax = rs_type_node(stage, CRUST_T_POINTER, &(*base).loc);
+    if result != null(*CrustTypeSyntax) {
+        (*result).base = base;
+    }
+    return result;
+}

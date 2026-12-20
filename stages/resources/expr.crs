@@ -390,7 +390,7 @@ fn rs_make(function: *RsFunction, source: *CrustExpr, output: *RsStatements) -> 
     (*made).owned = rs_owns(stage, syntax);
     var result: *RsValue = null(*RsValue);
     var shape: *RsShape = rs_shape(stage, (*syntax).name);
-    if shape != null(*RsShape) {
+    if shape != null(*RsShape) || rs_storage_initializer(stage, source) {
         result = rs_conditional_capture(function, output, made, &(*source).loc);
     } else {
         result = rs_capture(function, output, made, &(*source).loc);

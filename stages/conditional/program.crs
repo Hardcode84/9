@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn ou_guard(stage: *OuStage, syntax: *CrustTypeSyntax) -> *RsGuard {
+fn cf_guard(stage: *CfStage, syntax: *CrustTypeSyntax) -> *RsGuard {
     return crust_map_get(&(*stage).tests, syntax as usize) as *RsGuard;
 }
 
-fn ou_add(
-    stage: *OuStage,
+fn cf_add(
+    stage: *CfStage,
     shape: *RsShape,
     field: *CrustField,
     member: *CrustName,
@@ -18,7 +18,7 @@ fn ou_add(
     (*stage).consumed = (*stage).consumed + 1usize;
 }
 
-fn ou_unique(resources: *RsStage, shape: *RsShape, field: *CrustField, guard: *RsGuard) -> bool {
+fn cf_unique(resources: *RsStage, shape: *RsShape, field: *CrustField, guard: *RsGuard) -> bool {
     var other: *RsGuard = (*shape).guards;
     while other != null(*RsGuard) {
         if (*other).field == (*field).name && (
@@ -27,7 +27,7 @@ fn ou_unique(resources: *RsStage, shape: *RsShape, field: *CrustField, guard: *R
             rs_error(
                 resources,
                 &(*field).loc,
-                "overlapping payloads require disjoint cases of one tag"
+                "conditional storage members require disjoint cases of one tag"
             );
             return false;
         }
@@ -36,7 +36,7 @@ fn ou_unique(resources: *RsStage, shape: *RsShape, field: *CrustField, guard: *R
     return true;
 }
 
-fn ou_argument(params: *GpParameters, syntax: *CrustTypeSyntax, name: *CrustName) -> *CrustTypeSyntax {
+fn cf_argument(params: *GpParameters, syntax: *CrustTypeSyntax, name: *CrustName) -> *CrustTypeSyntax {
     var index: usize = 0usize;
     while index < (*params).count {
         if (*params).names[index] == name {
@@ -47,9 +47,24 @@ fn ou_argument(params: *GpParameters, syntax: *CrustTypeSyntax, name: *CrustName
     return null(*CrustTypeSyntax);
 }
 
-fn ou_storage(
+fn cf_storage_type(stage: *CfStage, syntax: *CrustTypeSyntax) -> *CrustDecl {
+    if (*syntax).kind != CRUST_T_NAME {
+        return null(*CrustDecl);
+    }
+    var key: usize = (*syntax).name as usize;
+    var index: usize = 0usize;
+    while index < (*syntax).param_count {
+        if cf_guard(stage, (*syntax).params[index]) != null(*RsGuard) {
+            return crust_map_get(&(*stage).records, key) as *CrustDecl;
+        }
+        index = index + 1usize;
+    }
+    return null(*CrustDecl);
+}
+
+fn cf_storage(
     program: *OgProgram,
-    stage: *OuStage,
+    stage: *CfStage,
     shape: *RsShape,
     field: *CrustField,
     storage: *CrustDecl
@@ -64,32 +79,35 @@ fn ou_storage(
         rs_error(
             resources,
             &(*field).loc,
-            "overlapping storage requires a conditional argument per member"
+            "conditional storage requires a conditional argument per member"
         );
         return false;
     }
     var member: *CrustField = (*storage).fields;
     while member != null(*CrustField) {
-        var arg: *CrustTypeSyntax = ou_argument(
+        var arg: *CrustTypeSyntax = cf_argument(
             params,
             syntax,
             (*(*member).syntax_type).name
         );
-        var guard: *RsGuard = ou_guard(stage, arg);
-        if guard == null(*RsGuard) || (*guard).field != null(*CrustName) || (
+        var guard: *RsGuard = cf_guard(stage, arg);
+        if (*(*member).syntax_type).kind != CRUST_T_NAME || cf_guard(
+            stage,
+            (*member).syntax_type
+        ) != null(*RsGuard) || guard == null(*RsGuard) || (*guard).field != null(*CrustName) || (
             *(*member).syntax_type
         ).param_count != 0usize {
             rs_error(
                 resources,
                 &(*field).loc,
-                "each overlapping member requires its own conditional type parameter"
+                "each storage member requires its own conditional type parameter"
             );
             return false;
         }
-        if !ou_unique(resources, shape, field, guard) {
+        if !cf_unique(resources, shape, field, guard) {
             return false;
         }
-        ou_add(stage, shape, field, (*member).name, guard);
+        cf_add(stage, shape, field, (*member).name, guard);
         rs_put(resources, &(*stage).payloads, guard as usize, arg as *u8);
         if (*resources).failed {
             return false;
@@ -99,30 +117,27 @@ fn ou_storage(
     return true;
 }
 
-fn ou_fields(program: *OgProgram, stage: *OuStage, decl: *CrustDecl) -> bool {
+fn cf_fields(program: *OgProgram, stage: *CfStage, decl: *CrustDecl) -> bool {
     var resources: *RsStage = &(*program).parsed_resources;
     var shape: RsShape = make RsShape {
         guards: null(*RsGuard),
-        overlap: crust_map_get(&(*stage).unions, (*decl).name as usize) != null(*u8)
+        layout: rs_record_layout(resources, (*decl).name)
     };
     var field: *CrustField = (*decl).fields;
     while field != null(*CrustField) {
         var syntax: *CrustTypeSyntax = (*field).syntax_type;
-        var guard: *RsGuard = ou_guard(stage, syntax);
-        var storage: *CrustDecl = null(*CrustDecl);
-        if (*syntax).kind == CRUST_T_NAME {
-            storage = crust_map_get(&(*stage).unions, (*syntax).name as usize) as *CrustDecl;
-        }
+        var guard: *RsGuard = cf_guard(stage, syntax);
+        var storage: *CrustDecl = cf_storage_type(stage, syntax);
         if storage != null(*CrustDecl) {
-            if !ou_storage(program, stage, &shape, field, storage) {
+            if !cf_storage(program, stage, &shape, field, storage) {
                 return false;
             }
         } else if guard != null(*RsGuard) {
-            ou_add(stage, &shape, field, null(*CrustName), guard);
+            cf_add(stage, &shape, field, null(*CrustName), guard);
         }
         field = (*field).next;
     }
-    if shape.guards == null(*RsGuard) && !shape.overlap {
+    if shape.guards == null(*RsGuard) {
         return true;
     }
     var stored: *RsShape = rs_alloc(resources, sizeof(RsShape), alignof(RsShape)) as *RsShape;
@@ -130,18 +145,17 @@ fn ou_fields(program: *OgProgram, stage: *OuStage, decl: *CrustDecl) -> bool {
         return false;
     }
     * stored = shape;
-    rs_put(resources, &(*stage).records, (*decl).name as usize, decl as *u8);
     rs_put(resources, &(*resources).shapes, (*decl).name as usize, stored as *u8);
     return!(*resources).failed;
 }
 
-fn ou_prepare(program: *OgProgram, user: *u8) -> bool {
-    var stage: *OuStage = user as *OuStage;
+fn cf_prepare(program: *OgProgram, user: *u8) -> bool {
+    var stage: *CfStage = user as *CfStage;
     var input: *CrustUnit = (*program).generics.syntax.units;
     while input != null(*CrustUnit) {
         var decl: *CrustDecl = (*input).declarations;
         while decl != null(*CrustDecl) {
-            if (*decl).kind == CRUST_D_RECORD && !ou_fields(program, stage, decl) {
+            if (*decl).kind == CRUST_D_RECORD && !cf_fields(program, stage, decl) {
                 return false;
             }
             decl = (*decl).next;
@@ -156,9 +170,9 @@ fn ou_prepare(program: *OgProgram, user: *u8) -> bool {
         );
         return false;
     }
-    var op: *OuOperation = (*stage).operations;
-    while op != null(*OuOperation) {
-        if !ou_lower(program, stage, op) {
+    var op: *CfOperation = (*stage).operations;
+    while op != null(*CfOperation) {
+        if !cf_lower(program, stage, op) {
             return false;
         }
         op = (*op).next;
@@ -166,18 +180,22 @@ fn ou_prepare(program: *OgProgram, user: *u8) -> bool {
     return true;
 }
 
-fn ou_extension(stage: *OuStage, extension: *OgExtension) -> unit {
+fn cf_extension(
+    stage: *CfStage,
+    extension: *OgExtension,
+    read_layout: fn(*CrustReader) -> *RsRecordLayout
+) -> unit {
     var empty: CrustMap = make CrustMap {
         entries: null(*CrustMapEntry),
         count: 0usize,
         capacity: 0usize
     };
-    *stage = make OuStage {
-        operations: null(*OuOperation),
+    *stage = make CfStage {
+        operations: null(*CfOperation),
         records: empty,
         payloads: empty,
         tests: empty,
-        unions: empty,
+        read_layout: read_layout,
         consumed: 0usize,
         first: null(*CrustTypeSyntax)
     };
@@ -185,23 +203,24 @@ fn ou_extension(stage: *OuStage, extension: *OgExtension) -> unit {
         next: null(*CrustReaderHooks),
         function_end: null(fn(*CrustReader, *CrustDecl, *u8) -> bool),
         user: stage as *u8,
-        declaration: ou_declaration,
-        statement: ou_statement,
+        declaration: cf_declaration,
+        statement: cf_statement,
         prefix: null(fn(*CrustReader, *u8) -> *CrustExpr),
-        type_syntax: ou_type
+        type_syntax: cf_type
     };
     *extension = make OgExtension {
         hooks: hooks,
-        prepare: ou_prepare
+        prepare: cf_prepare
     };
 }
 
-fn owned_union_program(
+fn conditional_program(
     request: *CrustBuild,
+    read_layout: fn(*CrustReader) -> *RsRecordLayout,
     emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
 ) -> i32 {
-    var stage: OuStage = uninit;
+    var stage: CfStage = uninit;
     var extension: OgExtension = uninit;
-    ou_extension(&stage, &extension);
+    cf_extension(&stage, &extension, read_layout);
     return og_driver(request, null(*CrustSource), 0usize, emit, &extension);
 }

@@ -1,5 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
+fn rs_projection(
+    stage: *RsStage,
+    base: *CrustExpr,
+    syntax: *CrustTypeSyntax,
+    field: *CrustField,
+    loc: *CrustLoc
+) -> *CrustExpr {
+    var layout: *RsRecordLayout = rs_record_layout(stage, (*syntax).name);
+    if layout != null(*RsRecordLayout) {
+        return (*layout).project(stage, base, field, loc);
+    }
+    return rs_member(stage, base, (*field).name, loc);
+}
+
 fn rs_field_info(
     stage: *RsStage,
     syntax: *CrustTypeSyntax,

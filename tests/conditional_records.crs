@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record Storage!(A, B) {
+    value: A;
+    error: B;
+}
+record Data!(Large, Small) {
+    tiny: Small;
+    large: Large;
+}
+
+record Mixed {
+    ok: bool;
+    selected: Storage!(Token when ok, Token when !ok);
+    both: Storage!(Token, Token);
+}
+fn check_layout() -> unit {
+    if sizeof(Data!(u64, u8)) != 16usize || sizeof(Message!(u8, u64)) != 24usize {
+        trap;
+    }
+    if sizeof(Storage!(u8, u8)) != 2usize || sizeof(Storage!(Wide, u64)) != 24usize || alignof(
+        Storage!(Wide, u64)
+    ) != alignof(u64) {
+        trap;
+    }
+    var m: Mixed = make Mixed {
+        ok: false,
+        selected: make Storage!(Token, Token) {
+            error: make Token {
+                id: 75i32
+            }
+        },
+        both: make Storage!(Token, Token) {
+            value: make Token {
+                id: 74i32
+            },
+            error: make Token {
+                id: 73i32
+            }
+        }
+    };
+    if m.both.value.id != 74i32 || m.both.error.id != 73i32 || m.selected.error.id != 75i32 {
+        trap;
+    }
+}

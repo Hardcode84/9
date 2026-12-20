@@ -51,7 +51,7 @@ fn os_statement_inner(check: *OsCheck, state: *OsState, statement: *CrustStmt) -
             slot,
             (*statement).expr
         ) {
-            os_store(check, state, slot, value, &(*statement).loc);
+            os_store(check, state, slot, value, &(*statement).loc, false);
         }
         return;
     }

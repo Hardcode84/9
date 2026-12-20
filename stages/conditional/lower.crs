@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn ou_match_shape(stage: *RsStage, app: *CrustTypeSyntax) -> *RsGuard {
+fn cf_match_shape(stage: *RsStage, app: *CrustTypeSyntax) -> *RsGuard {
     var shape: *RsShape = rs_shape(stage, (*app).name);
     if shape != null(*RsShape) {
         var first: *RsGuard = (*shape).guards;
@@ -21,11 +21,11 @@ fn ou_match_shape(stage: *RsStage, app: *CrustTypeSyntax) -> *RsGuard {
     return null(*RsGuard);
 }
 
-fn ou_bind(
+fn cf_bind(
     program: *OgProgram,
-    stage: *OuStage,
+    stage: *CfStage,
     tmp: *CrustStmt,
-    arm: *OuArm,
+    arm: *CfArm,
     guard: *RsGuard
 ) -> bool {
     var resources: *RsStage = &(*program).parsed_resources;
@@ -44,7 +44,7 @@ fn ou_bind(
             rs_error(resources, &(*app).loc, "wrong number of match arguments");
             return false;
         }
-        var actual: *CrustTypeSyntax = ou_argument(params, app, (*payload).name);
+        var actual: *CrustTypeSyntax = cf_argument(params, app, (*payload).name);
         if actual != null(*CrustTypeSyntax) {
             payload = actual;
         }
@@ -69,22 +69,22 @@ fn ou_bind(
     return!(*resources).failed;
 }
 
-fn ou_lower(program: *OgProgram, stage: *OuStage, op: *OuOperation) -> bool {
+fn cf_lower(program: *OgProgram, stage: *CfStage, op: *CfOperation) -> bool {
     var resources: *RsStage = &(*program).parsed_resources;
     var stmt: *CrustStmt = (*op).statement;
     var loc: *CrustLoc = &(*stmt).loc;
-    var first: *RsGuard = ou_match_shape(resources, (*op).application);
+    var first: *RsGuard = cf_match_shape(resources, (*op).application);
     if first == null(*RsGuard) {
         return false;
     }
     var second: *RsGuard = (*first).next;
-    var arm: *OuArm = (*op).arms;
-    if (*arm).next == null(*OuArm) || (*(*arm).next).next != null(*OuArm) {
+    var arm: *CfArm = (*op).arms;
+    if (*arm).next == null(*CfArm) || (*(*arm).next).next != null(*CfArm) {
         rs_error(resources, loc, "owned match must cover every member");
         return false;
     }
     if (*arm).name == (*(*arm).next).name {
-        rs_error(resources, loc, "duplicate owned union arm");
+        rs_error(resources, loc, "duplicate match arm");
         return false;
     }
     if (*arm).name == (*second).member {
@@ -92,7 +92,7 @@ fn ou_lower(program: *OgProgram, stage: *OuStage, op: *OuOperation) -> bool {
         first = (*first).next;
     }
     if (*arm).name != (*first).member || (*(*arm).next).name != (*second).member {
-        rs_error(resources, loc, "unknown owned union member");
+        rs_error(resources, loc, "unknown storage member");
         return false;
     }
     var tmp: *CrustStmt = rs_stmt_node(resources, CRUST_S_VAR, loc);
@@ -112,7 +112,7 @@ fn ou_lower(program: *OgProgram, stage: *OuStage, op: *OuOperation) -> bool {
         tag = rs_unary(resources, CRUST_OP_NOT, tag, loc);
     }
     (*branch).expr = tag;
-    return!(*resources).failed && ou_bind(program, stage, tmp, arm, first) && ou_bind(
+    return!(*resources).failed && cf_bind(program, stage, tmp, arm, first) && cf_bind(
         program,
         stage,
         tmp,

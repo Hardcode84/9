@@ -9,9 +9,10 @@ construction, layout, evaluation order, exhaustive matching, rejection tests,
 and output from both backends. `make check-union-alloc` repeats these checks
 with the stage, core, and evaluator built under ASan and UBSan.
 
-For resource payloads and consuming matches, select the
-[owned union adapter](ownership/README.md). Its union contains only overlapping
-storage. The enclosing record supplies the explicit tag and field conditions.
+For resource payloads and consuming matches, select
+[conditional fields](../conditional/README.md). Add the
+[union layout](storage/README.md) for overlapping storage. The enclosing
+record supplies the explicit tag. See [stage composition](ownership/README.md).
 
 ## Source contract
 

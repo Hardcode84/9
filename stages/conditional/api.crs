@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Include the C backend API and the reader and resources models.
+// Pass a null layout reader to use ordinary records only.
+// Require an empty initialized context and source bytes live through context destruction.
+// Check conditional fields and generic ownership, then run the selected backend output mode.
+extern fn conditional_program(
+    request: *CrustBuild,
+    read_layout: fn(*CrustReader) -> *RsRecordLayout,
+    emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
+) -> i32 = "conditional_program";

@@ -58,7 +58,7 @@ fn os_bind(
     (*slot).next = (*(*state).scope).locals;
     (*(*state).scope).locals = slot;
     if value != null(*OsValue) {
-        os_store(check, state, slot, value, location);
+        os_store(check, state, slot, value, location, false);
     }
     return slot;
 }

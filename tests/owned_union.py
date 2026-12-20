@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Exercise consuming matches and cleanup through the owned union package."""
+"""Check conditional ownership with independent record and union layouts."""
 
 import argparse
 import tempfile
@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ownership_generics import emit_c
 from ownership_support import ROOT, execute, rejected
+from prepare import sources
 
 DEFINITIONS = """
 resource Token{id:i32;} drop finish;
@@ -20,14 +21,44 @@ record Flag{ok:bool;value:i32 when ok;}
 """
 
 
-def rejection_cases():
+def rejection_cases(overlap=True):
     moved = "value is uninitialized or has been moved"
     proof = "conditional field requires proof of its active tag"
     copy = "copy of a resource requires an explicit move"
     exact = "initializer must supply exactly the active fields"
-    escape = "union storage cannot escape its tag"
+    escape = "conditional storage cannot escape its tag"
     replace = "conditional tag requires whole-record replacement"
     cases = {
+        "inactive-write": ("fn bad(r:mut Choice)->unit{if r.ok{r.data.error=4i32;}}", proof),
+        "inactive-loan": (
+            "fn bad(r:read Choice)->unit{if !r.ok{var t:read Token=read r.data.value;}}",
+            proof,
+        ),
+        "after-storage-join": ("fn bad(r:read Choice)->i32{if r.ok{}return r.data.error;}", proof),
+        "other-storage": (
+            "fn bad(x:read Choice,y:read Choice)->i32{if !x.ok{return y.data.error;}return 0i32;}",
+            proof,
+        ),
+        "missing-storage": (
+            "fn bad()->Choice{return make Choice{ok:true};}",
+            "requires one inline storage member",
+        ),
+        "partial-guards": (
+            "record Bad{ok:bool;data:Storage!(Token when ok,i32);}",
+            "each storage member",
+        ),
+        "override-storage": (
+            "fn bad(x:mut Result!(i32,i32),y:read Result!(i32,i32))->unit{x.data=y.data;}",
+            escape,
+        ),
+        "borrow-storage": (
+            "fn bad(x:read Result!(i32,i32))->unit{var s:read Storage!(i32,i32)=read x.data;}",
+            escape,
+        ),
+        "after-storage-call": (
+            "fn touch(x:mut Result!(i32,i32))->unit{}fn bad(x:Result!(i32,i32))->i32{if x.ok{touch(mut x);return x.data.value;}return 0i32;}",
+            proof,
+        ),
         "narrow-tag": (
             "record M{kind:u32;value:i32 when kind==1u32;}fn bad(x:M)->i32{if (x.kind as u8)==1u8{return x.value;}return 0i32;}",
             proof,
@@ -60,12 +91,10 @@ def rejection_cases():
             "fn bad(x:Choice)->i32{if !x.ok{var a:i32=move x.data.error;return x.data.error;}return 0i32;}",
             moved,
         ),
-        "bare-argument": ("fn bad(x:Storage!(i32,i32))->unit{}", "bare union"),
         "nested-move": (
             "record Outer{inner:Opt;}fn bad(x:Outer)->unit{if x.inner.ok{var y:Token=move x.inner.value;return;}}",
             "cannot leave the enclosing value live",
         ),
-        "bare-result": ("fn bad(x:Choice)->Storage!(Token,i32){return move x.data;}", "bare union"),
         "invalid-integer-init": (
             "record Status{kind:u8;v:i32 when kind==1u8;}fn bad()->Status{return make Status{kind:257u8};}",
             "out of range",
@@ -120,11 +149,11 @@ def rejection_cases():
         ),
         "wrong-arm": (
             "fn bad()->Choice{return make Choice{ok:true,data:make Storage!(Token,i32){error:0i32}};}",
-            "union member does not match",
+            "storage member does not match",
         ),
         "two-arms": (
             "fn bad(t:Token)->Choice{return make Choice{ok:true,data:make Storage!(Token,i32){value:move t,error:0i32}};}",
-            "requires one inline union member",
+            "requires one inline storage member",
         ),
         "overlap": (
             "record Bad{ok:bool;data:Storage!(Token when ok,i32 when ok);}",
@@ -157,16 +186,7 @@ def rejection_cases():
             "fn clear(b:mut bool)->unit{b=false;}fn bad(x:mut Choice)->unit{clear(mut x.ok);}",
             replace,
         ),
-        "unbound": ("fn bad(x:read Storage!(Token,i32))->i32{return x.error;}", "bare union"),
         "detached": ("fn bad(x:Result!(i32,i32))->unit{var s:Storage!(i32,i32)=x.data;}", escape),
-        "bare": (
-            "fn bad()->unit{var s:Storage!(i32,i32)=make Storage!(i32,i32){value:1i32};}",
-            "requires an enclosing tag",
-        ),
-        "absent-guard": (
-            "record Bad{ok:bool;data:Storage!(Token,i32);}",
-            "each overlapping member",
-        ),
         "not-field": ("fn bad(x:i32 when ok)->unit{}", "when requires an inline field"),
         "move-borrow": (
             "fn bad(x:read Opt)->unit{if x.ok{var t:Token=move x.value;}}",
@@ -183,11 +203,11 @@ def rejection_cases():
         ),
         "repeated-arm": (
             "fn bad(x:Choice)->unit{match Choice(move x){value{} value{}}}",
-            "duplicate owned union arm",
+            "duplicate match arm",
         ),
         "unknown-arm": (
             "fn bad(x:Choice)->unit{match Choice(move x){value{} other{}}}",
-            "unknown owned union member",
+            "unknown storage member",
         ),
         "missing-arm": (
             "fn bad(x:Choice)->unit{match Choice(move x){value{}}}",
@@ -202,14 +222,73 @@ def rejection_cases():
         "duplicate": ("union Bad!(T,E){x:T;x:E;}", "duplicate"),
         "range": ("record Bad{i:u8;v:i32 when i==256u8;}", "out of range"),
     }
-    return {name: (DEFINITIONS + text, expected) for name, (text, expected) in cases.items()}
+    if overlap:
+        cases.update(
+            {
+                "bare-argument": ("fn bad(x:Storage!(i32,i32))->unit{}", "bare union"),
+                "bare-result": (
+                    "fn bad(x:Choice)->Storage!(Token,i32){return move x.data;}",
+                    "bare union",
+                ),
+                "unbound": (
+                    "fn bad(x:read Storage!(Token,i32))->i32{return x.error;}",
+                    "bare union",
+                ),
+                "bare": (
+                    "fn bad()->unit{var s:Storage!(i32,i32)=make Storage!(i32,i32){value:1i32};}",
+                    "requires an enclosing tag",
+                ),
+                "absent-guard": (
+                    "record Bad{ok:bool;data:Storage!(Token,i32);}",
+                    "each storage member",
+                ),
+            }
+        )
+    else:
+        cases["partial-ordinary"] = (
+            "fn bad()->Storage!(i32,i32){return make Storage!(i32,i32){value:1i32};}",
+            "must initialize every field",
+        )
+        cases["overwrite-guarded"] = (
+            "fn bad(x:mut Result!(i32,i32),s:Storage!(i32,i32))->unit{x.data=s;}",
+            escape,
+        )
+        cases["repack"] = (
+            "fn bad(s:Storage!(Token,i32))->Choice{return make Choice{ok:true,data:move s};}",
+            "requires one inline storage member",
+        )
+        cases["cross-instance"] = (
+            "record Mixed{ok:bool;a:Storage!(i32 when ok,i32 when !ok);b:Storage!(i32,i32);}fn bad(x:read Mixed)->i32{if x.ok{return x.a.error;}return 0i32;}",
+            proof,
+        )
+        cases["partial-generic"] = (
+            "fn bad!(T)(x:T)->Storage!(T,i32){return make Storage!(T,i32){value:move x};}",
+            "interface requires initialized storage",
+        )
+    definitions = DEFINITIONS if overlap else DEFINITIONS.replace("union ", "record ")
+    return {
+        name: (definitions + (text if overlap else text.replace("union ", "record ")), expected)
+        for name, (text, expected) in cases.items()
+    }
+
+
+def check_package_boundaries(build):
+    stages = ROOT / "stages"
+    for path in sources(build, "conditional/package.crs"):
+        assert stages / "union" not in path.parents, path
+    for path in sources(build, "union/storage/package.crs"):
+        assert stages / "conditional" not in path.parents, path
+        assert stages / "ownership" not in path.parents, path
+        assert path != stages / "resources/conditional.crs", path
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, default=ROOT / "build")
     build = parser.parse_args().build.resolve()
-    compiler = build / "crust-owned-union-test"
+    check_package_boundaries(build)
+    combined = build / "crust-owned-union-test"
+    records = build / "crust-conditional-test"
     with tempfile.TemporaryDirectory(dir=build, prefix="owned-union-") as tmp:
         directory = Path(tmp)
         # Read both the operations and the payload definition before the union.
@@ -220,15 +299,24 @@ def main():
         client.write_text(example[:start] + example[end:])
         types = directory / "types.crs"
         types.write_text(example[start:end])
-        for name, inputs, output in (
-            ("files", [client, types], b"FF"),
-            ("nested", [ROOT / "tests/owned_union.crs"], b"ABCDEFGH"),
+        common = ROOT / "tests/conditional_payloads.crs"
+        plain = [common, ROOT / "tests/conditional_records.crs"]
+        for compiler, name, inputs, output in (
+            (combined, "files", [client, types], b"FF"),
+            (combined, "nested", [common, ROOT / "tests/owned_union.crs"], b"ABCDEFGH"),
+            (combined, "plain-with-layout", plain, b"IJKABCDEFGH"),
+            (records, "plain", plain, b"IJKABCDEFGH"),
         ):
             generated, symbols = emit_c(compiler, directory, name, inputs)
             execute(generated, symbols, directory, name, True, output)
-        cases = rejection_cases()
-        rejected(compiler, directory, cases)
-    print(f"Owned unions passed at O0 and O2 with sanitizers and {len(cases)} rejection cases")
+        union_cases = rejection_cases(True)
+        record_cases = rejection_cases(False)
+        rejected(combined, directory, union_cases)
+        record_cases["no-layout-reader"] = ("union Data!(T){a:T;}", "expected a declaration")
+        rejected(records, directory, record_cases)
+    print(
+        f"Conditional ownership passed at O0 and O2 with sanitizers, {len(union_cases)} union and {len(record_cases)} record rejections"
+    )
 
 
 if __name__ == "__main__":

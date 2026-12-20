@@ -62,8 +62,8 @@ fn os_storage_access(
 }
 
 fn os_read_slot(check: *OsCheck, state: *OsState, slot: *OsSlot, location: *CrustLoc) -> *OsValue {
-    if rs_overlap((*(*check).stage).resources, (*(*slot).syntax).name) {
-        os_error(check, location, "union storage cannot escape its tag");
+    if os_storage_slot(check, slot) {
+        os_error(check, location, "conditional storage cannot escape its tag");
         return null(*OsValue);
     }
     if !os_borrowed(check, (*slot).syntax) && !os_loan_place_access(
@@ -394,7 +394,8 @@ fn os_store(
     state: *OsState,
     slot: *OsSlot,
     value: *OsValue,
-    location: *CrustLoc
+    location: *CrustLoc,
+    inline_storage: bool
 ) -> unit {
     if value == null(*OsValue) || os_failed(check) {
         return;
@@ -418,7 +419,9 @@ fn os_store(
     }
     if!(*value).pointer && (*value).object != null(*OsObject) && previous != null(*OsValue) {
         os_store_record(check, state, (*previous).object, (*value).object, location);
-        if (*value).owner && os_inside_conditional(check, (*slot).object) && !os_failed(check) {
+        if (*value).owner && (
+            inline_storage || os_inside_conditional(check, (*slot).object)
+        ) && !os_failed(check) {
             os_end_payload_storage(check, state, (*value).object, location);
         }
     } else {

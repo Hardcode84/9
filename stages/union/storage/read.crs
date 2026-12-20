@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn ul_read_layout(reader: *CrustReader) -> *RsRecordLayout {
+    if !rr_is_name(reader, "union") {
+        return null(*RsRecordLayout);
+    }
+    var layout: *RsRecordLayout = rr_alloc(
+        reader,
+        sizeof(RsRecordLayout),
+        alignof(RsRecordLayout)
+    ) as *RsRecordLayout;
+    if layout != null(*RsRecordLayout) {
+        *layout = make RsRecordLayout {
+            publish: ul_publish,
+            project: ul_project,
+            overlapping: true
+        };
+    }
+    return layout;
+}

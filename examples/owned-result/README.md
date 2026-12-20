@@ -13,7 +13,8 @@ build/owned-result
 The program prints `FF` and exits with status zero. Each `F` follows a
 successful call to `close`.
 
-The [root](main.crs) selects the [owned union package](../../stages/union/ownership/README.md).
+The [root](main.crs) loads [conditional fields](../../stages/conditional/README.md)
+and [union storage](../../stages/union/storage/README.md) separately.
 The [program](program.crs) declares `Result!(T, E)` as a record. Its `ok`
 field selects one member of `Storage!(T, E)`. Both members start at the
 same address. The program checks that `Storage!(File, i32)` occupies four
@@ -28,3 +29,8 @@ bytes and that the full result occupies eight bytes.
 
 Remove `drop result` to check the replacement rule. Compilation stops at the
 next assignment with `assignment would overwrite a live owner`.
+
+To try separate storage, change `union Storage` to `record Storage`.
+Change the size checks to eight bytes for the storage and twelve bytes
+for the result. The same tag still selects exactly one active member.
+The program still prints `FF`.

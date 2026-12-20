@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Include the reader and resources models. Return the union layout for a union declaration.
+// Leave the token in place. Return null for other tokens or a reader error.
+extern fn ul_read_layout(reader: *CrustReader) -> *RsRecordLayout = "ul_read_layout";

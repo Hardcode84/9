@@ -135,7 +135,7 @@ fn og_clone_shape(program: *OgProgram, source: *CrustDecl, target: *CrustDecl) -
     if shape == null(*RsShape) {
         return;
     }
-    (*shape).overlap = (*original).overlap;
+    (*shape).layout = (*original).layout;
     var guard: *RsGuard = (*original).guards;
     while guard != null(*RsGuard) &&!(*stage).failed {
         var copy: *RsGuard = rs_alloc(stage, sizeof(RsGuard), alignof(RsGuard)) as *RsGuard;

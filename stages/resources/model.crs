@@ -31,9 +31,15 @@ record RsGuard {
     kind: u32;
 }
 
+record RsRecordLayout {
+    publish: fn(*RsStage, *CrustDecl, *CrustDecl) -> bool;
+    project: fn(*RsStage, *CrustExpr, *CrustField, *CrustLoc) -> *CrustExpr;
+    overlapping: bool;
+}
+
 record RsShape {
     guards: *RsGuard;
-    overlap: bool;
+    layout: *RsRecordLayout;
 }
 
 record RsGlobal {
@@ -52,7 +58,7 @@ record RsGlobal {
 record RsStage {
     shapes: CrustMap;
     layouts: CrustMap;
-    inline_unions: CrustMap;
+    storage_initializers: CrustMap;
     globals: CrustMap;
     unsafe_functions: CrustMap;
     source_imports: CrustMap;

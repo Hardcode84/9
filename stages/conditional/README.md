@@ -1,0 +1,126 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Conditional fields
+
+Select [this package](package.crs). Call `conditional_program` with a
+[layout reader](api.crs) and the backend callback. For ordinary records,
+pass `null(fn(*CrustReader) -> *RsRecordLayout)` as the layout reader.
+The [file example](../../examples/owned-result/README.md) selects the
+[union layout](../union/storage/README.md).
+
+## Single fields
+
+```crust
+record Optional!(T) {
+    present: bool;
+    value: T when present;
+}
+```
+
+The field `value` contains an initialized `T` exactly when `present` is true.
+The field always occupies space. Each record instance has its own tag.
+You can use different tags for different fields in the same record.
+
+Use `when flag`, `when !flag`, or `when kind == 3u32`. Declare the tag as
+an unconditional field of the same record. Use a boolean tag for the first
+two forms. For equality, use a nonnegative integer literal of the tag type.
+Use [closed values](../generics/ownership/README.md) for payloads.
+
+```crust
+var empty: Optional!(i32) = make Optional!(i32) { present: false };
+var full: Optional!(i32) = make Optional!(i32) { present: true, value: 7i32 };
+```
+
+Give each tag a literal value in `make`. Supply all active fields. Omit
+all inactive fields. The checker rejects an initializer with a missing,
+duplicate, or inactive field.
+
+## Generic storage
+
+```crust
+record Storage!(A, B) {
+    value: A;
+    error: B;
+}
+record Result!(T, E) {
+    ok: bool;
+    data: Storage!(T when ok, E when !ok);
+}
+```
+
+The record `Storage` has two separate fields. The declaration of `data`
+makes exactly one field active. If `ok` is true, only `data.value` is
+initialized. Otherwise, only `data.error` is initialized.
+
+The conditions apply only to this use of `Storage`. For example, the
+[record test](../../tests/conditional_records.crs) uses the same payload
+types twice. Its `selected` field has one active member. Its `both` field
+has two active members. Cleanup releases three tokens.
+
+Use a separate type parameter for each member. Use each parameter directly
+as its member type. Set the conditions on the type arguments in the enclosing
+record. All members of the conditional storage field must use distinct cases
+of one tag. These rules also apply when the layout puts the members at
+the same address.
+
+```crust
+fn ok!(T, E)(x: T) -> Result!(T, E) {
+    return make Result!(T, E) {
+        ok: true,
+        data: make Storage!(T, E) { value: move x }
+    };
+}
+```
+
+Construct the storage inside the record initializer. Supply exactly one
+member. Its condition must hold. Pass the entire record across a function
+boundary. The storage field cannot escape the record that supplies its tag.
+
+## Access and cleanup
+
+Test the tag on the same instance before you use a conditional field.
+A constructor can also establish the tag value. At a join, the checker
+keeps only facts that hold on all continuing paths. After a mutable call
+on the record, test its tag again.
+
+```crust
+fn code(r: read Result!(i32, i32)) -> i32 {
+    if r.ok {
+        return r.data.value;
+    }
+    return r.data.error;
+}
+```
+
+Use whole-record replacement to change the tag. First move or drop any
+live owner. End all conflicting loans before replacement or extraction.
+A move from a direct conditional field or an active storage member consumes
+the enclosing local. The checker must exclude all other live owners in
+that local. For a nested value, move the outer payload to a local first.
+
+For a record with one boolean tag and two conditional storage members, you
+can use a consuming match. The match evaluates the input once. Write each
+member exactly once, in either order.
+
+```crust
+match Result!(File, i32)(move result) {
+    value(file) { drop file; }
+    error(status) { return status; }
+}
+```
+
+Each binding belongs to its arm. An omitted binding discards the selected
+payload at arm exit. Ordinary scope cleanup applies on early returns.
+Dropping the whole record tests the explicit tag before each conditional
+owner cleanup. Extraction transfers that obligation to the new local.
+
+The reader resolves the conditions after it reads all inputs. The ownership
+stage checks definitions and clients. The resource stage emits field access
+and cleanup. The compiler erases the proof state. This package needs no
+trusted storage provider, hidden flag, heap allocation, or seed extension.
+
+See [stage composition](../union/ownership/README.md) for the root calls.
+
+Run `make check-ownership-generics` for native cleanup, rejection cases,
+and allocation failures. Run `make check-tutorials` for the file example
+with C and LLVM.

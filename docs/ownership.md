@@ -672,7 +672,7 @@ implementations. Selecting the raw seed provides raw-pointer semantics.
 
 ### Checked optional storage
 
-Use the [conditional field adapter](../stages/union/ownership/README.md)
+Use the [conditional field stage](../stages/conditional/README.md)
 for a transparent record with an explicit tag. For example, declare
 `value: T when active;` next to `active: bool;`. Omit `value` when you set
 `active` to `false` in a constructor. The stage checks field access and

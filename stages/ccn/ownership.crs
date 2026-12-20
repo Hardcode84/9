@@ -19,9 +19,9 @@ fn ccn_ownership_action(
         prefix: og_read_prefix,
         type_syntax: og_read_type
     };
-    var owned: OuStage = uninit;
+    var owned: CfStage = uninit;
     var extension: OgExtension = uninit;
-    ou_extension(&owned, &extension);
+    cf_extension(&owned, &extension, ul_read_layout);
     extension.hooks.next = &hooks;
     var reader: CrustReader = uninit;
     if !rr_init(&reader, context, source, begin, end, &extension.hooks) {
@@ -35,7 +35,7 @@ fn ccn_ownership_action(
     if reader.token.kind == RR_EOF {
         return true;
     }
-    action -> declaration = ou_declaration(&reader, &owned as *u8);
+    action -> declaration = cf_declaration(&reader, &owned as *u8);
     if action -> declaration == null(*CrustDecl) && !reader.failed {
         action -> declaration = og_read_declaration(&reader, user);
     }

@@ -1,33 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 
-record RsLayout {
+record UlLayout {
     size: u64;
     alignment: u32;
 }
 
-fn rs_overlap(stage: *RsStage, name: *CrustName) -> bool {
-    var shape: *RsShape = rs_shape(stage, name);
-    return shape != null(*RsShape) && (*shape).overlap;
-}
-
-fn rs_layout_round(stage: *RsStage, layout: *RsLayout, alignment: u32, loc: *CrustLoc) -> bool {
+fn ul_layout_round(stage: *RsStage, layout: *UlLayout, alignment: u32, loc: *CrustLoc) -> bool {
     var mask: u64 = alignment as u64 - 1u64;
     if (*layout).size > crust_layout_limit((*stage).context) - mask {
-        rs_error(stage, loc, "conditional storage layout overflow");
+        rs_error(stage, loc, "union storage layout overflow");
         return false;
     }
     (*layout).size = ((*layout).size + mask) & ~mask;
     return true;
 }
 
-fn rs_layout_type(
+fn ul_layout_type(
     stage: *RsStage,
     syntax: *CrustTypeSyntax,
-    layout: *RsLayout,
+    layout: *UlLayout,
     depth: usize
 ) -> bool {
     if depth >= 128usize {
-        rs_error(stage, &(*syntax).loc, "conditional storage layout depth exceeded");
+        rs_error(stage, &(*syntax).loc, "union storage layout depth exceeded");
         return false;
     }
     var kind: u32 = (*syntax).kind;
@@ -37,16 +32,16 @@ fn rs_layout_type(
             rs_error(stage, &(*syntax).loc, "unknown storage record");
             return false;
         }
-        return rs_layout_record(stage, (*global).source, layout, depth + 1usize);
+        return ul_layout_record(stage, (*global).source, layout, depth + 1usize);
     }
     if kind == CRUST_T_ARRAY {
-        if !rs_layout_type(stage, (*syntax).base, layout, depth + 1usize) {
+        if !ul_layout_type(stage, (*syntax).base, layout, depth + 1usize) {
             return false;
         }
         if (*layout).size == 0u64 || (*syntax).count > crust_layout_limit((*stage).context) / (
             *layout
         ).size {
-            rs_error(stage, &(*syntax).loc, "conditional array layout overflow");
+            rs_error(stage, &(*syntax).loc, "union array layout overflow");
             return false;
         }
         (*layout).size = (*layout).size * (*syntax).count;
@@ -65,18 +60,18 @@ fn rs_layout_type(
     return true;
 }
 
-fn rs_layout_record(stage: *RsStage, decl: *CrustDecl, layout: *RsLayout, depth: usize) -> bool {
-    var cached: *RsLayout = crust_map_get(&(*stage).layouts, decl as usize) as *RsLayout;
-    if cached != null(*RsLayout) {
+fn ul_layout_record(stage: *RsStage, decl: *CrustDecl, layout: *UlLayout, depth: usize) -> bool {
+    var cached: *UlLayout = crust_map_get(&(*stage).layouts, decl as usize) as *UlLayout;
+    if cached != null(*UlLayout) {
         if (*cached).alignment == 0u32 {
-            rs_error(stage, &(*decl).loc, "conditional storage contains a value cycle");
+            rs_error(stage, &(*decl).loc, "union storage contains a value cycle");
             return false;
         }
         * layout = *cached;
         return true;
     }
-    cached = rs_alloc(stage, sizeof(RsLayout), alignof(RsLayout)) as *RsLayout;
-    if cached == null(*RsLayout) {
+    cached = rs_alloc(stage, sizeof(UlLayout), alignof(UlLayout)) as *UlLayout;
+    if cached == null(*UlLayout) {
         return false;
     }
     rs_put(stage, &(*stage).layouts, decl as usize, cached as *u8);
@@ -84,14 +79,14 @@ fn rs_layout_record(stage: *RsStage, decl: *CrustDecl, layout: *RsLayout, depth:
         return false;
     }
     var overlap: bool = rs_overlap(stage, (*decl).name);
-    *layout = make RsLayout {
+    *layout = make UlLayout {
         size: 0u64,
         alignment: 1u32
     };
     var field: *CrustField = (*decl).fields;
     while field != null(*CrustField) {
-        var item: RsLayout = uninit;
-        if !rs_layout_type(stage, (*field).syntax_type, &item, depth) {
+        var item: UlLayout = uninit;
+        if !ul_layout_type(stage, (*field).syntax_type, &item, depth) {
             return false;
         }
         if item.alignment > (*layout).alignment {
@@ -102,27 +97,27 @@ fn rs_layout_record(stage: *RsStage, decl: *CrustDecl, layout: *RsLayout, depth:
                 (*layout).size = item.size;
             }
         } else {
-            if !rs_layout_round(stage, layout, item.alignment, &(*field).loc) {
+            if !ul_layout_round(stage, layout, item.alignment, &(*field).loc) {
                 return false;
             }
             if item.size > crust_layout_limit((*stage).context) - (*layout).size {
-                rs_error(stage, &(*field).loc, "conditional record layout overflow");
+                rs_error(stage, &(*field).loc, "union record layout overflow");
                 return false;
             }
             (*layout).size = (*layout).size + item.size;
         }
         field = (*field).next;
     }
-    if !rs_layout_round(stage, layout, (*layout).alignment, &(*decl).loc) {
+    if !ul_layout_round(stage, layout, (*layout).alignment, &(*decl).loc) {
         return false;
     }
     * cached = *layout;
     return true;
 }
 
-fn rs_publish_overlap(stage: *RsStage, source: *CrustDecl, target: *CrustDecl) -> bool {
-    var layout: RsLayout = uninit;
-    if !rs_layout_record(stage, source, &layout, 0usize) {
+fn ul_publish(stage: *RsStage, source: *CrustDecl, target: *CrustDecl) -> bool {
+    var layout: UlLayout = uninit;
+    if !ul_layout_record(stage, source, &layout, 0usize) {
         return false;
     }
     var kind: u32 = CRUST_T_U8;
@@ -159,16 +154,7 @@ fn rs_publish_overlap(stage: *RsStage, source: *CrustDecl, target: *CrustDecl) -
     return!(*stage).failed;
 }
 
-fn rs_projection(
-    stage: *RsStage,
-    base: *CrustExpr,
-    syntax: *CrustTypeSyntax,
-    field: *CrustField,
-    loc: *CrustLoc
-) -> *CrustExpr {
-    if !rs_overlap(stage, (*syntax).name) {
-        return rs_member(stage, base, (*field).name, loc);
-    }
+fn ul_project(stage: *RsStage, base: *CrustExpr, field: *CrustField, loc: *CrustLoc) -> *CrustExpr {
     var cast: *CrustExpr = rs_expr_node(stage, CRUST_E_CAST, loc);
     if cast == null(*CrustExpr) {
         return null(*CrustExpr);

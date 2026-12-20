@@ -1,19 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn rs_global(stage: *RsStage, name: *CrustName) -> *RsGlobal {
-    return crust_map_get(&(*stage).globals, name as usize) as *RsGlobal;
-}
-
 fn rs_indirect(syntax: *CrustTypeSyntax) -> bool {
     return (*syntax).kind == CRUST_T_NAME || (*syntax).kind == CRUST_T_ARRAY;
-}
-
-fn rs_pointer(stage: *RsStage, base: *CrustTypeSyntax) -> *CrustTypeSyntax {
-    var result: *CrustTypeSyntax = rs_type_node(stage, CRUST_T_POINTER, &(*base).loc);
-    if result != null(*CrustTypeSyntax) {
-        (*result).base = base;
-    }
-    return result;
 }
 
 fn rs_borrow_type(stage: *RsStage, syntax: *CrustTypeSyntax) -> bool {
@@ -525,8 +513,9 @@ fn rs_collect_drops(stage: *RsStage) -> bool {
 }
 
 fn rs_publish_record(stage: *RsStage, source: *CrustDecl, target: *CrustDecl) -> bool {
-    if rs_overlap(stage, (*source).name) {
-        return rs_publish_overlap(stage, source, target);
+    var layout: *RsRecordLayout = rs_record_layout(stage, (*source).name);
+    if layout != null(*RsRecordLayout) {
+        return (*layout).publish(stage, source, target);
     }
     (*target).fields = null(*CrustField);
     var field: *CrustField = (*source).fields;

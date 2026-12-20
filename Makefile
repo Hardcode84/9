@@ -171,6 +171,9 @@ GENERIC_OWNERSHIP = $(or $(shell python3 tests/prepare.py --build $(BUILD) --sou
 $(BUILD)/crust-ownership-generics-test$(EXE): tests/ownership_generics_driver-package.crs test-tools
 	python3 tests/prepare.py --build $(BUILD) --compile-package tests/ownership_generics_driver-package.crs --output $@ --cflags='$(CFLAGS)' --ldflags='$(BUILD)/libcrust0.a $(BUILD)/libcrust0_host.a $(HOST_LIBS) $(LDFLAGS)'
 
+$(BUILD)/crust-conditional-test$(EXE): tests/conditional_driver-package.crs test-tools
+	python3 tests/prepare.py --build $(BUILD) --compile-package tests/conditional_driver-package.crs --output $@ --cflags='$(CFLAGS)' --ldflags='$(BUILD)/libcrust0.a $(BUILD)/libcrust0_host.a $(HOST_LIBS) $(LDFLAGS)'
+
 $(BUILD)/crust-owned-union-test$(EXE): tests/owned_union_driver-package.crs test-tools
 	python3 tests/prepare.py --build $(BUILD) --compile-package tests/owned_union_driver-package.crs --output $@ --cflags='$(CFLAGS)' --ldflags='$(BUILD)/libcrust0.a $(BUILD)/libcrust0_host.a $(HOST_LIBS) $(LDFLAGS)'
 
@@ -179,7 +182,7 @@ $(BUILD)/crust-owned-union-test$(EXE): tests/owned_union_driver-package.crs test
 $(BUILD)/crust-ownership-generics-clone$(EXE): tests/ownership_generics_clone-package.crs test-tools
 	python3 tests/prepare.py --build $(BUILD) --compile-package tests/ownership_generics_clone-package.crs --output $@ --cflags='$(CFLAGS)' --ldflags='$(BUILD)/libcrust0.a $(BUILD)/libcrust0_host.a $(HOST_LIBS) $(LDFLAGS)'
 
-check-ownership-generics: all test-tools $(BUILD)/crust-ownership-generics-test$(EXE) $(BUILD)/crust-ownership-generics-clone$(EXE) $(BUILD)/crust-owned-union-test$(EXE)
+check-ownership-generics: all test-tools $(BUILD)/crust-ownership-generics-test$(EXE) $(BUILD)/crust-ownership-generics-clone$(EXE) $(BUILD)/crust-owned-union-test$(EXE) $(BUILD)/crust-conditional-test$(EXE)
 	python3 tests/owned_union.py --build $(BUILD)
 	$(BUILD)/crust-ownership-generics-clone$(EXE)
 	python3 tests/ownership_generics.py --build $(BUILD) --sanitize

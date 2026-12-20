@@ -381,6 +381,10 @@ fn os_make(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *OsValue
     ) {
         return null(*OsValue);
     }
+    var inline_storage: bool = rs_storage_initializer(
+        (*(*check).stage).resources,
+        expression
+    );
     var item: *CrustInit = (*expression).inits;
     while item != null(*CrustInit) && !os_failed(check) {
         var slot: *OsSlot = os_object_slot(check, state, object, (*item).name);
@@ -389,7 +393,7 @@ fn os_make(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *OsValue
             os_error(check, &(*item).loc, "schema initializer names no field");
             return null(*OsValue);
         }
-        os_store(check, state, slot, value, &(*item).loc);
+        os_store(check, state, slot, value, &(*item).loc, inline_storage);
         item = (*item).next;
     }
     os_conditional_make(check, state, object, expression);

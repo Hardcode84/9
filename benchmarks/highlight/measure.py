@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Record highlighting phases and complete requests, excluding helper compilation."""
 
 import argparse
@@ -50,7 +52,7 @@ def main():
     ]
     sources += [
         "stages/highlight/" + name
-        for name in ("model.crs", "scan.crs", "output.crs", "program.crs")
+        for name in ("model.crs", "scan.crs", "conditional.crs", "output.crs", "program.crs")
     ]
     preparation = {}
     for name, entry in (

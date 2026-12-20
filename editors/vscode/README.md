@@ -4,7 +4,8 @@
 
 This extension gets source classifications from a program written in Crust.
 It supports saved and unsaved `.crs` documents. The bundled service classifies
-seed syntax. A trusted workspace can select another Crust service.
+seed syntax and [conditional fields and bindings](../../stages/highlight/README.md#2-inspect-the-intermediate-result).
+A trusted workspace can select another Crust service.
 
 ## Build and install
 
@@ -39,9 +40,9 @@ built-in VS Code theme.
 ## Select a user service
 
 The default service never executes the input program. It reads the editor's
-text as data and classifies seed syntax. It does not discover syntax changes
-by running the root. To select the tutorial's reader-switch service, open
-this repository as a trusted workspace and set:
+text as data. It recognizes `let`, `match`, and `when` in context.
+To select the tutorial's reader-switch service, open this repository as a
+trusted workspace and set the following options.
 
 ```json
 {
@@ -55,7 +56,7 @@ this repository as a trusted workspace and set:
 Then open `examples/reader-switch/main.crs`. The final text lines have string
 classification. This profile requires the first line with `> ` to start the
 text section. Documents without that marker are marked unresolved. Remove
-the two settings to restore the seed service for all documents.
+the two settings to restore the default service for all documents.
 
 A custom executable must accept its configured arguments followed by
 `--tokens SNAPSHOT`. It must write a JSON object with this shape:
@@ -86,7 +87,7 @@ shell expressions are not expanded. A custom service can be a compiled
 Crust program or the `crust` launcher with an analysis root as its argument.
 
 Workspace Trust gates custom executables. Untrusted workspaces always use
-the bundled seed service. Trust permits project code to run; it does not
+the bundled service. Trust permits project code to run; it does not
 sandbox that code. The analysis root must avoid target builds and other
 effects that are not needed for classification.
 

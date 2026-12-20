@@ -64,7 +64,7 @@ fn ht_allocation(source: *CrustSource, fail_at: usize, calls: *usize) -> bool {
         &result,
         0usize,
         (*source).size,
-        hl_seed,
+        hl_conditional,
         null(*u8)
     );
     if success {

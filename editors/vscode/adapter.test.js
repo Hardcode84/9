@@ -70,6 +70,20 @@ test('native service colors an unsaved Unicode snapshot and recovers after error
     expect(result.issues).toEqual([{ line: 1, start: 0, end: 11, kind: 10 }]);
 });
 
+test('conditional syntax in an unsaved snapshot preserves ordinary names', async () => {
+    const text = '// 😀\nlet value(owner) = cell_new(65i64) else error(code) { return code; }\nlet(7i32);';
+    const raw = await runHighlighter({ executable, text });
+    const tokens = raw.spans.map(([begin, end, kind, flags]) =>
+        [Buffer.from(text).subarray(begin, end).toString(), tokenTypes[kind], flags]);
+    expect(tokens.filter(([word]) => word === 'let')).toEqual([
+        ['let', 'keyword', 0], ['let', 'variable', 0],
+    ]);
+    expect(tokens).toContainEqual(['value', 'property', 0]);
+    expect(tokens).toContainEqual(['owner', 'variable', 1]);
+    expect(tokens).toContainEqual(['code', 'variable', 1]);
+    expect(decodeTokens(raw, text).issues).toEqual([]);
+});
+
 test('a user Crust program supplies a different grammar through the same process contract', async () => {
     const root = path.resolve(import.meta.dir, '../..');
     const text = await fs.readFile(path.join(root, 'examples/reader-switch/main.crs'), 'utf8');

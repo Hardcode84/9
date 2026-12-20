@@ -58,7 +58,7 @@ def main():
     sources += [ROOT / "stages/reader" / name for name in ("model.crs", "lex.crs")]
     sources += [
         ROOT / "stages/highlight" / name
-        for name in ("model.crs", "scan.crs", "output.crs", "program.crs")
+        for name in ("model.crs", "scan.crs", "conditional.crs", "output.crs", "program.crs")
     ]
     flags = ["--cflag=-O1", "--cflag=-g"]
     if args.sanitize:
@@ -87,6 +87,24 @@ def main():
         "strings": 'const text:*u8="a\\n<&>😀é";\r\n'.encode(),
         "names": b"var read:u32=0u32; fn move()->unit{} record R{x:u32;} // defer\n",
         "else-if": b"fn choose()->unit{if true{}else if false{}else{}}",
+        "guards": (
+            b"record R { ok:bool; data:Slots!(Box!(T) when ok, E when !ok);"
+            b" tag:u32; extra:i32 when tag==PRESENT; }"
+        ),
+        "bindings": (
+            b"let value(owner) = cell_new(65i64) else error(code) { return code; }\n"
+            b"let // comment\n Result!(Box!(File), i32).ok(item) = move r "
+            b"else bad(status) { trap; }"
+        ),
+        "arms": (
+            b"match Outer!(T)(move x){Some(inner){match Inner(get(inner)){"
+            b"Yes(y){emit(y);} No{trap;}}} Empty{}} call(v);"
+        ),
+        "identifiers": (
+            b"fn let(when:i32)->i32{return when;} let(7i32); match(v); when(x);"
+            b'var match:i32=0i32; obj.let(v); obj.when; "let value(owner)" // when tag'
+        ),
+        "editing": b"match Broken(move x; let item(a) = f() else problem(",
         "broken-string": b'"unfinished\nfn after()->unit{}\n',
         "broken-escape": b'"bad\\q" fn after()->unit{}\n',
         "numbers": b"0 42u32 0xffu8 18446744073709551615u64 0x 4oops 18446744073709551616u64\n",
@@ -134,6 +152,39 @@ def main():
         "invalid",
     ]
 
+    assert [t for t in results["guards"] if t[0] == b"when"] == [(b"when", "keyword", 0)] * 3
+    for case, keywords, members, bindings in (
+        (
+            "bindings",
+            [b"let", b"let"],
+            [b"value", b"error", b"ok", b"bad"],
+            [b"owner", b"code", b"item", b"status"],
+        ),
+        ("arms", [b"match", b"match"], [b"Some", b"Yes", b"No", b"Empty"], [b"inner", b"y"]),
+        ("editing", [b"match", b"let"], [b"item", b"problem"], [b"a"]),
+    ):
+        spans = results[case]
+        assert [s for s, k, _ in spans if k == "keyword" and s in (b"let", b"match")] == keywords
+        assert [s for s, k, _ in spans if k == "property"] == members
+        assert [s for s, k, m in spans if k == "variable" and m == 1] == bindings
+    for name in (b"Result", b"Box", b"File", b"cell_new"):
+        assert (name, "variable", 0) in results["bindings"]
+    for word in (b"let", b"match", b"when"):
+        assert (word, "variable", 0) in results["identifiers"]
+        assert (word, "keyword", 0) not in results["identifiers"]
+    assert (b"let", "function", 1) in results["identifiers"]
+    assert (b"let", "property", 0) in results["identifiers"]
+    assert (b"match", "variable", 1) in results["identifiers"]
+    assert (b"call", "variable", 0) in results["arms"]
+    for case in ("bindings", "guards", "arms"):
+        path = work / (case + ".crs")
+        assert run(tool, "--tokens", path) == run(
+            build / "crust", "examples/highlight/main.crs", "--tokens", path
+        )
+    heap = ROOT / "examples/owned-result/heap.crs"
+    html = run(tool, "--html", heap)
+    assert html.count(b'<span class="hl-keyword">let</span>') == 3
+    assert b'<span class="hl-variable">Result</span>' in html
     actual = ROOT / "examples/hello/main.crs"
     native = run(tool, "--tokens", actual)
     interpreted = run(build / "crust", "examples/highlight/main.crs", "--tokens", actual)
@@ -194,7 +245,8 @@ def main():
     )
     large = work / "large.crs"
     large.write_text(
-        "// allocation and output growth\n" + "fn sample()->u32{return 42u32;}\n" * 2000
+        "// allocation and output growth\n"
+        + "fn sample()->u32{match Choice(x){Left(v){return v;}Right{trap;}}}\n" * 1000
     )
     production = [*sorted((ROOT / "api").glob("*.crs")), *sorted((ROOT / "stages").rglob("*.crs"))]
     run(work / "library-tests", large, *production)

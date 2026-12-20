@@ -13,7 +13,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "The bundled seed highlighter reads source as data. Custom executables require workspace trust.",
+      "description": "The bundled highlighter reads source as data. Custom executables require workspace trust.",
       "restrictedConfigurations": ["crust.highlighter.path", "crust.highlighter.arguments"]
     }
   },
@@ -30,7 +30,7 @@
       "properties": {
         "crust.highlighter.path": {
           "type": "string", "default": "", "scope": "resource",
-          "description": "Highlight executable. Empty selects the bundled seed service. Relative paths use the workspace folder. Requires workspace trust."
+          "description": "Highlight executable. Empty selects the bundled service. Relative paths use the workspace folder. Requires workspace trust."
         },
         "crust.highlighter.arguments": {
           "type": "array", "items": { "type": "string" }, "default": [], "scope": "resource",

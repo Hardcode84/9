@@ -24,10 +24,10 @@ its spaces and line breaks.
 
 The [root program](../../examples/highlight/main.crs) loads the reader's
 lexical definitions and the highlighting library through `host_source`.
-Its final action selects the seed service:
+Its final action selects the [conditional syntax service](conditional.crs).
 
 ```crs
-return hl_program((*run).argc, (*run).argv, hl_seed, null(*u8));
+return hl_program((*run).argc, (*run).argv, hl_conditional, null(*u8));
 ```
 
 `hl_program` reads the named input as data. It creates a context, calls the
@@ -70,11 +70,19 @@ in that order. Modifier bit 0 means declaration; bit 1 means readonly.
 This legend is fixed for protocol version 1. A syntax service selects these
 classes; it does not supply arbitrary HTML or color values.
 
-The seed service identifies lexical categories and declaration names. It
-does not resolve references, types, or overloads. Names stay in their source
-form; no symbol mangling runs. For example, `read` remains a variable name
-in seed syntax. A resource-language service must select its own contextual
-rules before treating that word as an operator or type qualifier.
+The default service starts with the lexical categories and declaration
+names from `hl_seed`. It also recognizes [conditional fields and bindings](../conditional/README.md#bind-the-active-member).
+It marks `when` in a field guard and `let` and `match` at the start of
+their statements as keywords. A call such as `let(7i32)` keeps its
+ordinary identifier.
+
+The service marks member names in these bindings as properties. It marks
+each new local as a variable declaration. Type names such as `Result` and
+calls such as `cell_new` keep their seed classifications. The service
+uses the source text alone. It never resolves types or overloads.
+
+Use `hl_seed` for seed syntax alone. In this service, `read` remains a
+variable name. A custom service can supply other rules for such names.
 
 ## 3. Prepare a native service
 
@@ -187,12 +195,13 @@ token has a separate allocation and release operation.
 ## 6. Install in VS Code
 
 ```sh
-make vscode
+make all test-tools
+python3 editors/vscode/package.py --binary build/crust-highlight --output build/crust-vscode.vsix
 code --install-extension build/crust-vscode.vsix
 ```
 
 Alternatively, use **Extensions: Install from VSIX...**. Open a `.crs`
-document after installation. The package contains the native seed service
+document after installation. The package contains the native highlighter
 and a small JavaScript adapter. It targets the Linux x86-64 host on which
 the package was built.
 

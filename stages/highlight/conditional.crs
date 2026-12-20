@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record HlMatch {
+    outer: *HlMatch;
+    depth: usize;
+}
+
+record HlConditional {
+    arms: *HlMatch;
+    depth: usize;
+    previous: usize;
+}
+
+fn hl_next(result: *HlResult, index: usize) -> usize {
+    if index < result -> count {
+        index = index + 1usize;
+    }
+    while index < result -> count && result -> spans[index].kind == HL_COMMENT {
+        index = index + 1usize;
+    }
+    return index;
+}
+
+fn hl_symbol(result: *HlResult, index: usize) -> u32 {
+    if index == result -> count {
+        return RR_EOF;
+    }
+    var span: *HlSpan = &result -> spans[index];
+    if span -> kind == HL_OPERATOR && span -> end == span -> begin + 1usize {
+        return result -> source -> bytes[span -> begin] as u32;
+    }
+    return RR_NAME;
+}
+
+fn hl_is(result: *HlResult, index: usize, word: *u8) -> bool {
+    var span: *HlSpan = &result -> spans[index];
+    var offset: usize = 0usize;
+    while span -> begin + offset < span -> end {
+        if word[offset] == 0u8 || word[offset] != result -> source -> bytes[
+            span -> begin + offset
+        ] {
+            return false;
+        }
+        offset = offset + 1usize;
+    }
+    return word[offset] == 0u8;
+}
+
+fn hl_identifier(result: *HlResult, index: usize) -> bool {
+    return index < result -> count && result -> spans[index].kind == HL_VARIABLE && result -> spans[
+        index
+    ].modifiers == 0u32;
+}
+
+fn hl_when(result: *HlResult, previous: usize, index: usize) -> bool {
+    if previous == result -> count {
+        return false;
+    }
+    if !hl_identifier(result, previous) && result -> spans[previous].kind != HL_TYPE && hl_symbol(
+        result,
+        previous
+    ) != RR_RPAREN {
+        return false;
+    }
+    var tag: usize = hl_next(result, index);
+    if hl_symbol(result, tag) == RR_BANG {
+        tag = hl_next(result, tag);
+    }
+    return hl_identifier(result, tag);
+}
+
+fn hl_binding(result: *HlResult, member: usize) -> unit {
+    if member >= result -> count {
+        return;
+    }
+    if !hl_identifier(result, member) && result -> spans[member].kind != HL_PROPERTY {
+        return;
+    }
+    var open: usize = hl_next(result, member);
+    var symbol: u32 = hl_symbol(result, open);
+    if symbol != RR_LPAREN && symbol != RR_LBRACE {
+        return;
+    }
+    result -> spans[member].kind = HL_PROPERTY;
+    if symbol == RR_LBRACE {
+        return;
+    }
+    var binding: usize = hl_next(result, open);
+    if hl_identifier(result, binding) {
+        result -> spans[binding].modifiers = HL_DECLARATION;
+    }
+}
+
+fn hl_group_end(result: *HlResult, open: usize) -> usize {
+    if hl_symbol(result, open) != RR_LPAREN {
+        return open;
+    }
+    var depth: usize = 1usize;
+    var brackets: usize = 0usize;
+    var index: usize = hl_next(result, open);
+    while index < result -> count {
+        var symbol: u32 = hl_symbol(result, index);
+        if symbol == RR_SEMICOLON && brackets == 0usize {
+            return index;
+        }
+        if symbol == RR_LBRACKET {
+            brackets = brackets + 1usize;
+        } else if symbol == RR_RBRACKET && brackets != 0usize {
+            brackets = brackets - 1usize;
+        } else if symbol == RR_LPAREN {
+            depth = depth + 1usize;
+        } else if symbol == RR_RPAREN {
+            depth = depth - 1usize;
+            if depth == 0usize {
+                return hl_next(result, index);
+            }
+        }
+        index = hl_next(result, index);
+    }
+    return index;
+}
+
+fn hl_header(result: *HlResult, index: usize, binding: bool) -> usize {
+    var name: usize = hl_next(result, index);
+    result -> spans[index].kind = HL_KEYWORD;
+    var after: usize = hl_next(result, name);
+    if hl_symbol(result, after) == RR_BANG {
+        after = hl_group_end(result, hl_next(result, after));
+    }
+    if binding {
+        if hl_symbol(result, after) == RR_DOT {
+            name = hl_next(result, after);
+        }
+        hl_binding(result, name);
+        return after;
+    }
+    return hl_group_end(result, after);
+}
+
+fn hl_statement_start(result: *HlResult, previous: usize) -> bool {
+    var symbol: u32 = hl_symbol(result, previous);
+    return symbol == RR_EOF || symbol == RR_LBRACE || symbol == RR_RBRACE || symbol == RR_SEMICOLON;
+}
+
+fn hl_statement(result: *HlResult, state: *HlConditional, index: usize) -> usize {
+    if hl_is(result, index, "when") && hl_when(result, state -> previous, index) {
+        result -> spans[index].kind = HL_KEYWORD;
+    } else if hl_statement_start(result, state -> previous) && hl_identifier(
+        result,
+        hl_next(result, index)
+    ) {
+        if hl_is(result, index, "let") {
+            return hl_header(result, index, true);
+        }
+        if hl_is(result, index, "match") {
+            var body: usize = hl_header(result, index, false);
+            if hl_symbol(result, body) == RR_LBRACE {
+                var frame: *HlMatch = hl_alloc(result, sizeof(HlMatch), alignof(HlMatch)) as *HlMatch;
+                if frame == null(*HlMatch) {
+                    return result -> count;
+                }
+                frame -> outer = state -> arms;
+                frame -> depth = state -> depth + 1usize;
+                state -> arms = frame;
+            }
+            return body;
+        }
+    }
+    return hl_next(result, index);
+}
+
+fn hl_classify(result: *HlResult, state: *HlConditional, index: usize) -> usize {
+    var symbol: u32 = hl_symbol(result, index);
+    var arm: bool = state -> arms != null(*HlMatch) && state -> arms -> depth == state -> depth;
+    if symbol == RR_LBRACE {
+        state -> depth = state -> depth + 1usize;
+    } else if symbol == RR_RBRACE && state -> depth != 0usize {
+        if arm {
+            state -> arms = state -> arms -> outer;
+        }
+        state -> depth = state -> depth - 1usize;
+    } else if hl_identifier(result, index) {
+        if !arm {
+            return hl_statement(result, state, index);
+        }
+        hl_binding(result, index);
+    } else if result -> spans[index].kind == HL_KEYWORD && hl_is(result, index, "else") {
+        hl_binding(result, hl_next(result, index));
+    }
+    return hl_next(result, index);
+}
+
+// Classify conditional statements and field guards in addition to seed syntax.
+fn hl_conditional(result: *HlResult, begin: usize, end: usize, user: *u8) -> bool {
+    var index: usize = result -> count;
+    if !hl_seed(result, begin, end, user) {
+        return false;
+    }
+    var state: HlConditional = make HlConditional {
+        arms: null(*HlMatch),
+        depth: 0usize,
+        previous: result -> count
+    };
+    while index < result -> count {
+        var next: usize = hl_classify(result, &state, index);
+        if result -> spans[index].kind != HL_COMMENT {
+            state.previous = index;
+        }
+        index = next;
+    }
+    return !result -> failed;
+}

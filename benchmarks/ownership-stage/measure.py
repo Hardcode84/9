@@ -7,10 +7,13 @@ import hashlib
 import json
 import os
 import random
+import re
 import statistics
 import subprocess
 import sys
 from pathlib import Path
+
+from compare import MODES, PHASES
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -80,8 +83,12 @@ def opaque(declaration):
     return declaration["text"] + (" opaque;" if declaration["opaque"] else "")
 
 
+def external(declaration):
+    return f'extern {declaration["header"]} = "{declaration["name"]}";'
+
+
 def prepare(experiment, sources, raw_stage):
-    dependencies, target, exports = [], [], []
+    dependencies, target, exports = [], [], {}
     dependency_paths = []
     for path in sources:
         if path.parent == ROOT / "stages/union" and path.name in (
@@ -102,11 +109,12 @@ def prepare(experiment, sources, raw_stage):
         dependency_paths.append(experiment.output / "inputs" / path.relative_to(ROOT))
         for declaration in declarations:
             if declaration["kind"] == 1:
-                exports.append(declaration["name"])
-                declaration["text"] = (
-                    "extern " + declaration["header"] + f' = "{declaration["name"]}";'
-                )
-            dependencies.append(declaration)
+                exports[declaration["name"]] = external(declaration)
+            else:
+                dependencies.append(declaration)
+    experiment.write("imports.crs", "\n".join(exports.values()))
+    (entry,) = (d for d in target if d["kind"] == 1 and d["name"] == "union_program")
+    experiment.write("raw-api.crs", external(entry))
     raw = "\n".join(d["text"] for d in dependencies + target)
     port = "\n".join(opaque(d) for d in dependencies + target)
     experiment.write("raw.crs", raw)
@@ -147,6 +155,11 @@ def prepare(experiment, sources, raw_stage):
     experiment.write(
         "field.crs",
         port + "\nfn probe_serial(stage:read SuStage)->usize { return stage.serial; }\n",
+    )
+    experiment.write(
+        "foreign.crs",
+        port
+        + "\nfn probe_foreign() -> unit { var callback: fn(*u8) -> unit = crust0_host_free; }\n",
     )
     provider = "\n".join(
         experiment.capture(ROOT / "stages/union" / name).read_text() for name in PROVIDER_FILES
@@ -209,10 +222,22 @@ def probe(experiment, driver, source, selected="*", mode="checked", expected=0, 
             experiment.output / f"{source}.crs",
             experiment.output / f"{source}.c",
             experiment.output / f"{source}.rsp",
+            experiment.output / "imports.crs",
             *([experiment.output / client] if client else []),
         ],
         expected,
     )
+
+
+def compile_mode(experiment, driver, mode):
+    result = probe(
+        experiment,
+        driver,
+        mode,
+        mode=MODES[mode],
+        client="arena-checked.crs" if mode == "arena" else None,
+    )
+    return dict(zip(PHASES, map(int, result.stdout.split()), strict=True))
 
 
 def compile_object(experiment, name, flags):
@@ -251,21 +276,33 @@ def native_checks(experiment, dependency_paths, exports, corpus):
         ]
     )
     main = experiment.capture(HERE / "main.crs")
-    main_object = work / "main.o"
-    experiment.run(
-        [
-            ROOT / "build/crust-c",
-            "--object",
-            "-o",
-            main_object,
-            work / "main-imports.crs",
-            experiment.capture(ROOT / "stages/union/api.crs"),
-            main,
-        ]
-    )
+    callers = {}
+    for variant, api, arguments in (
+        ("raw", work / "raw-api.crs", "request"),
+        ("arena", experiment.capture(ROOT / "stages/union/api.crs"), "request, c_backend_build"),
+    ):
+        entry = experiment.write(
+            f"{variant}-entry.crs",
+            f"fn benchmark_union(request: *CrustBuild) -> i32 {{ return union_program({arguments}); }}\n",
+        )
+        callers[variant] = work / f"{variant}-main.o"
+        experiment.run(
+            [
+                ROOT / "build/crust-c",
+                "--object",
+                "-o",
+                callers[variant],
+                work / "main-imports.crs",
+                work / "imports.crs",
+                api,
+                entry,
+                main,
+                *[arg for flag in flags for arg in ("--cflag", flag)],
+            ]
+        )
     runtime = experiment.write("runtime.crs", corpus.RUNTIME)
     artifacts = []
-    for name in ("raw", "opaque", "generic-raw", "generic", "arena"):
+    for name in MODES:
         obj = compile_object(experiment, name, flags)
         compiler = work / f"{name}-union"
         experiment.run(
@@ -273,7 +310,7 @@ def native_checks(experiment, dependency_paths, exports, corpus):
                 "gcc",
                 *flags,
                 "-no-pie",
-                main_object,
+                callers["arena" if name == "arena" else "raw"],
                 obj,
                 dependencies,
                 ROOT / "build/libcrust0.a",
@@ -283,8 +320,22 @@ def native_checks(experiment, dependency_paths, exports, corpus):
             ]
         )
         c_output, symbols = work / f"{name}-target.c", work / f"{name}-target.rsp"
-        experiment.run([compiler, "--emit", "-o", c_output, "--symbols", symbols, runtime])
-        artifacts.append((c_output.read_bytes(), symbols.read_bytes()))
+        experiment.run(
+            [
+                compiler,
+                "--emit",
+                "-o",
+                c_output,
+                "--symbols",
+                symbols,
+                "--export",
+                "verify",
+                runtime,
+            ]
+        )
+        names = symbols.read_bytes()
+        assert b'=verify"' in names, (name, "missing verify export")
+        artifacts.append((c_output.read_bytes(), names))
         obj = compile_object(experiment, name + "-target", flags)
         binary = work / f"{name}-target"
         experiment.run(["gcc", *flags, "-no-pie", obj, "-o", binary])
@@ -333,6 +384,7 @@ def main():
     experiment = Experiment(output)
     for path in (
         HERE / "inspect.crs",
+        HERE / "compare.py",
         Path(__file__),
         ROOT / "tests/union.py",
         ROOT / "tests/prepare.py",
@@ -344,12 +396,15 @@ def main():
     driver = compile_driver(
         experiment, packages.sources(ROOT / "build", "generics/ownership/package.crs")
     )
+    for mode in MODES:
+        compile_mode(experiment, driver, mode)
     attempts = {}
     for name, selected, expected in (
         ("raw", "*", "persistent pointers require"),
         ("unannotated", "*", "persistent pointers require"),
         ("borrow", "probe_layout_record", "pointer argument requires a declared domain interface"),
         ("field", "probe_serial", "opaque fields are private to the trusted implementation"),
+        ("foreign", "*", "unsafe functions can only be called directly"),
     ):
         result = probe(experiment, driver, name, selected, expected=1)
         assert expected in result.stderr, result.stderr
@@ -452,33 +507,21 @@ def main():
         result = probe(experiment, driver, "arena", client=path, expected=1)
         assert diagnostic in result.stderr, (name, result.stderr)
         checked_rejections[name] = result.stderr
+    validation = native_checks(experiment, paths, exports, corpus)
+    validated = {
+        path: path.read_bytes()
+        for mode in MODES
+        for path in (output / f"{mode}.c", output / f"{mode}.rsp")
+    }
     rng = random.Random(0)
     samples = []
     for _ in range(args.rounds):
-        modes = ["raw", "opaque", "generic-raw", "generic", "arena"]
+        modes = list(MODES)
         rng.shuffle(modes)
-        sample = {}
-        for mode in modes:
-            frontend = {
-                "raw": "raw",
-                "opaque": "checked",
-                "generic-raw": "generic",
-                "generic": "checked",
-                "arena": "checked",
-            }[mode]
-            result = probe(
-                experiment,
-                driver,
-                mode,
-                mode=frontend,
-                client="arena-checked.crs" if mode == "arena" else None,
-            )
-            sample[mode] = dict(
-                zip(
-                    ("read_ns", "check_ns", "emit_ns"), map(int, result.stdout.split()), strict=True
-                )
-            )
-        samples.append(sample)
+        samples.append({mode: compile_mode(experiment, driver, mode) for mode in modes})
+        for path, data in validated.items():
+            assert path.read_bytes() == data, f"timed output differs from validated output: {path}"
+    union = output / "inputs/stages/union"
     report = {
         "status": "production union algorithms checked; arena, reader, AST, native driver and type adapters retain explicit trust",
         "scope": "union stage; raw reader and C backend dependencies behind native interfaces",
@@ -507,10 +550,9 @@ def main():
             "checked_functions": sum(
                 line.startswith("fn ") for line in checked_source.splitlines()
             ),
-            "checked_source_lines": len((output / "arena-checked.crs").read_text().splitlines()),
+            "checked_source_lines": len(checked_source.splitlines()),
             "provider_source_lines": sum(
-                len((ROOT / "stages/union" / name).read_text().splitlines())
-                for name in PROVIDER_FILES
+                len((union / name).read_text().splitlines()) for name in PROVIDER_FILES
             ),
             "raw_functions_outside_provider": sum(
                 d["kind"] == 1
@@ -519,24 +561,20 @@ def main():
                 not in {str((raw_stage / name).relative_to(ROOT)) for name in RAW_FILES}
             ),
             "dependency_source_lines": sum(len(path.read_text().splitlines()) for path in paths),
-            "model_source_lines": len((ROOT / "stages/union/model.crs").read_text().splitlines()),
-            "checked_borrow_parameters": checked_source.count(":read ")
-            + checked_source.count(":mut "),
+            "model_source_lines": len((union / "model.crs").read_text().splitlines()),
+            "checked_borrow_parameters": len(re.findall(r":\s*(?:read|mut)\b", checked_source)),
             "checked_effect_annotations": checked_source.count("access("),
             "provider_functions": sum(
                 line.startswith("fn ")
                 for name in PROVIDER_FILES
-                for line in (ROOT / "stages/union" / name).read_text().splitlines()
+                for line in (union / name).read_text().splitlines()
             ),
             "boundary": "arena and map storage, AST reads and writes, cursor representation, reader atoms, type adapters, native ABI and IO; model initialization remains raw",
             "restructuring": "retained variant-name map; checked grammar, pass ordering and lowering; nullable scoped handles and mutable cursors; publication requires an error-free context",
         },
         "phase_median_ns": {
-            mode: {
-                phase: statistics.median(s[mode][phase] for s in samples)
-                for phase in ("read_ns", "check_ns", "emit_ns")
-            }
-            for mode in ("raw", "opaque", "generic-raw", "generic", "arena")
+            mode: {phase: statistics.median(s[mode][phase] for s in samples) for phase in PHASES}
+            for mode in MODES
         },
         "checked_production_frontend_ratio": statistics.median(
             sum(s["arena"].values()) / sum(s["raw"].values()) for s in samples
@@ -551,7 +589,7 @@ def main():
         "standalone_generic_frontend_ratio": statistics.median(
             sum(s["generic-raw"].values()) / sum(s["raw"].values()) for s in samples
         ),
-        "validation": native_checks(experiment, paths, exports, corpus),
+        "validation": validation,
         "commands": experiment.commands,
         "sha256": experiment.hashes,
     }

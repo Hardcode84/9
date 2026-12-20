@@ -57,7 +57,7 @@ def main():
     inputs.mkdir()
     reference = directories["baseline"]
     hashes = {}
-    for name in (*MODES, "arena-checked"):
+    for name in (*MODES, "arena-checked", "imports"):
         source = reference / f"{name}.crs"
         saved = inputs / source.name
         saved.write_bytes(source.read_bytes())
@@ -77,6 +77,7 @@ def main():
                 inputs / f"{mode}.crs",
                 c_output,
                 symbols,
+                inputs / "imports.crs",
             ]
             if mode == "arena":
                 command.append(inputs / "arena-checked.crs")

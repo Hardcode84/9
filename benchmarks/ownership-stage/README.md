@@ -16,8 +16,9 @@ python3 benchmarks/ownership-stage/measure.py \
 ```
 
 Select preserved raw `layout.crs`, `nodes.crs`, `lower.crs`, `read.crs`, and
-`program.crs` implementations as the control. Keep these files under `build/`
-with their capture metadata.
+`program.crs` implementations as the control. Use the version with the
+one-argument function `union_program(request)`. Keep these files under
+`build/` with their capture metadata.
 The harness records their exact bytes and hashes. It uses current reader and
 backend dependencies for both candidates.
 Use a new output directory for each run. The script captures source bytes,
@@ -31,11 +32,15 @@ pass publishes a cached layout before recursive calls, then completes that
 layout and changes the declaration's storage fields. The owning context keeps
 all of these allocations live.
 
-The experiment obtains source lists from the production package. It uses the
-seed reader to locate declarations and bodies. The reader and C backend stay
-behind native interfaces, with their real implementations linked into the
-test executable. Trust counts distinguish those dependencies from the union
-stage being evaluated.
+The experiment gets the source lists from the production package. The seed
+reader locates each function definition in the reader and C backend sources.
+The harness copies each signature into `imports.crs` and exports the same
+name from `dependencies.o`. Each executable links this object once.
+
+The ownership checker reads `imports.crs` as a trusted source interface.
+This lets the union stage store `c_backend_build` as a callback. Foreign
+declarations stay in the main source. A separate test checks that the
+checker rejects `crust0_host_free` as a callback.
 
 The generated candidates test these changes:
 
@@ -67,8 +72,17 @@ Five builds must produce identical target C and symbol maps:
 4. Typed cache lookup through ownership, with all stage bodies trusted.
 5. The production stage with its grammar, layout, lowering, and pass bodies checked.
 
-Each build runs the union runtime corpus and rejects the union error corpus.
-The stage, dependency implementations, and generated target use ASan and UBSan.
+The harness first compiles all five valid inputs. It then checks the expected
+diagnostics for invalid inputs. The first four builds use a caller that passes
+only the request. The harness gets its declaration from the raw definition.
+The production caller uses the [current interface](../../stages/union/api.crs)
+and passes the request and `c_backend_build`.
+
+Each build exports `verify` to exercise the symbol map. It runs the union
+runtime corpus and rejects the union error corpus. The caller, stage,
+dependencies, and generated target use ASan and UBSan. Timing starts after
+these checks pass. Each round must reproduce the validated stage C files
+and symbol maps.
 
 The compiled measurement driver times source reading, semantic checks, and
 emission separately. Samples use fresh processes and a randomized paired order
@@ -125,8 +139,9 @@ boundary. A performance improvement requires its own measured comparison.
 
 ## Compare a frontend change
 
-Keep the baseline capture. Run `measure.py` into a new candidate directory.
-Then use both compiled drivers on the baseline's exact source bytes:
+Use two captures that contain `imports.crs`. Keep the baseline capture.
+Run `measure.py` into a new candidate directory. Then run both compiled
+drivers on the same baseline sources, including the dependency interface.
 
 ```sh
 python3 benchmarks/ownership-stage/compare.py \

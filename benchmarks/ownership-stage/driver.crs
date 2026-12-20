@@ -54,17 +54,12 @@ fn probe_names(context: *CrustContext) -> unit {
     }
 }
 
-fn probe_emit(program: *OgProgram, raw: bool, argv: **u8) -> bool {
+fn probe_emit(program: *OgProgram, argv: **u8) -> bool {
     var stage: CStage = uninit;
     c_stage_init(&stage, &program -> generics.context);
     probe_names(&program -> generics.context);
     var start: u64 = probe_clock();
-    var valid: bool = false;
-    if raw {
-        valid = c_emit(&stage, null(*CrustDecl));
-    } else {
-        valid = c_emit(&stage, null(*CrustDecl));
-    }
+    var valid: bool = c_emit(&stage, null(*CrustDecl));
     var elapsed: u64 = probe_clock() - start;
     if valid {
         c_buffer_bytes(&stage.header, stage.body.data, stage.body.size);
@@ -85,6 +80,7 @@ fn probe_emit(program: *OgProgram, raw: bool, argv: **u8) -> bool {
 fn probe_compile(
     program: *OgProgram,
     source: *CrustSource,
+    imports: *CrustSource,
     client: *CrustSource,
     argv: **u8
 ) -> bool {
@@ -94,12 +90,22 @@ fn probe_compile(
     var valid: bool = false;
     if raw {
         var parsed: *CrustUnit = null(*CrustUnit);
-        valid = crust_read(&program -> generics.context, source, &parsed);
+        valid = crust_read(&program -> generics.context, source, &parsed) && crust_read(
+            &program -> generics.context,
+            imports,
+            &parsed
+        );
     } else {
         if checked {
-            valid = og_read(program, source, false) && probe_trust(program, argv[2usize]);
+            valid = og_read(program, source, false) && probe_trust(program, argv[2usize]) && os_interface_read(
+                &program -> parsed,
+                imports
+            );
         } else {
-            valid = gp_read(&program -> generics, source);
+            valid = gp_read(&program -> generics, source) && gp_read(
+                &program -> generics,
+                imports
+            );
         }
     }
     if valid && client != null(*CrustSource) {
@@ -124,61 +130,57 @@ fn probe_compile(
     if !valid {
         return false;
     }
-    return probe_number(read_time) && probe_number(check_time) && probe_emit(
-        program,
-        !checked,
-        argv
-    ) && crust0_host_write_stream(1u32, "\n", 1usize) == 0i32;
+    return probe_number(read_time) && probe_number(check_time) && probe_emit(program, argv) && crust0_host_write_stream(
+        1u32,
+        "\n",
+        1usize
+    ) == 0i32;
+}
+
+fn probe_load(source: *CrustSource, path: *u8, identity: u64) -> bool {
+    source -> path = path;
+    source -> identity = identity;
+    return crust0_host_read_file(path, &source -> bytes, &source -> size) == 0i32;
 }
 
 fn main(argc: i32, argv: **u8) -> i32 {
-    if argc != 6i32 && argc != 7i32 {
+    if argc != 7i32 && argc != 8i32 {
         return 2i32;
     }
-    if argc == 7i32 && !c_equal(argv[1usize], "checked") {
-        return 2i32;
-    }
-    if !c_equal(argv[1usize], "raw") && !c_equal(argv[1usize], "checked") && !c_equal(
-        argv[1usize],
-        "generic"
+    var checked: bool = c_equal(argv[1usize], "checked");
+    if !checked && (
+        argc == 8i32 || (
+            !c_equal(argv[1usize], "raw") && !c_equal(argv[1usize], "generic")
+        )
     ) {
         return 2i32;
     }
-    var bytes: *u8 = null(*u8);
-    var size: usize = 0usize;
-    if crust0_host_read_file(argv[3usize], &bytes, &size) != 0i32 {
+    var source: CrustSource = uninit;
+    var imports: CrustSource = uninit;
+    var client: CrustSource = uninit;
+    if !probe_load(&source, argv[3usize], 1u64) {
         return 2i32;
     }
-    var source: CrustSource = make CrustSource {
-        path: argv[3usize],
-        bytes: bytes,
-        size: size,
-        identity: 1u64
-    };
-    var client_bytes: *u8 = null(*u8);
-    var client_size: usize = 0usize;
-    if argc == 7i32 && crust0_host_read_file(argv[6usize], &client_bytes, &client_size) != 0i32 {
-        crust0_host_free(bytes);
+    if !probe_load(&imports, argv[6usize], 2u64) {
+        crust0_host_free(source.bytes);
         return 2i32;
     }
-    var client: CrustSource = make CrustSource {
-        path: source.path,
-        bytes: client_bytes,
-        size: client_size,
-        identity: 2u64
-    };
     var client_source: *CrustSource = null(*CrustSource);
-    if argc == 7i32 {
-        client.path = argv[6usize];
+    if argc == 8i32 {
+        if !probe_load(&client, argv[7usize], 3u64) {
+            crust0_host_free(imports.bytes);
+            crust0_host_free(source.bytes);
+            return 2i32;
+        }
         client_source = &client;
     }
     var program: OgProgram = uninit;
-    if c_equal(argv[1usize], "checked") {
-        og_init(&program, null(*CrustAllocator), 3u64);
+    if checked {
+        og_init(&program, null(*CrustAllocator), 4u64);
     } else {
-        gp_init(&program.generics, null(*CrustAllocator), 2u64);
+        gp_init(&program.generics, null(*CrustAllocator), 3u64);
     }
-    var valid: bool = probe_compile(&program, &source, client_source, argv);
+    var valid: bool = probe_compile(&program, &source, &imports, client_source, argv);
     if program.generics.syntax.error_count != 0usize {
         c_driver_diagnostic(&program.generics.syntax, argv[0usize]);
     }
@@ -186,8 +188,11 @@ fn main(argc: i32, argv: **u8) -> i32 {
         c_driver_diagnostic(&program.generics.context, argv[0usize]);
     }
     og_destroy(&program);
-    crust0_host_free(bytes);
-    crust0_host_free(client_bytes);
+    crust0_host_free(source.bytes);
+    crust0_host_free(imports.bytes);
+    if client_source != null(*CrustSource) {
+        crust0_host_free(client.bytes);
+    }
     if valid {
         return 0i32;
     }

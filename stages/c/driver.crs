@@ -27,10 +27,10 @@ fn c_driver_object(driver: *CDriver, source: *u8, output: *u8, mode: u32) -> boo
 
 fn c_driver_compile(driver: *CDriver, compile: fn(*CDriver, *u8, *u8, u32) -> bool) -> bool {
     var kind: i32 = c_driver_output_kind(driver, (*(*driver).options).output);
-    if kind < 0i32 {
+    if kind == C_PATH_ERROR {
         return false;
     }
-    if kind == 2i32 || c_equal((*(*driver).options).output, "-") {
+    if kind == C_PATH_OTHER || c_equal((*(*driver).options).output, "-") {
         return c_driver_error(
             driver,
             "object and executable outputs require a regular file path"
@@ -42,8 +42,8 @@ fn c_driver_compile(driver: *CDriver, compile: fn(*CDriver, *u8, *u8, u32) -> bo
         return false;
     }
     var destination: *u8 = (*(*driver).options).output;
-    var source: *u8 = c_driver_temporary(driver, destination, 384u32);
-    var response: *u8 = c_driver_temporary(driver, destination, 384u32);
+    var source: *u8 = c_driver_temporary(driver, destination, c_driver_private_mode());
+    var response: *u8 = c_driver_temporary(driver, destination, c_driver_private_mode());
     var original: *u8 = c_driver_temporary(driver, destination, mode);
     var object: *u8 = c_driver_temporary(driver, destination, mode);
     var binary: *u8 = c_driver_temporary(driver, destination, mode);
@@ -280,10 +280,10 @@ fn c_driver_dump_temporary(
     temporary: **u8
 ) -> bool {
     var kind: i32 = c_driver_output_kind(driver, path);
-    if kind < 0i32 {
+    if kind == C_PATH_ERROR {
         return false;
     }
-    if kind == 2i32 {
+    if kind == C_PATH_OTHER {
         return true;
     }
     * temporary = c_driver_temporary(driver, path, c_driver_output_mode(driver, path));

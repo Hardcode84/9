@@ -19,17 +19,21 @@ fn cache_tool(context: *CrustContext, arguments: **u8, output: *u8) -> bool {
     }
     if pid == 0i32 {
         if output != null(*u8) {
-            var fd: i32 = cache_open(output, 577i32, 384u32);
+            var fd: i32 = cache_open(
+                output,
+                LINUX_O_WRONLY | LINUX_O_CREAT | LINUX_O_TRUNC,
+                LINUX_OWNER_RW
+            );
             if fd < 0i32 {
-                native_exit(126i32);
+                native_exit(TOOL_REDIRECT_FAILED);
                 trap;
             }
-            if cache_dup2(fd, 1i32) < 0i32 {
-                native_exit(126i32);
+            if cache_dup2(fd, LINUX_STDOUT_FILENO) < 0i32 {
+                native_exit(TOOL_REDIRECT_FAILED);
                 trap;
             }
-            if fd != 1i32 && cache_close(fd) != 0i32 {
-                native_exit(126i32);
+            if fd != LINUX_STDOUT_FILENO && cache_close(fd) != 0i32 {
+                native_exit(TOOL_REDIRECT_FAILED);
                 trap;
             }
         }
@@ -39,7 +43,7 @@ fn cache_tool(context: *CrustContext, arguments: **u8, output: *u8) -> bool {
             null(*u8)
         };
         cache_execve(arguments[0usize], arguments, &environment[0usize]);
-        native_exit(127i32);
+        native_exit(TOOL_EXEC_FAILED);
         trap;
     }
     var status: i32 = 0i32;
@@ -48,7 +52,7 @@ fn cache_tool(context: *CrustContext, arguments: **u8, output: *u8) -> bool {
         if result == pid {
             break;
         }
-        if result < 0i32 && *native_errno() == 4i32 {
+        if result < 0i32 && *native_errno() == LINUX_EINTR {
             continue;
         }
         return native_error(context, "cannot wait for cache tool");
@@ -61,7 +65,7 @@ fn cache_tool(context: *CrustContext, arguments: **u8, output: *u8) -> bool {
 
 // The caller owns the cache directory. Do not share it with untrusted writers.
 fn cache_directory(context: *CrustContext, path: *u8) -> bool {
-    if cache_mkdir(path, 448u32) == 0i32 || *native_errno() == 17i32 {
+    if cache_mkdir(path, LINUX_S_IRWXU) == 0i32 || *native_errno() == LINUX_EEXIST {
         return true;
     }
     return native_error(context, "cannot create cache directory");

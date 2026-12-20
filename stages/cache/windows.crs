@@ -187,14 +187,13 @@ fn cache_directory(context: *CrustContext, path: *u8) -> bool {
         return true;
     }
     var code: u32 = win_last_error();
-    if code != 183u32 {
+    if code != WIN_ERROR_ALREADY_EXISTS {
         return win_error(context, "cannot create artifact directory", code);
     }
     var attributes: u32 = win_attributes(wide);
-    return (attributes != ~0u32 && (attributes & 16u32) != 0u32) || native_error(
-        context,
-        "artifact path is not a directory"
-    );
+    return (
+        attributes != WIN_INVALID_FILE_ATTRIBUTES && (attributes & WIN_FILE_ATTRIBUTE_DIRECTORY) != 0u32
+    ) || native_error(context, "artifact path is not a directory");
 }
 fn cache_remove(context: *CrustContext, path: *u8) -> bool {
     if path == null(*u8) {

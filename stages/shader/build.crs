@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 fn sp_tools(stage: *SpStage, driver: *CDriver, output: *u8) -> bool {
-    var source: *u8 = c_driver_temporary(driver, output, 438u32);
-    var binary: *u8 = c_driver_temporary(driver, output, 438u32);
-    var normalized: *u8 = c_driver_temporary(driver, output, 438u32);
+    var mode: u32 = c_driver_default_mode();
+    var source: *u8 = c_driver_temporary(driver, output, mode);
+    var binary: *u8 = c_driver_temporary(driver, output, mode);
+    var normalized: *u8 = c_driver_temporary(driver, output, mode);
     if source == null(*u8) || binary == null(*u8) || normalized == null(*u8) {
         return false;
     }

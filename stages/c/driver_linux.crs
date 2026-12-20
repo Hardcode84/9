@@ -112,18 +112,26 @@ fn c_driver_temporary_name(driver: *CDriver, destination: *u8) -> *u8 {
     return c_buffer_end(&buffer);
 }
 
+fn c_driver_default_mode() -> u32 {
+    return LINUX_FILE_PERMISSIONS;
+}
+
+fn c_driver_private_mode() -> u32 {
+    return LINUX_OWNER_RW;
+}
+
 fn c_driver_output_mode(driver: *CDriver, path: *u8) -> u32 {
     var info: CDriverStat = uninit;
     if c_driver_lstat(path, &info) == 0i32 {
-        if (info.mode & 61440u32) != 32768u32 {
+        if (info.mode & LINUX_S_IFMT) != LINUX_S_IFREG {
             c_driver_error(driver, "output changed to a nonregular file");
             return 0u32;
         }
         // The toolchain must read and write the temporary before publication.
-        return (info.mode & 511u32) | 384u32;
+        return (info.mode & LINUX_PERMISSIONS) | LINUX_OWNER_RW;
     }
-    if *c_driver_errno() == 2i32 {
-        return 511u32;
+    if *c_driver_errno() == LINUX_ENOENT {
+        return LINUX_PERMISSIONS;
     }
     c_driver_io_error(driver, "cannot inspect output permissions", path, *c_driver_errno());
     return 0u32;
@@ -147,8 +155,11 @@ fn c_driver_temporary(driver: *CDriver, destination: *u8, mode: u32) -> *u8 {
         if path == null(*u8) {
             return null(*u8);
         }
-        // Linux O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC.
-        var descriptor: i32 = c_driver_open(path, 524481i32, mode & 438u32);
+        var descriptor: i32 = c_driver_open(
+            path,
+            LINUX_O_WRONLY | LINUX_O_CREAT | LINUX_O_EXCL | LINUX_O_CLOEXEC,
+            mode & LINUX_FILE_PERMISSIONS
+        );
         if descriptor >= 0i32 {
             *item = make CDriverTemp {
                 path: path,
@@ -162,13 +173,13 @@ fn c_driver_temporary(driver: *CDriver, destination: *u8, mode: u32) -> *u8 {
             return null(*u8);
         }
         var error: i32 = *c_driver_errno();
-        if error != 17i32 {
+        if error != LINUX_EEXIST {
             c_driver_io_error(driver, "cannot create temporary for", destination, error);
             return null(*u8);
         }
         attempt = attempt + 1usize;
     }
-    c_driver_io_error(driver, "cannot create temporary for", destination, 17i32);
+    c_driver_io_error(driver, "cannot create temporary for", destination, LINUX_EEXIST);
     return null(*u8);
 }
 
@@ -177,7 +188,7 @@ fn c_driver_cleanup(driver: *CDriver, keep: *u8) -> bool {
     var item: *CDriverTemp = (*driver).temporary;
     while item != null(*CDriverTemp) {
         if keep == null(*u8) || !c_equal((*item).path, keep) {
-            if c_driver_unlink((*item).path) != 0i32 && *c_driver_errno() != 2i32 {
+            if c_driver_unlink((*item).path) != 0i32 && *c_driver_errno() != LINUX_ENOENT {
                 var prefix: *u8 = "cannot remove temporary '";
                 crust0_host_write_stream(2u32, prefix, c_length(prefix));
                 crust0_host_write_stream(
@@ -194,22 +205,20 @@ fn c_driver_cleanup(driver: *CDriver, keep: *u8) -> bool {
     return success;
 }
 
-// Return 0 for an absent path, 1 for a regular file, and 2 for another file kind.
-
 fn c_driver_output_kind(driver: *CDriver, path: *u8) -> i32 {
     var info: CDriverStat = uninit;
     if c_driver_lstat(path, &info) == 0i32 {
-        if (info.mode & 61440u32) == 32768u32 {
-            return 1i32;
+        if (info.mode & LINUX_S_IFMT) == LINUX_S_IFREG {
+            return C_PATH_REGULAR;
         }
-        return 2i32;
+        return C_PATH_OTHER;
     }
     var error: i32 = *c_driver_errno();
-    if error == 2i32 {
-        return 0i32;
+    if error == LINUX_ENOENT {
+        return C_PATH_ABSENT;
     }
     c_driver_io_error(driver, "cannot inspect output", path, error);
-    return -1i32;
+    return C_PATH_ERROR;
 }
 
 fn c_driver_write(driver: *CDriver, path: *u8, buffer: *CBuffer) -> bool {
@@ -222,10 +231,10 @@ fn c_driver_write(driver: *CDriver, path: *u8, buffer: *CBuffer) -> bool {
 fn c_driver_publish(driver: *CDriver, temporary: *u8, output: *u8) -> bool {
     var info: CDriverStat = uninit;
     if c_driver_lstat(output, &info) == 0i32 {
-        if (info.mode & 61440u32) != 32768u32 {
+        if (info.mode & LINUX_S_IFMT) != LINUX_S_IFREG {
             return c_driver_error(driver, "output changed to a nonregular file");
         }
-        if c_driver_chmod(temporary, info.mode & 511u32) != 0i32 {
+        if c_driver_chmod(temporary, info.mode & LINUX_PERMISSIONS) != 0i32 {
             return c_driver_io_error(
                 driver,
                 "cannot set output permissions",
@@ -234,7 +243,7 @@ fn c_driver_publish(driver: *CDriver, temporary: *u8, output: *u8) -> bool {
             );
         }
     } else {
-        if *c_driver_errno() != 2i32 {
+        if *c_driver_errno() != LINUX_ENOENT {
             return c_driver_io_error(
                 driver,
                 "cannot inspect output permissions",
@@ -248,6 +257,11 @@ fn c_driver_publish(driver: *CDriver, temporary: *u8, output: *u8) -> bool {
     }
     return true;
 }
+
+const C_WAIT_SIGNAL_MASK: i32 = 127i32;
+const C_WAIT_EXIT_SHIFT: i32 = 8i32;
+const C_WAIT_EXIT_MASK: i32 = 255i32;
+const C_SIGNAL_STATUS_BASE: i32 = 128i32;
 
 fn c_driver_run(driver: *CDriver, count: usize, mode: u32) -> bool {
     (*driver).command[count] = null(*u8);
@@ -263,7 +277,7 @@ fn c_driver_run(driver: *CDriver, count: usize, mode: u32) -> bool {
     if pid == 0i32 {
         // Change only the child mask. Linkers add execute bits before publication.
         var inherited_mask: u32 = c_driver_umask(0u32);
-        c_driver_umask(inherited_mask | ((~mode) & 511u32));
+        c_driver_umask(inherited_mask | ((~mode) & LINUX_PERMISSIONS));
         c_driver_execvp((*driver).command[0usize], (*driver).command);
         var prefix: *u8 = "cannot execute ";
         crust0_host_write_stream(2u32, prefix, c_length(prefix));
@@ -273,7 +287,7 @@ fn c_driver_run(driver: *CDriver, count: usize, mode: u32) -> bool {
             c_length((*driver).command[0usize])
         );
         crust0_host_write_stream(2u32, "\n", 1usize);
-        c_driver_exit(127i32);
+        c_driver_exit(TOOL_EXEC_FAILED);
         trap;
     }
     var status: i32 = 0i32;
@@ -282,7 +296,7 @@ fn c_driver_run(driver: *CDriver, count: usize, mode: u32) -> bool {
         if result == pid {
             break;
         }
-        if result < 0i32 && *c_driver_errno() == 4i32 {
+        if result < 0i32 && *c_driver_errno() == LINUX_EINTR {
             continue;
         }
         return c_driver_io_error(
@@ -292,10 +306,10 @@ fn c_driver_run(driver: *CDriver, count: usize, mode: u32) -> bool {
             *c_driver_errno()
         );
     }
-    if (status & 127i32) == 0i32 {
-        (*driver).process_status = (status >> 8i32) & 255i32;
+    if (status & C_WAIT_SIGNAL_MASK) == 0i32 {
+        (*driver).process_status = (status >> C_WAIT_EXIT_SHIFT) & C_WAIT_EXIT_MASK;
     } else {
-        (*driver).process_status = 128i32 + (status & 127i32);
+        (*driver).process_status = C_SIGNAL_STATUS_BASE + (status & C_WAIT_SIGNAL_MASK);
     }
     if (*driver).process_status == 0i32 {
         return true;
@@ -321,7 +335,7 @@ fn c_driver_canonical(driver: *CDriver, path: *u8) -> *u8 {
         return copied;
     }
     var error: i32 = *c_driver_errno();
-    if error != 2i32 {
+    if error != LINUX_ENOENT {
         c_driver_io_error(driver, "cannot resolve paired output", path, error);
         return null(*u8);
     }
@@ -331,7 +345,7 @@ fn c_driver_canonical(driver: *CDriver, path: *u8) -> *u8 {
         return null(*u8);
     }
     error = *c_driver_errno();
-    if error != 2i32 {
+    if error != LINUX_ENOENT {
         c_driver_io_error(driver, "cannot inspect paired output", path, error);
         return null(*u8);
     }
@@ -391,7 +405,7 @@ fn c_driver_distinct_outputs(driver: *CDriver) -> bool {
     var output_info: CDriverStat = uninit;
     var symbols_info: CDriverStat = uninit;
     var output_exists: bool = c_driver_lstat(output_path, &output_info) == 0i32;
-    if !output_exists && *c_driver_errno() != 2i32 {
+    if !output_exists && *c_driver_errno() != LINUX_ENOENT {
         return c_driver_io_error(
             driver,
             "cannot inspect paired output",
@@ -400,7 +414,7 @@ fn c_driver_distinct_outputs(driver: *CDriver) -> bool {
         );
     }
     var symbols_exist: bool = c_driver_lstat(symbols_path, &symbols_info) == 0i32;
-    if !symbols_exist && *c_driver_errno() != 2i32 {
+    if !symbols_exist && *c_driver_errno() != LINUX_ENOENT {
         return c_driver_io_error(
             driver,
             "cannot inspect paired output",

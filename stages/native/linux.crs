@@ -54,7 +54,7 @@ fn native_tool(context: *CrustContext, arguments: **u8) -> bool {
     }
     if pid == 0i32 {
         native_execvp(arguments[0usize], arguments);
-        native_exit(127i32);
+        native_exit(TOOL_EXEC_FAILED);
         trap;
     }
     var status: i32 = 0i32;
@@ -63,7 +63,7 @@ fn native_tool(context: *CrustContext, arguments: **u8) -> bool {
         if result == pid {
             break;
         }
-        if result < 0i32 && *native_errno() == 4i32 {
+        if result < 0i32 && *native_errno() == LINUX_EINTR {
             continue;
         }
         return native_error(context, "cannot wait for native tool");
@@ -116,7 +116,7 @@ fn native_image(context: *CrustContext, session: *NativeSession) -> *NativeImage
 }
 
 fn native_remove(context: *CrustContext, path: *u8) -> bool {
-    if native_unlink(path) == 0i32 || *native_errno() == 2i32 {
+    if native_unlink(path) == 0i32 || *native_errno() == LINUX_ENOENT {
         return true;
     }
     return native_error(context, "cannot remove native temporary file");

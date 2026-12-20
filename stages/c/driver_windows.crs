@@ -27,10 +27,17 @@ fn c_driver_windows_result(driver: *CDriver, success: bool) -> bool {
     }
     return success;
 }
-// Windows output access uses ACLs. A nonzero value enables temporary creation;
-// POSIX mode bits have no meaning for this provider.
+// Windows uses ACLs. A nonzero mode permits temporary creation.
+const C_MODE_ACL: u32 = 1u32;
+
+fn c_driver_default_mode() -> u32 {
+    return C_MODE_ACL;
+}
+fn c_driver_private_mode() -> u32 {
+    return C_MODE_ACL;
+}
 fn c_driver_output_mode(driver: *CDriver, path: *u8) -> u32 {
-    return 1u32;
+    return C_MODE_ACL;
 }
 fn c_driver_temporary(driver: *CDriver, destination: *u8, mode: u32) -> *u8 {
     var status: *CStatus = &driver -> stage -> status;
@@ -76,21 +83,21 @@ fn c_driver_output_kind(driver: *CDriver, path: *u8) -> i32 {
     var wide: *u16 = win_wide(context, path);
     if wide == null(*u16) {
         driver -> stage -> status.failed = true;
-        return -1i32;
+        return C_PATH_ERROR;
     }
     var attributes: u32 = win_attributes(wide);
-    if attributes != ~0u32 {
-        if (attributes & 1040u32) != 0u32 {
-            return 2i32;
+    if attributes != WIN_INVALID_FILE_ATTRIBUTES {
+        if (attributes & (WIN_FILE_ATTRIBUTE_DIRECTORY | WIN_FILE_ATTRIBUTE_REPARSE_POINT)) != 0u32 {
+            return C_PATH_OTHER;
         }
-        return 1i32;
+        return C_PATH_REGULAR;
     }
     var code: u32 = win_last_error();
-    if code == 2u32 {
-        return 0i32;
+    if code == WIN_ERROR_FILE_NOT_FOUND {
+        return C_PATH_ABSENT;
     }
     c_driver_windows_result(driver, win_error(context, "cannot inspect output", code));
-    return -1i32;
+    return C_PATH_ERROR;
 }
 fn c_driver_write(driver: *CDriver, path: *u8, buffer: *CBuffer) -> bool {
     return crust0_host_write_file(path, buffer -> data, buffer -> size) == 0i32 || c_driver_error(
@@ -100,10 +107,10 @@ fn c_driver_write(driver: *CDriver, path: *u8, buffer: *CBuffer) -> bool {
 }
 fn c_driver_publish(driver: *CDriver, temporary: *u8, output: *u8) -> bool {
     var kind: i32 = c_driver_output_kind(driver, output);
-    if kind < 0i32 {
+    if kind == C_PATH_ERROR {
         return false;
     }
-    if kind == 2i32 {
+    if kind == C_PATH_OTHER {
         return c_driver_error(driver, "output changed to a nonregular file");
     }
     return c_driver_windows_result(
@@ -145,19 +152,16 @@ fn c_driver_file_id(driver: *CDriver, path: *u8, identity: *WinFileId) -> bool {
     if wide == null(*u16) {
         return false;
     }
-    var file: *u8 = win_open(
-        wide,
-        128u32,
-        7u32,
-        null(*WinSecurity),
-        3u32,
-        0u32,
-        null(*u8)
-    );
-    if file == ~0usize as *u8 {
+    var file: *u8 = win_open_metadata(wide, 0u32);
+    if file == WIN_INVALID_HANDLE_VALUE as *u8 {
         return win_fail(context, "cannot inspect paired output");
     }
-    var success: bool = win_file_info(file, 18i32, identity, sizeof(WinFileId) as u32) != 0i32;
+    var success: bool = win_file_info(
+        file,
+        WIN_FILE_ID_INFO,
+        identity,
+        sizeof(WinFileId) as u32
+    ) != 0i32;
     if !success {
         win_fail(context, "cannot identify paired output");
     }
@@ -173,10 +177,10 @@ fn c_driver_canonical(driver: *CDriver, path: *u8) -> *u8 {
         return full;
     }
     var kind: i32 = c_driver_output_kind(driver, full);
-    if kind < 0i32 {
+    if kind == C_PATH_ERROR {
         return null(*u8);
     }
-    if kind != 0i32 {
+    if kind != C_PATH_ABSENT {
         return win_existing_path(context, full);
     }
     var parent: *u8 = win_directory_prefix(context, full);
@@ -212,7 +216,7 @@ fn c_driver_distinct_outputs(driver: *CDriver) -> bool {
             win_fail(context, "cannot compare paired outputs")
         );
     }
-    if comparison == 2i32 {
+    if comparison == WIN_CSTR_EQUAL {
         return c_driver_error(driver, "text and symbol outputs must name separate destinations");
     }
     return c_driver_distinct_files(driver, a, b);
@@ -220,10 +224,10 @@ fn c_driver_distinct_outputs(driver: *CDriver) -> bool {
 fn c_driver_distinct_files(driver: *CDriver, a: *u8, b: *u8) -> bool {
     var ak: i32 = c_driver_output_kind(driver, a);
     var bk: i32 = c_driver_output_kind(driver, b);
-    if ak < 0i32 || bk < 0i32 {
+    if ak == C_PATH_ERROR || bk == C_PATH_ERROR {
         return false;
     }
-    if ak == 0i32 || bk == 0i32 {
+    if ak == C_PATH_ABSENT || bk == C_PATH_ABSENT {
         return true;
     }
     var ai: WinFileId = uninit;

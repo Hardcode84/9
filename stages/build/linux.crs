@@ -103,7 +103,7 @@ fn stage_api(stage: *StagePackage, name: *u8) -> bool {
 }
 
 fn stage_platform_sources(stage: *StagePackage) -> bool {
-    return true;
+    return stage_source(stage, "../native/files_linux.crs");
 }
 
 fn stage_c_object(request: *StageObject) -> bool {

@@ -28,39 +28,40 @@ fn fm_inspect(result: *FmResult, info: *FmStat) -> bool {
     if path == null(*u16) {
         return false;
     }
-    var file: *u8 = win_open(
-        path,
-        128u32,
-        7u32,
-        null(*WinSecurity),
-        3u32,
-        2097152u32,
-        null(*u8)
-    );
-    if file == ~0usize as *u8 {
+    var file: *u8 = win_open_metadata(path, WIN_FILE_FLAG_OPEN_REPARSE_POINT);
+    if file == WIN_INVALID_HANDLE_VALUE as *u8 {
         return fm_error(result, 0usize, "cannot inspect format input");
     }
     var success: bool = fm_file_info(
         file,
-        0i32,
+        WIN_FILE_BASIC_INFO,
         &info -> basic as *u8,
         sizeof(FmBasic) as u32
     ) != 0i32 && fm_file_info(
         file,
-        1i32,
+        WIN_FILE_STANDARD_INFO,
         &info -> standard as *u8,
         sizeof(FmStandard) as u32
-    ) != 0i32 && win_file_info(file, 18i32, &info -> identity, sizeof(WinFileId) as u32) != 0i32;
+    ) != 0i32 && win_file_info(
+        file,
+        WIN_FILE_ID_INFO,
+        &info -> identity,
+        sizeof(WinFileId) as u32
+    ) != 0i32;
     if !win_close(context, file) {
         success = false;
     }
     if !success {
         return fm_error(result, 0usize, "cannot inspect format metadata");
     }
-    if (info -> basic.attributes & 1u32) != 0u32 {
+    if (info -> basic.attributes & WIN_FILE_ATTRIBUTE_READONLY) != 0u32 {
         return fm_error(result, 0usize, "write requires a writable file");
     }
-    if (info -> basic.attributes & 1040u32) != 0u32 || info -> standard.links != 1u32 || info -> standard.directory != 0u8 {
+    if (
+        info -> basic.attributes & (
+            WIN_FILE_ATTRIBUTE_DIRECTORY | WIN_FILE_ATTRIBUTE_REPARSE_POINT
+        )
+    ) != 0u32 || info -> standard.links != 1u32 || info -> standard.directory != 0u8 {
         return fm_error(result, 0usize, "write requires a regular file with one link");
     }
     return true;

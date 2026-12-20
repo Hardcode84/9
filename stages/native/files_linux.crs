@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Linux x86-64 file types, permission bits and open flags.
+const LINUX_S_IFMT: u32 = 61440u32;
+const LINUX_S_IFREG: u32 = 32768u32;
+const LINUX_PERMISSIONS: u32 = 511u32;
+const LINUX_FILE_PERMISSIONS: u32 = 438u32;
+const LINUX_OWNER_RW: u32 = 384u32;
+const LINUX_S_IRWXU: u32 = 448u32;
+
+const LINUX_O_WRONLY: i32 = 1i32;
+const LINUX_O_CREAT: i32 = 64i32;
+const LINUX_O_EXCL: i32 = 128i32;
+const LINUX_O_TRUNC: i32 = 512i32;
+const LINUX_O_DIRECTORY: i32 = 65536i32;
+const LINUX_O_NOFOLLOW: i32 = 131072i32;
+const LINUX_O_CLOEXEC: i32 = 524288i32;
+
+const LINUX_ENOENT: i32 = 2i32;
+const LINUX_EINTR: i32 = 4i32;
+const LINUX_EEXIST: i32 = 17i32;
+const LINUX_ENOTEMPTY: i32 = 39i32;
+const LINUX_STDOUT_FILENO: i32 = 1i32;
+
+// Exit status of a child that fails before it starts a tool.
+const TOOL_REDIRECT_FAILED: i32 = 126i32;
+const TOOL_EXEC_FAILED: i32 = 127i32;

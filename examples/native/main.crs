@@ -50,7 +50,7 @@ var session: NativeSession = make NativeSession {
     libraries: &libraries[0usize],
     library_count: 2usize
 };
-var sources: [*u8; 19] = make [*u8; 19] {
+var sources: [*u8; 20] = make [*u8; 20] {
     "../../api/crust0.crs",
     "../../api/crust0_host.crs",
     "../../api/crust0_eval.crs",
@@ -62,6 +62,7 @@ var sources: [*u8; 19] = make [*u8; 19] {
     "../../stages/c/types.crs",
     "../../stages/c/emit.crs",
     "../../stages/c/driver_model.crs",
+    "../../stages/native/files_linux.crs",
     "../../stages/c/driver_linux.crs",
     "../../stages/c/driver.crs",
     "../../stages/c/program.crs",
@@ -85,7 +86,7 @@ var exports: [*u8; 4] = make [*u8; 4] {
         run,
         &session,
         &sources[0usize],
-        19usize,
+        20usize,
         &exports[0usize],
         4usize
     );

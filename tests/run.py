@@ -315,6 +315,57 @@ def check_c_runtime(command, compiler, work, cc):
         command([output])
 
 
+def check_file_constants(work, cc, command, executable):
+    if WINDOWS:
+        source = ROOT / "stages/native/files_windows.crs"
+        prefix = "WIN_"
+        headers = [
+            "#define _WIN32_WINNT 0x0602",
+            "#include <windows.h>",
+            "#include <bcrypt.h>",
+            "#include <winioctl.h>",
+        ]
+        expressions = {
+            "FILE_BASIC_INFO": "FileBasicInfo",
+            "FILE_STANDARD_INFO": "FileStandardInfo",
+            "FILE_ID_INFO": "FileIdInfo",
+        }
+    else:
+        source = ROOT / "stages/native/files_linux.crs"
+        prefix = "LINUX_"
+        headers = [
+            "#define _DEFAULT_SOURCE",
+            "#include <sys/stat.h>",
+            "#include <fcntl.h>",
+            "#include <errno.h>",
+            "#include <unistd.h>",
+        ]
+        expressions = {
+            "PERMISSIONS": "ACCESSPERMS",
+            "FILE_PERMISSIONS": "DEFFILEMODE",
+            "OWNER_RW": "(S_IRUSR | S_IWUSR)",
+        }
+    probe = [*headers, "#include <stdint.h>", "#include <stdio.h>", "int main(void) {"]
+    declarations = re.findall(rf"^const ({prefix}\w+): (\w+) =", source.read_text(), re.M)
+    assert declarations
+    for index, (name, kind) in enumerate(declarations, 1):
+        symbol = name.removeprefix(prefix)
+        value = expressions.get(symbol, symbol)
+        probe.append(
+            f'printf("if {name} != %llu{kind} {{return {index}i32;}}\\n", '
+            f"(unsigned long long)(uintptr_t)({value}));"
+        )
+    probe.append("return 0;}")
+    path = work / "file-constants.c"
+    path.write_text("\n".join(probe) + "\n")
+    command([*cc, *STRICT, path, "-o", work / "file-constants-probe"])
+    checks = command([work / "file-constants-probe"]).stdout.decode()
+    test = work / "file-constants.crs"
+    test.write_text("fn main(argc:i32,argv:**u8)->i32{\n" + checks + "return 0i32;}\n")
+    command([executable("file-constants", inputs=[source, test])])
+    print(f"platform file constants: {len(declarations)} native header comparisons passed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", required=True, type=Path)
@@ -835,6 +886,7 @@ fn main(argc:i32,argv:**u8)->i32 {
         ]
     )
     print(f"public layouts: {len(layout_checks.splitlines())} C/CRUST0 comparisons passed")
+    check_file_constants(work, cc, command, executable)
     if args.group == "semantic":
         print(f"semantic integration ({args.backend}): {checks} process checks passed")
         return

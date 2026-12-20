@@ -28,6 +28,7 @@ class Suite:
             f"host_source(run,{quoted(ROOT / path)});\n"
             for path in (
                 "stages/native/model.crs",
+                "stages/native/files_linux.crs",
                 "stages/native/linux.crs",
                 "stages/cache/model.crs",
                 "stages/cache/inputs.crs",

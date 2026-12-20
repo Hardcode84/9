@@ -81,10 +81,10 @@ fn cache_manifest(context: *CrustContext, request: *CacheBuild, path: *u8) -> bo
 }
 
 fn cache_exists(context: *CrustContext, path: *u8, exists: *bool) -> bool {
-    var fd: i32 = cache_open(path, 196608i32, 0u32);
+    var fd: i32 = cache_open(path, LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW, 0u32);
     *exists = fd >= 0i32;
     if fd < 0i32 {
-        if *native_errno() == 2i32 {
+        if *native_errno() == LINUX_ENOENT {
             return true;
         }
         return native_error(context, "cannot open cache entry directory");
@@ -136,7 +136,7 @@ fn cache_publish(
     }
     // Both files become visible in one rename. A concurrent winner is verified.
     if cache_rename((*work).directory, entry) != 0i32 {
-        if *native_errno() != 17i32 && *native_errno() != 39i32 {
+        if *native_errno() != LINUX_EEXIST && *native_errno() != LINUX_ENOTEMPTY {
             return native_error(context, "cannot publish cache artifact");
         }
         return cache_verify(context, entry, (*work).digest, result);

@@ -4,6 +4,7 @@ stage_include(stage, "sources.crs");
 stage_api(stage, "crust0_host.crs");
 stage_api(stage, "crust0_run.crs");
 stage_source(stage, "../native/model.crs");
+stage_source(stage, stage_provider(stage -> root, "../native/files_", ".crs"));
 stage_source(stage, stage_provider(stage -> root, "../native/", ".crs"));
 stage_source(stage, "../cache/model.crs");
 stage_source(stage, stage_provider(stage -> root, "../cache/", ".crs"));

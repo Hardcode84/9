@@ -4,7 +4,10 @@ fn stage_api(stage: *StagePackage, name: *u8) -> bool {
     return stage_api_from(stage, "../..", name);
 }
 fn stage_platform_sources(stage: *StagePackage) -> bool {
-    return stage_source(stage, "../native/windows.crs");
+    return stage_source(stage, "../native/files_windows.crs") && stage_source(
+        stage,
+        "../native/windows.crs"
+    );
 }
 fn stage_import_library(context: *CrustContext) -> *u8 {
     var seed: *u8 = win_seed_path(context);

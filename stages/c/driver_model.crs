@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const C_PATH_ERROR: i32 = -1i32;
+const C_PATH_ABSENT: i32 = 0i32;
+const C_PATH_REGULAR: i32 = 1i32;
+const C_PATH_OTHER: i32 = 2i32;
+
 record CDriverTemp {
     path: *u8;
     next: *CDriverTemp;

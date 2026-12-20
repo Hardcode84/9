@@ -34,7 +34,7 @@ fn fm_inspect(result: *FmResult, info: *FmStat) -> bool {
     if fm_lstat(result -> lexical.source -> path, info) != 0i32 {
         return fm_error(result, 0usize, "cannot inspect format input");
     }
-    if (info -> mode & 61440u32) != 32768u32 || info -> links != 1u64 {
+    if (info -> mode & LINUX_S_IFMT) != LINUX_S_IFREG || info -> links != 1u64 {
         return fm_error(result, 0usize, "write requires a regular file with one link");
     }
     return true;
@@ -47,7 +47,7 @@ fn fm_write_all(result: *FmResult, fd: i32) -> bool {
             result -> output.bytes + offset as isize,
             result -> output.size - offset
         );
-        if written < 0isize && *fm_errno() == 4i32 {
+        if written < 0isize && *fm_errno() == LINUX_EINTR {
             continue;
         }
         if written <= 0isize {
@@ -98,7 +98,7 @@ fn fm_publish(result: *FmResult, before: *FmStat) -> bool {
         return fm_error(result, 0usize, "cannot create format temporary");
     }
     var success: bool = fm_write_all(result, fd);
-    if success && fm_fchmod(fd, before -> mode & 511u32) != 0i32 {
+    if success && fm_fchmod(fd, before -> mode & LINUX_PERMISSIONS) != 0i32 {
         success = fm_error(result, 0usize, "cannot set format output permissions");
     }
     if fm_close_file(fd) != 0i32 {

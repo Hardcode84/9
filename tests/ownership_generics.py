@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from host import sanitizer_compiler, sanitizer_flags
-from ownership_support import ROOT, command, execute
+from ownership_support import ROOT, command, execute, rejected
 
 PAYLOADS = """
 extern fn emit(code:i32)->i32 foreign(scalar)="putchar";
@@ -305,6 +305,28 @@ def check_rejections(compiler, directory):
     assert b"borrowed fields" in result.stderr, result.stderr
 
 
+def check_ordinary(compiler, directory, sanitize):
+    example = ROOT / "examples/intrusive"
+    generated, symbols = emit_c(
+        compiler, directory, "ordinary", [example / "program.crs"], example / "links.crs"
+    )
+    execute(generated, symbols, directory, "ordinary", sanitize, b"OK\n")
+    rejected(
+        compiler,
+        directory,
+        {
+            "ordinary-interface": (
+                PAYLOADS + "fn use(x:read [Ticket;2])->unit{}",
+                "abstract ownership requires individual record values",
+            ),
+            "ordinary-body": (
+                PAYLOADS + "fn bad(x:Ticket)->unit{drop x;drop x;}",
+                "value is uninitialized or has been moved",
+            ),
+        },
+    )
+
+
 def check_payloads(compiler, directory, sanitize):
     source = directory / "payloads.crs"
     source.write_text(PAYLOADS + DEFINITIONS + PROGRAM)
@@ -561,13 +583,14 @@ def main():
         check_manual_storage(compiler, directory, options.sanitize)
         check_tagged_storage(compiler, directory, options.sanitize)
         check_capabilities(compiler, directory)
+        check_ordinary(compiler, directory, options.sanitize)
         check_payloads(compiler, directory, options.sanitize)
         check_indirect(compiler, directory, options.sanitize)
         check_rejections(compiler, directory)
         check_intrusive(compiler, directory, options.sanitize)
     print(
         "ownership generics: abstract definitions, equal-layout payloads, helper interfaces, "
-        f"O0/O2, exact-address reuse, {len(rejection_cases()) + 3} rejections"
+        f"O0/O2, exact-address reuse, {len(rejection_cases()) + 5} rejections"
     )
 
 

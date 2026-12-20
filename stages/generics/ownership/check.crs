@@ -34,6 +34,19 @@ fn og_checked_receipts(program: *OgProgram) -> bool {
     return true;
 }
 
+fn og_check_definitions(program: *OgProgram) -> bool {
+    var stage: *OsStage = &(*program).ownership;
+    // Without type parameters the concrete interfaces are the proof interfaces.
+    if (*program).generics.parameters.count == 0usize {
+        return og_seal_domains(program) && og_lower_syntax(program) && os_abstract_collect(stage) && os_lower_collected(
+            stage
+        ) && os_check_bodies(stage);
+    }
+    return og_prove(program) && og_lower_syntax(program) && og_domains(program) && os_lower(stage) && og_arguments(
+        program
+    ) && og_instance_receipts(program) && os_verify(stage);
+}
+
 // Check generic contracts, lower concrete cleanup, then verify ordinary bodies.
 fn og_check(program: *OgProgram) -> bool {
     if (*program).generics.syntax.error_count != 0usize || (*program).generics.context.error_count != 0usize {
@@ -51,11 +64,7 @@ fn og_check(program: *OgProgram) -> bool {
         );
         return false;
     }
-    if !og_prove(program) || !og_lower_syntax(program) || !og_domains(program) || !os_lower(
-        &(*program).ownership
-    ) || !og_arguments(program) || !og_instance_receipts(program) || !os_verify(
-        &(*program).ownership
-    ) || !og_checked_receipts(program) {
+    if !og_check_definitions(program) || !og_checked_receipts(program) {
         return false;
     }
     (*program).generics.state = 2u32;

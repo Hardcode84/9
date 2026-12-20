@@ -157,6 +157,21 @@ bootstrap intervals, commands, and hashes. This isolates a compiler change from
 changes to the program being compiled. Use `measure.py` results for the native
 execution and rejection checks.
 
+### Compare proof preparation
+
+Use the default comparison with identical C files and symbol maps. Check the
+`check_ns` medians and the paired frontend ratio for `opaque`. This input
+uses the ownership checker with no generic definitions. It trusts all union
+function bodies. The `generic` and `arena` inputs each declare a trusted
+generic lookup function. Both require an abstract interface check. The
+`raw` and `generic-raw` inputs bypass the ownership checker.
+
+Run `make check-ownership-generics` to check a program with ordinary
+definitions and a checked client. The allocation test checks that a fresh
+call to `og_check` uses zero bytes of separate proof storage for this class
+of input. An explicit call to `og_prove` can use that storage before the
+program receives more source files.
+
 ### Compare changes to resource lowering
 
 Add `--compare-lowering` to the comparison command if the change affects

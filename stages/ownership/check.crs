@@ -430,8 +430,16 @@ fn os_check(stage: *OsStage) -> bool {
         global = (*global).next;
     }
     os_resolve_functions(&check);
-    global = (*(*stage).resources).first_global;
-    while global != null(*RsGlobal) && !os_failed(&check) {
+    if os_check_bodies(stage) {
+        os_check_transfers(&check);
+    }
+    return !os_failed(&check);
+}
+
+fn os_check_bodies(stage: *OsStage) -> bool {
+    var resources: *RsStage = (*stage).resources;
+    var global: *RsGlobal = (*resources).first_global;
+    while global != null(*RsGlobal) &&!(*resources).failed {
         var declaration: *CrustDecl = (*global).source;
         if (*declaration).kind == CRUST_D_FUNCTION || (*declaration).kind == CRUST_D_EXTERN {
             var contract: *OsFunction = crust_map_get(
@@ -439,8 +447,8 @@ fn os_check(stage: *OsStage) -> bool {
                 declaration as usize
             ) as *OsFunction;
             if contract == null(*OsFunction) {
-                os_error(
-                    &check,
+                rs_error(
+                    resources,
                     &(*declaration).loc,
                     "function requires an ownership interface"
                 );
@@ -450,10 +458,7 @@ fn os_check(stage: *OsStage) -> bool {
         }
         global = (*global).next;
     }
-    if !os_failed(&check) {
-        os_check_transfers(&check);
-    }
-    return !os_failed(&check);
+    return!(*resources).failed;
 }
 
 fn os_function_fallthrough(check: *OsCheck, state: *OsState, declaration: *CrustDecl) -> unit {

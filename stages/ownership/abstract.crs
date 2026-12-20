@@ -33,9 +33,7 @@ fn os_abstract_active(check: *OsCheck) -> bool {
 // Register and validate source interfaces without publishing a seed layout.
 fn os_abstract_collect(stage: *OsStage) -> bool {
     var resources: *RsStage = (*stage).resources;
-    (*resources).delegate_memory = true;
-    (*resources).delegate_return_loans = true;
-    if !rs_collect(resources) || !os_prepare_outputs(stage) {
+    if !os_collect(stage) {
         return false;
     }
     var check: OsCheck = uninit;

@@ -105,6 +105,12 @@ resource, ownership, and generic model declarations, then this stage's
 4. Pass these bodies to the selected backend. Call `og_destroy` after all
    consumers have finished.
 
+If no definition has type parameters, `og_check` checks the interfaces on the
+concrete declarations. It uses the same interfaces to check ordinary bodies.
+This operation needs no separate proof arena. A generic definition requires
+an interface check with abstract parameters even if its body is trusted or
+the program has no instance of the definition.
+
 `og_prove` checks generic definitions and records their receipts. It permits
 additional source inputs before concrete lowering. Parsed declarations,
 annotations, source snapshots, and recorded receipts must remain unchanged.

@@ -32,11 +32,20 @@ fn os_driver_read(cli: *CCli, stage: *OsStage) -> bool {
     return true;
 }
 
-fn os_lower(stage: *OsStage) -> bool {
+fn os_collect(stage: *OsStage) -> bool {
     var resources: *RsStage = (*stage).resources;
     (*resources).delegate_memory = true;
     (*resources).delegate_return_loans = true;
-    if !rs_collect(resources) || !os_prepare_outputs(stage) || !rs_publish(resources) {
+    return rs_collect(resources) && os_prepare_outputs(stage);
+}
+
+fn os_lower(stage: *OsStage) -> bool {
+    return os_collect(stage) && os_lower_collected(stage);
+}
+
+fn os_lower_collected(stage: *OsStage) -> bool {
+    var resources: *RsStage = (*stage).resources;
+    if !rs_publish(resources) {
         return false;
     }
     var global: *RsGlobal = (*resources).first_global;

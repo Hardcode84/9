@@ -1,28 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn su_layout_syntax(
-    stage: *SuStage,
-    syntax: *CrustTypeSyntax,
-    depth: usize,
-    size: *u64,
-    alignment: *u32
-) -> bool {
-    domain CompilerArena {
-        edit CompilerArena {
-            var arena: SuArena = make SuArena {
-                stage: stage
-            };
-            var cursor: SuTypeCursor = make SuTypeCursor {
-                next: syntax
-            };
-            var value: SuSize = su_checked_syntax(read arena, mut cursor, depth);
-            *size = value.size;
-            *alignment = value.align;
-            return value.align != 0u32;
-        }
-    }
-}
-
 fn su_storage_field(stage: *SuStage, decl: *CrustDecl, plan: *SuStorage) -> bool {
     var tag: *CrustField = su_alloc(stage, sizeof(CrustField), alignof(CrustField)) as *CrustField;
     if tag == null(*CrustField) {

@@ -174,8 +174,10 @@ The comparison checks record layouts and emitted operations. Before-and-after
 verification output must have identical C and symbol buffers. Captured inputs,
 hashes, commands, and raw measurements remain in the selected build directory.
 
-`og_stage_emit(request, emit)` implements the package compiler interface with
-an explicit output callback. It writes backend text and native symbols after
-checking the captured sources. `og_stage_compile` selects `c_backend_build`.
-A compiler package can call `og_stage_emit` with `llvm_backend_build` and select
-the LLVM toolchain to build the same checked stage sources with LLVM.
+`og_stage_emit(request, extension, emit)` checks the captured sources
+and writes backend text and native symbols. Pass `null(*OgExtension)` for
+the standard grammar. An extension supplies reader hooks and a preparation
+callback. The callback runs after the last input and before ownership checks.
+`og_stage_compile` selects the standard grammar and `c_backend_build`.
+The [conditional field compiler](../../conditional/compiler.crs) supplies
+an extension and accepts a backend callback.

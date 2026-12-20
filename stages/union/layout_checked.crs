@@ -9,7 +9,31 @@ const SU_RECORD_EMPTY: u32 = 5u32;
 const SU_LAYOUT_DEPTH: u32 = 6u32;
 const SU_LAYOUT_CYCLE: u32 = 7u32;
 const SU_UNIT_STORAGE: u32 = 8u32;
-const SU_PAYLOAD_TYPE: u32 = 9u32;
+
+// Kind 0 ends a cursor. Kind 1 supplies a layout. Kind 2 reports a diagnostic.
+record SuLayoutStep {
+    size: u64 when kind == 1u32;
+    align: u32 when kind == 1u32;
+    kind: u32;
+}
+
+fn su_layout_end() -> SuLayoutStep {
+    return make SuLayoutStep {
+        kind: 0u32
+    };
+}
+fn su_layout_value(size: u64, alignment: u32) -> SuLayoutStep {
+    return make SuLayoutStep {
+        size: size,
+        align: alignment,
+        kind: 1u32
+    };
+}
+fn su_layout_error() -> SuLayoutStep {
+    return make SuLayoutStep {
+        kind: 2u32
+    };
+}
 
 fn su_checked_layout_depth(arena: read SuArena, decl: read SuDeclaration, depth: usize) -> bool access(
     edit,
@@ -48,56 +72,48 @@ fn su_checked_layout_record(
     }
     data = su_handle_load(read layout);
     var location: SuLocation = su_handle_location(read decl);
-    data.size = su_checked_round(read arena, read location, data.size, data.align);
+    var alignment: u32 = data.align;
+    if !su_checked_round(read arena, read location, mut data, alignment) {
+        return false;
+    }
     data.state = 2u32;
     su_handle_save(read layout, read data);
-    return !su_handle_failed(read arena);
+    return true;
 }
 
 fn su_checked_round(
     arena: read SuArena,
     location: read SuLocation,
-    size: u64,
+    data: mut SuLayoutData,
     alignment: u32
-) -> u64 access(edit, CompilerArena) {
+) -> bool access(edit, CompilerArena) {
     var mask: u64 = alignment as u64 - 1u64;
-    if size > su_handle_layout_limit(read arena) - mask {
+    if data.size > su_handle_layout_limit(read arena) - mask {
         su_layout_diagnostic(read arena, read location, SU_LAYOUT_OVERFLOW);
-        return 0u64;
+        return false;
     }
-    return (size + mask) & ~mask;
+    data.size = (data.size + mask) & ~mask;
+    return true;
 }
-fn su_checked_syntax(arena: read SuArena, cursor: mut SuTypeCursor, depth: usize) -> SuSize access(
+fn su_checked_syntax(arena: read SuArena, cursor: mut SuTypeCursor, depth: usize) -> SuLayoutStep access(
     edit,
     CompilerArena
 ) {
-    var empty: SuSize = make SuSize {
-        size: 0u64,
-        align: 0u32
-    };
-    if su_handle_failed(read arena) {
-        return empty;
-    }
     var location: SuLocation = su_type_location(read cursor);
     if depth >= 256usize {
         su_layout_diagnostic(read arena, read location, SU_LAYOUT_DEPTH);
-        return empty;
+        return su_layout_error();
     }
-    var value: SuTypeStep = su_type_step(read arena, mut cursor, depth);
-    if value.kind == CRUST_T_ARRAY {
-        return su_checked_array(read arena, read location, mut cursor, value.count, depth);
+    var kind: u32 = su_type_kind(read cursor);
+    if kind == CRUST_T_ARRAY {
+        var count: u64 = su_array_count(mut cursor);
+        return su_checked_array(read arena, read location, mut cursor, count, depth);
     }
-    if value.kind == CRUST_T_UNIT {
+    if kind == CRUST_T_UNIT {
         su_layout_diagnostic(read arena, read location, SU_UNIT_STORAGE);
-    } else {
-        if value.align == 0u32 && !su_handle_failed(read arena) {
-            su_layout_diagnostic(read arena, read location, SU_PAYLOAD_TYPE);
-        }
+        return su_layout_error();
     }
-    return make SuSize {
-        size: value.size,
-        align: value.align
-    };
+    return su_leaf_layout(read arena, read cursor, depth);
 }
 fn su_checked_array(
     arena: read SuArena,
@@ -105,25 +121,20 @@ fn su_checked_array(
     cursor: mut SuTypeCursor,
     count: u64,
     depth: usize
-) -> SuSize access(edit, CompilerArena) {
-    var empty: SuSize = make SuSize {
-        size: 0u64,
-        align: 0u32
-    };
+) -> SuLayoutStep access(edit, CompilerArena) {
     if count == 0u64 {
         su_layout_diagnostic(read arena, read location, SU_ARRAY_EMPTY);
-        return empty;
+        return su_layout_error();
     }
-    var value: SuSize = su_checked_syntax(read arena, mut cursor, depth + 1usize);
-    if value.align == 0u32 {
+    var value: SuLayoutStep = su_checked_syntax(read arena, mut cursor, depth + 1usize);
+    if value.kind != 1u32 {
         return value;
     }
     if count > su_handle_layout_limit(read arena) / value.size {
         su_layout_diagnostic(read arena, read location, SU_ARRAY_OVERFLOW);
-        return empty;
+        return su_layout_error();
     }
-    value.size = value.size * count;
-    return value;
+    return su_layout_value(value.size * count, value.align);
 }
 fn su_checked_fields(
     arena: read SuArena,
@@ -135,13 +146,18 @@ fn su_checked_fields(
     var data: SuLayoutData = su_handle_load(read layout);
     var any: bool = false;
     while true {
-        var value: SuSize = su_fields_next(read arena, mut cursor, depth);
-        if value.align == 0u32 {
-            break;
+        var value: SuLayoutStep = su_fields_next(read arena, mut cursor, depth);
+        if value.kind != 1u32 {
+            if value.kind == 0u32 {
+                break;
+            }
+            return false;
         }
         any = true;
         var location: SuLocation = su_fields_location(read cursor);
-        data.size = su_checked_round(read arena, read location, data.size, value.align);
+        if !su_checked_round(read arena, read location, mut data, value.align) {
+            return false;
+        }
         if value.size > su_handle_layout_limit(read arena) - data.size {
             su_layout_diagnostic(read arena, read location, SU_RECORD_OVERFLOW);
             return false;
@@ -154,9 +170,10 @@ fn su_checked_fields(
     if !any {
         var location: SuLocation = su_handle_location(read decl);
         su_layout_diagnostic(read arena, read location, SU_RECORD_EMPTY);
+        return false;
     }
     su_handle_save(read layout, read data);
-    return !su_handle_failed(read arena);
+    return true;
 }
 fn su_checked_variants(
     arena: read SuArena,
@@ -168,9 +185,12 @@ fn su_checked_variants(
     var data: SuLayoutData = su_handle_load(read layout);
     data.align = 4u32;
     while true {
-        var value: SuSize = su_variants_next(read arena, mut cursor, depth);
-        if value.align == 0u32 {
-            break;
+        var value: SuLayoutStep = su_variants_next(read arena, mut cursor, depth);
+        if value.kind != 1u32 {
+            if value.kind == 0u32 {
+                break;
+            }
+            return false;
         }
         if value.size > data.size {
             data.size = value.size;
@@ -179,16 +199,13 @@ fn su_checked_variants(
             data.align = value.align;
         }
     }
-    if su_handle_failed(read arena) {
+    var location: SuLocation = su_handle_location(read decl);
+    var alignment: u32 = data.align;
+    if !su_checked_round(read arena, read location, mut data, alignment) {
         return false;
     }
-    var location: SuLocation = su_handle_location(read decl);
-    data.size = su_checked_round(read arena, read location, data.size, data.align);
     if data.size > su_handle_layout_limit(read arena) - 4u64 {
         su_layout_diagnostic(read arena, read location, SU_TAG_OVERFLOW);
-        return false;
-    }
-    if su_handle_failed(read arena) {
         return false;
     }
     var plan: SuStorage = make SuStorage {
@@ -203,5 +220,5 @@ fn su_checked_variants(
     }
     data.size = data.size + 4u64;
     su_handle_save(read layout, read data);
-    return !su_handle_failed(read arena);
+    return true;
 }

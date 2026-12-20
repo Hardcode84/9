@@ -57,4 +57,4 @@ stage_source_option(
 );
 stage_source(stage, "layout_checked.crs");
 stage_source(stage, "lower_checked.crs");
-stage_compiler(stage, "../generics/ownership/compiler-package.crs", "og_stage_compile");
+stage_compiler(stage, "../conditional/compiler-package.crs", "cf_stage_compile");

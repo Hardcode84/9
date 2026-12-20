@@ -100,6 +100,15 @@ stage_source_option(stage,stage->sources.items[0usize],"b");
         rejected = run([seed, union_root], expected=1, cwd="/")
         assert diagnostic in rejected.stderr, rejected.stderr
         assert b"layout_checked.crs:" in rejected.stderr, rejected.stderr
+    for kind in ("0u32", "2u32"):
+        checked.write_text(
+            replace_source(original, "if value.kind != 1u32", f"if value.kind != {kind}", 1)
+        )
+        rejected = run([seed, union_root], expected=1, cwd="/")
+        assert (
+            b"conditional field requires proof of its active tag" in rejected.stderr
+        ), rejected.stderr
+        assert b"layout_checked.crs:" in rejected.stderr, rejected.stderr
     checked.write_text(
         replace_source(original, "access(edit, CompilerArena)", "access(read, CompilerArena)")
     )

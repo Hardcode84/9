@@ -16,7 +16,8 @@ fn og_stage_raw(program: *OgProgram) -> unit {
     }
 }
 
-fn og_stage_inputs(program: *OgProgram, request: *StageCompile) -> bool {
+fn og_stage_inputs(program: *OgProgram, request: *StageCompile, extension: *OgExtension) -> bool {
+    var hooks: *CrustReaderHooks = og_extension_hooks(extension);
     var index: usize = 0usize;
     while index < request -> sources.count {
         var input: *CrustSource = request -> sources.items[index];
@@ -42,7 +43,7 @@ fn og_stage_inputs(program: *OgProgram, request: *StageCompile) -> bool {
         }
         * source = *input;
         source -> identity = index as u64 + 1u64;
-        if !og_read(program, source, raw || trusted) {
+        if !og_read_extended(program, source, 0usize, source -> size, raw || trusted, hooks) {
             return false;
         }
         if raw {
@@ -57,6 +58,7 @@ fn og_stage_inputs(program: *OgProgram, request: *StageCompile) -> bool {
 // Diagnostics outlive the temporary checker and its arena.
 fn og_stage_emit(
     request: *StageCompile,
+    extension: *OgExtension,
     emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
 ) -> bool {
     var program: OgProgram = uninit;
@@ -65,10 +67,10 @@ fn og_stage_emit(
         &request -> context -> arena.allocator,
         request -> sources.count as u64 + 1u64
     );
-    var success: bool = og_stage_inputs(&program, request) && og_check(&program) && stage_names(
-        request -> exports,
-        &program.generics.context
-    );
+    var success: bool = og_stage_inputs(&program, request, extension) && og_check_extended(
+        &program,
+        extension
+    ) && stage_names(request -> exports, &program.generics.context);
     if success {
         var options: BackendOptions = make BackendOptions {
             mode: 2u32,
@@ -93,5 +95,5 @@ fn og_stage_emit(
 }
 
 fn og_stage_compile(request: *StageCompile) -> bool {
-    return og_stage_emit(request, c_backend_build);
+    return og_stage_emit(request, null(*OgExtension), c_backend_build);
 }

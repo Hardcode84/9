@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Check conditional fields in a package with ordinary record layout.
+fn cf_stage_emit(
+    request: *StageCompile,
+    emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
+) -> bool {
+    var stage: CfStage = uninit;
+    var extension: OgExtension = uninit;
+    cf_extension(&stage, &extension, null(fn(*CrustReader) -> *RsRecordLayout));
+    return og_stage_emit(request, &extension, emit);
+}
+
+fn cf_stage_compile(request: *StageCompile) -> bool {
+    return cf_stage_emit(request, c_backend_build);
+}

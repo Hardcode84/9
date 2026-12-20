@@ -190,6 +190,14 @@ REJECT = {
     "unknown-pointee": ("union U { A:*Missing; }", "unknown name"),
     "unit-pointee": ("union U { A:*unit; }", "unit is not a pointer target"),
     "invalid-callback": ("record R{x:u32;} union U { A:fn()->R; }", "results must be scalar"),
+    "late-field-error": (
+        "record R { a:u32; b:[Missing;2]; } union U { Done:unit; Data:R; }",
+        "unknown payload type",
+    ),
+    "field-rounding-overflow": (
+        "record R { a:[u8;9223372036854775807]; b:u64; } union U { Data:R; }",
+        "union layout exceeds isize limit",
+    ),
     "unknown-payload": ("union U { A:Missing; }", "unknown payload type"),
     "unit-array": ("union U { A:[unit;2]; }", "unit has no stored value"),
     "zero-array": ("union U { A:[u8;0]; }", "count must be positive"),

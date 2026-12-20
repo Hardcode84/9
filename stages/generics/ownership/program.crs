@@ -5,6 +5,20 @@ record OgExtension {
     prepare: fn(*OgProgram, *u8) -> bool;
 }
 
+fn og_extension_hooks(adapter: *OgExtension) -> *CrustReaderHooks {
+    if adapter == null(*OgExtension) {
+        return null(*CrustReaderHooks);
+    }
+    return &adapter -> hooks;
+}
+
+fn og_check_extended(program: *OgProgram, adapter: *OgExtension) -> bool {
+    if adapter != null(*OgExtension) && !adapter -> prepare(program, adapter -> hooks.user) {
+        return false;
+    }
+    return og_check(program);
+}
+
 fn og_driver_sources(
     cli: *CCli,
     program: *OgProgram,
@@ -12,10 +26,7 @@ fn og_driver_sources(
     count: usize,
     adapter: *OgExtension
 ) -> bool {
-    var extension: *CrustReaderHooks = null(*CrustReaderHooks);
-    if adapter != null(*OgExtension) {
-        extension = &(*adapter).hooks;
-    }
+    var extension: *CrustReaderHooks = og_extension_hooks(adapter);
     var index: usize = 0usize;
     while index < count {
         if !og_read(program, &trusted[index], true) {
@@ -138,12 +149,7 @@ fn og_driver(
         trusted,
         count,
         extension
-    ) && og_driver_namespace(&program) && (
-        extension == null(*OgExtension) || (*extension).prepare(
-            &program,
-            (*extension).hooks.user
-        )
-    ) && og_check(&program) {
+    ) && og_driver_namespace(&program) && og_check_extended(&program, extension) {
         result = os_driver_emit(&cli, &program.resources, emit);
     }
     og_driver_diagnostic((*request).context, &program.generics.syntax);

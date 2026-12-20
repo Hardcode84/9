@@ -2,9 +2,8 @@
 
 // Declaration, layout, and location handles contain live non-null addresses.
 // Field and variant cursors use null for the end. Type cursors stay on a live
-// syntax node. A size with zero alignment ends field or variant iteration;
-// the context diagnostic distinguishes a failed step. Keep the arena live
-// through the edit scope. Only context destruction retires its storage.
+// syntax node.
+// Keep the arena live through the edit scope. Only context destruction retires its storage.
 domain CompilerArena(
     SuArena,
     SuDeclaration,
@@ -59,19 +58,9 @@ record SuTypeCursor {
     next: *CrustTypeSyntax;
 }
 opaque scoped;
-record SuTypeStep {
-    size: u64;
-    count: u64;
-    align: u32;
-    kind: u32;
-}
 record SuStorage {
     count: u64;
     carrier: u32;
-}
-record SuSize {
-    size: u64;
-    align: u32;
 }
 record SuLayoutData {
     size: u64;
@@ -129,54 +118,47 @@ fn su_handle_fill(
     };
     return su_checked_fields(read arena, read decl, read layout, mut cursor, depth);
 }
-fn su_fields_next(arena: read SuArena, cursor: mut SuFields, depth: usize) -> SuSize access(
+fn su_payload_layout(arena: read SuArena, syntax: *CrustTypeSyntax, depth: usize) -> SuLayoutStep access(
     edit,
     CompilerArena
 ) {
-    var value: SuSize = make SuSize {
-        size: 0u64,
-        align: 0u32
+    var cursor: SuTypeCursor = make SuTypeCursor {
+        next: syntax
     };
+    return su_checked_syntax(read arena, mut cursor, depth);
+}
+
+fn su_fields_next(arena: read SuArena, cursor: mut SuFields, depth: usize) -> SuLayoutStep access(
+    edit,
+    CompilerArena
+) {
     var field: *CrustField = cursor.next;
     if field == null(*CrustField) {
-        return value;
+        return su_layout_end();
     }
     cursor.location = &field -> loc;
     cursor.next = field -> next;
-    if !su_layout_syntax(
-        arena.stage,
-        field -> syntax_type,
-        depth,
-        &value.size,
-        &value.align
-    ) {
-        value.align = 0u32;
-    }
-    return value;
+    return su_payload_layout(read arena, field -> syntax_type, depth);
 }
 fn su_fields_location(cursor: read SuFields) -> SuLocation access(read, CompilerArena) {
     return make SuLocation {
         pointer: cursor.location
     };
 }
-fn su_variants_next(arena: read SuArena, cursor: mut SuVariants, depth: usize) -> SuSize access(
+fn su_variants_next(arena: read SuArena, cursor: mut SuVariants, depth: usize) -> SuLayoutStep access(
     edit,
     CompilerArena
 ) {
-    var value: SuSize = make SuSize {
-        size: 0u64,
-        align: 0u32
-    };
     var variant: *SuVariant = cursor.next;
     if variant == null(*SuVariant) {
-        return value;
+        return su_layout_end();
     }
     cursor.next = variant -> next;
     if su_cache_get!(SuVariant)(&cursor.sum -> names, variant -> name as usize) != null(
         *SuVariant
     ) {
         su_error(arena.stage, &variant -> syntax -> loc, "duplicate union variant");
-        return value;
+        return su_layout_error();
     }
     if !crust_try_map_set(
         arena.stage -> context,
@@ -184,21 +166,12 @@ fn su_variants_next(arena: read SuArena, cursor: mut SuVariants, depth: usize) -
         variant -> name as usize,
         variant as *u8
     ) {
-        return value;
+        return su_layout_error();
     }
-    value.align = 1u32;
-    if variant -> syntax -> kind != CRUST_T_UNIT {
-        if !su_layout_syntax(
-            arena.stage,
-            variant -> syntax,
-            depth,
-            &value.size,
-            &value.align
-        ) {
-            value.align = 0u32;
-        }
+    if variant -> syntax -> kind == CRUST_T_UNIT {
+        return su_layout_value(0u64, 1u32);
     }
-    return value;
+    return su_payload_layout(read arena, variant -> syntax, depth);
 }
 fn su_handle_storage(arena: read SuArena, decl: read SuDeclaration, plan: read SuStorage) -> bool access(
     edit,
@@ -245,9 +218,6 @@ fn su_layout_diagnostic(arena: read SuArena, location: read SuLocation, code: u3
     if code == SU_UNIT_STORAGE {
         message = "unit has no stored value";
     }
-    if code == SU_PAYLOAD_TYPE {
-        message = "union stage requires seed payload types";
-    }
     su_error(arena.stage, location.pointer, message);
 }
 fn su_handle_failed(arena: read SuArena) -> bool access(read, CompilerArena) {
@@ -292,24 +262,23 @@ fn su_cache_get!(Value)(cache: *CrustMap, key: usize) -> *Value {
     return crust_map_get(cache, key) as *Value;
 }
 
-// Advance through an array base; leaf steps keep their position. Parser-owned
-// array syntax has a live base. Named leaves use the checked layout cache.
-fn su_type_step(arena: read SuArena, cursor: mut SuTypeCursor, depth: usize) -> SuTypeStep access(
+fn su_type_kind(cursor: read SuTypeCursor) -> u32 access(read, CompilerArena) {
+    return cursor.next -> kind;
+}
+
+// Require an array. Advance to its element type and return its count.
+fn su_array_count(cursor: mut SuTypeCursor) -> u64 access(edit, CompilerArena) {
+    var count: u64 = cursor.next -> count;
+    cursor.next = cursor.next -> base;
+    return count;
+}
+
+fn su_leaf_layout(arena: read SuArena, cursor: read SuTypeCursor, depth: usize) -> SuLayoutStep access(
     edit,
     CompilerArena
 ) {
     var syntax: *CrustTypeSyntax = cursor.next;
     var kind: u32 = syntax -> kind;
-    var value: SuTypeStep = make SuTypeStep {
-        size: 0u64,
-        count: syntax -> count,
-        align: 0u32,
-        kind: kind
-    };
-    if kind == CRUST_T_ARRAY {
-        cursor.next = syntax -> base;
-        return value;
-    }
     if kind == CRUST_T_NAME {
         var symbol: *CrustSymbol = su_cache_get!(CrustSymbol)(
             &arena.stage -> context -> globals,
@@ -317,7 +286,7 @@ fn su_type_step(arena: read SuArena, cursor: mut SuTypeCursor, depth: usize) -> 
         );
         if symbol == null(*CrustSymbol) {
             su_error(arena.stage, &syntax -> loc, "unknown payload type");
-            return value;
+            return su_layout_error();
         }
         if symbol -> kind != CRUST_SYM_RECORD {
             su_error(
@@ -325,21 +294,21 @@ fn su_type_step(arena: read SuArena, cursor: mut SuTypeCursor, depth: usize) -> 
                 &syntax -> loc,
                 "payload name must denote a record or union"
             );
-            return value;
+            return su_layout_error();
         }
         var layout: *SuLayout = su_layout_record(arena.stage, symbol -> decl, depth + 1usize);
-        if layout != null(*SuLayout) {
-            value.size = layout -> size;
-            value.align = layout -> align;
+        if layout == null(*SuLayout) {
+            return su_layout_error();
         }
-        return value;
+        return su_layout_value(layout -> size, layout -> align);
     }
     if kind == CRUST_T_POINTER || kind == CRUST_T_FUNCTION {
         kind = CRUST_T_USIZE;
     }
-    if kind < CRUST_T_UNIT {
-        value.size = arena.stage -> context -> builtins[kind as usize].size;
-        value.align = arena.stage -> context -> builtins[kind as usize].align;
+    if kind >= CRUST_T_UNIT {
+        su_error(arena.stage, &syntax -> loc, "union stage requires seed payload types");
+        return su_layout_error();
     }
-    return value;
+    var scalar: *CrustType = &arena.stage -> context -> builtins[kind as usize];
+    return su_layout_value(scalar -> size, scalar -> align);
 }

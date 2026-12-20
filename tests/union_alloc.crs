@@ -60,6 +60,9 @@ fn ut_attempt(source: *CrustSource, fail_at: usize, calls: *usize) -> bool {
 }
 
 fn ut_verify(source: *CrustSource) -> bool {
+    if sizeof(SuLayoutStep) != 16usize {
+        return false;
+    }
     var calls: usize = 0usize;
     if !ut_attempt(source, 0usize, &calls) {
         return false;

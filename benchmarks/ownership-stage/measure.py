@@ -393,9 +393,7 @@ def main():
     dependencies, target, paths, exports = prepare(
         experiment, packages.sources(ROOT / "build", "union/package.crs"), raw_stage
     )
-    driver = compile_driver(
-        experiment, packages.sources(ROOT / "build", "generics/ownership/package.crs")
-    )
+    driver = compile_driver(experiment, packages.sources(ROOT / "build", "conditional/package.crs"))
     for mode in MODES:
         compile_mode(experiment, driver, mode)
     attempts = {}
@@ -478,6 +476,11 @@ def main():
             "builder-borrowed-drop",
             checked_source.replace("var name: SuName =", "drop destination;var name: SuName =", 1),
             "borrowed value",
+        ),
+        (
+            "inactive-layout",
+            checked_source.replace("if value.kind != 1u32", "if value.kind != 2u32", 1),
+            "conditional field requires proof of its active tag",
         ),
         (
             "private-representation",

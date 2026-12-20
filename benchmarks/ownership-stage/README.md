@@ -98,7 +98,10 @@ The production package selects four checked inputs: grammar, layout, lowering,
 and pass control. The [stage reference](../../stages/union/README.md#checked-implementation-boundary)
 lists each file and its contract. The harness uses these exact files as a
 separate untrusted input. It selects the same provider implementations as the
-normal package.
+normal package. The production run uses the
+[conditional field reader](../../stages/conditional/README.md) for the
+provider and the checked input. The four controls retain their original
+grammars.
 
 Opaque scoped handles keep arena addresses behind typed interfaces. Mutable
 cursors express iteration; checked code controls token order, pass order,
@@ -115,8 +118,8 @@ insufficient to assess this cost. The raw-interface rejection inventory and
 the production port counts are separate report entries.
 
 Invalid checked clients must fail for private representation access, destruction
-of a borrowed value, mutation through a shared borrow, and insufficient edit
-authority. Probes cover layout, AST building, parser state, branch chains,
+of a borrowed value, access to an inactive layout field, mutation through
+a shared borrow, and insufficient edit authority. Probes cover layout, AST building, parser state, branch chains,
 declaration cursors, and the driver. The package tests apply invalid edits to
 the actual checked files and require normal bootstrap to fail.
 

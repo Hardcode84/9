@@ -79,7 +79,7 @@ existing MinGW-w64 provider renames symbols and links DLLs or executables.
 The [Windows guide](../../docs/windows.md) gives acquisition and validation commands.
 
 The [tutorial matrix](../../examples/README.md#test-the-backend-matrix) uses this
-interface after each frontend's lowering. It also uses `og_stage_emit` to
+interface after each frontend's lowering. It also uses `cf_stage_emit` to
 compile the frontend libraries through LLVM with their source trust annotations.
 
 ## Select another LLVM installation

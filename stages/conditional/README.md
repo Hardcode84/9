@@ -121,6 +121,21 @@ trusted storage provider, hidden flag, heap allocation, or seed extension.
 
 See [stage composition](../union/ownership/README.md) for the root calls.
 
+## Compile a stage package
+
+Use [compiler-package.crs](compiler-package.crs) and select
+`cf_stage_compile` to check conditional fields in ordinary records.
+The [union package](../union/sources.crs) uses this compiler for its
+[layout algorithm](../union/layout_checked.crs). The package compiler
+has no dependency on the union storage reader.
+
+The compiler accepts the [ownership source options](../build/README.md#select-a-package-compiler).
+It reads all captured inputs before it resolves field conditions.
+To select another backend, call `cf_stage_emit(request, emit)` from the
+compiler package. See the [LLVM example](../../tests/tutorials/compiler.crs).
+
+## Checks
+
 Run `make check-ownership-generics` for native cleanup, rejection cases,
 and allocation failures. Run `make check-tutorials` for the file example
 with C and LLVM.

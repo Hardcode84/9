@@ -68,7 +68,8 @@ conditional nesting also counts toward the seed's depth bound.
 
 ## Checked implementation boundary
 
-The package compiles its algorithms through the ownership and generics stage.
+The package selects the [conditional field compiler](../conditional/compiler-package.crs).
+It checks ownership and generic contracts with ordinary record layout.
 Four files have checked bodies:
 
 | Source | Responsibility |
@@ -111,10 +112,19 @@ provider's pointer operations. The measurement counts all provider files and
 raw model functions, including small adapters.
 
 Declaration, layout, and location handles contain live non-null pointers.
-A type cursor stays on a live syntax node. Its step advances to an array base
-or reads a leaf. Field and variant layout steps return scalar snapshots;
-zero alignment means exhaustion or failure, distinguished by the context
-error. Checked code controls recursion, arithmetic, and storage selection.
+A type cursor stays on a live syntax node. It advances to an array base
+or reads a leaf. Field and variant cursors return a plain `SuLayoutStep`
+record. Its `kind` field has three values.
+
+| Kind | Result |
+| --- | --- |
+| `0u32` | The cursor reached the end of the list. |
+| `1u32` | The caller can read `size` and `align`. |
+| `2u32` | The context contains a diagnostic. Stop the layout pass. |
+
+A `unit` variant returns a value with size zero and alignment one.
+The checker requires proof of kind 1 for both payload fields.
+Checked code controls recursion, arithmetic, and storage selection.
 
 AST fragment and parser result handles can be empty. Their operations remain
 valid after allocation failure. Publication requires an error-free context.
@@ -145,7 +155,7 @@ context; the return value is the build status.
 The library includes the C backend adapter. Its lower-level source interface is:
 
 1. Include [sources.crs](sources.crs) in a package. It selects the checked
-   checked sources, their trusted provider, and the ownership compiler.
+   sources, their trusted provider, and the conditional field compiler.
    Export the `su_` entry points that your consumer requires.
 2. Call `su_init` with stage storage and an empty context.
 3. Call `su_read` for each declaration source range.

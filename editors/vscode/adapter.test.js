@@ -85,7 +85,14 @@ test('a user Crust program supplies a different grammar through the same process
 test('cancellation and timeout stop a running process and remove its snapshot', async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'crust-adapter-test-'));
     const record = path.join(directory, 'record');
-    const script = 'import sys,time;open(sys.argv[1],"w").write(sys.argv[-1]);time.sleep(10)';
+    const script = `
+import os, sys, time
+record = sys.argv[1]
+with open(record + ".tmp", "w", encoding="utf8") as output:
+    output.write(sys.argv[-1])
+os.replace(record + ".tmp", record)
+time.sleep(10)
+`;
     try {
         const controller = new AbortController();
         const pending = runHighlighter({ executable: 'python3', args: ['-c', script, record], text: 'fn f()->unit{}', signal: controller.signal });
@@ -99,6 +106,7 @@ test('cancellation and timeout stop a running process and remove its snapshot', 
         controller.abort();
         await expect(pending).rejects.toThrow('cancelled');
         await expect(fs.stat(path.dirname(input))).rejects.toMatchObject({ code: 'ENOENT' });
+        await fs.unlink(record);
         await expect(runHighlighter({ executable: 'python3', args: ['-c', script, record], text: '', timeoutMs: 100 })).rejects.toThrow('timed out');
         input = await fs.readFile(record, 'utf8');
         await expect(fs.stat(path.dirname(input))).rejects.toMatchObject({ code: 'ENOENT' });

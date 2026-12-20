@@ -274,13 +274,14 @@ fn choose!(Item)(handle:read Handle,value:Item)->Item access(edit,Arena) {
     match_source = suite.write(
         "owned-match.crs",
         """
-union Outcome!(T){Ok:T;Bad:i32;Empty:unit;}
+union Storage!(A,B){Ok:A;Bad:B;}
+record Outcome!(T){ok:bool;data:Storage!(T when ok,i32 when !ok);}
 fn inspect!(T)(x:Outcome!(T))->unit{
-    match Outcome!(T)(move x){Ok(t){drop t;} Bad(n){if n>0i32 || n<0i32{trap;}} Empty{}}
+    match Outcome!(T)(move x){Ok(t){drop t;} Bad(n){if n>0i32 || n<0i32{trap;}}}
 }
 """,
     )
-    assert counts(suite.command([*commands[-1], match_source]).stdout) == {"inspect": 5}
+    assert counts(suite.command([*commands[-1], match_source]).stdout) == {"inspect": 4}
     check_inputs(suite, commands)
     wide = check_large(suite, commands)
     check_tutorial(suite)

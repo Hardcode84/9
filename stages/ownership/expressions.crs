@@ -115,6 +115,10 @@ fn os_unary(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *OsValu
         return null(*OsValue);
     }
     var result: *OsValue = os_copy(check, value);
+    if result != null(*OsValue) {
+        (*result).place = null(*OsSlot);
+        (*result).known_tag = null(*RsGuard);
+    }
     return result;
 }
 
@@ -188,6 +192,17 @@ fn os_dereference_value(
     return result;
 }
 
+fn os_mutable_borrow_allowed(check: *OsCheck, value: *OsValue, loc: *CrustLoc) -> bool {
+    if (*value).object != null(*OsObject) && (*os_root((*value).object)).aliased && rs_owns(
+        (*(*check).stage).resources,
+        (*value).syntax
+    ) {
+        os_error(check, loc, "mutable resource loan requires an ownership origin");
+        return false;
+    }
+    return os_check_tag_write(check, (*value).place, loc);
+}
+
 fn os_borrow(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *OsValue {
     var value: *OsValue = os_expr(check, state, (*expression).left);
     if value == null(*OsValue) || os_failed(check) {
@@ -206,17 +221,11 @@ fn os_borrow(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *OsVal
         os_error(check, &(*expression).loc, "borrow requires a checked value place");
         return null(*OsValue);
     }
-    if (*expression).kind == rs_kind((*(*check).stage).resources, RS_MUT) && (*value).object != null(
-        *OsObject
-    ) && (*os_root((*value).object)).aliased && rs_owns(
-        (*(*check).stage).resources,
-        (*value).syntax
+    if (*expression).kind == rs_kind((*(*check).stage).resources, RS_MUT) && !os_mutable_borrow_allowed(
+        check,
+        value,
+        &(*expression).loc
     ) {
-        os_error(
-            check,
-            &(*expression).loc,
-            "mutable resource loan requires an ownership origin"
-        );
         return null(*OsValue);
     }
     var loan: *OsLoan = os_loan_new(
@@ -298,6 +307,11 @@ fn os_cast(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *OsValue
             os_error(check, &(*expression).loc, "pointer casts cannot erase provenance");
         }
     }
+    // A scalar conversion can map distinct tag values to the same result.
+    if (*target).kind < CRUST_T_UNIT {
+        (*value).place = null(*OsSlot);
+        (*value).known_tag = null(*RsGuard);
+    }
     (*value).syntax = target;
     return value;
 }
@@ -359,6 +373,14 @@ fn os_make(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *OsValue
     if object == null(*OsObject) {
         return null(*OsValue);
     }
+    var shape: *RsShape = os_shape(check, object);
+    if shape != null(*RsShape) && !rs_check_initializer(
+        (*(*check).stage).resources,
+        expression,
+        shape
+    ) {
+        return null(*OsValue);
+    }
     var item: *CrustInit = (*expression).inits;
     while item != null(*CrustInit) && !os_failed(check) {
         var slot: *OsSlot = os_object_slot(check, state, object, (*item).name);
@@ -370,6 +392,7 @@ fn os_make(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *OsValue
         os_store(check, state, slot, value, &(*item).loc);
         item = (*item).next;
     }
+    os_conditional_make(check, state, object, expression);
     var result: *OsValue = os_value(check, (*expression).syntax_type, object, false);
     if result != null(*OsValue) {
         (*result).owner = os_affine(check, (*expression).syntax_type);

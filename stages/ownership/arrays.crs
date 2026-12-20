@@ -20,9 +20,10 @@ fn os_plain_record(check: *OsCheck, schema: *OsRecord, syntax: *CrustTypeSyntax)
     if (*schema).plain_result != 0u32 {
         return (*schema).plain_result == 2u32;
     }
-    var valid: bool = !os_affine(check, syntax) &&!(*schema).opaque && (*schema).domain == null(
-        *CrustName
-    );
+    var valid: bool = rs_shape((*(*check).stage).resources, (*syntax).name) == null(*RsShape) && !os_affine(
+        check,
+        syntax
+    ) &&!(*schema).opaque && (*schema).domain == null(*CrustName);
     var field: *CrustField = (*(*schema).declaration).fields;
     while field != null(*CrustField) && valid && !os_failed(check) {
         valid = os_plain_storage(check, (*field).syntax_type);

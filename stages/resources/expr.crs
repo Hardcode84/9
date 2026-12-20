@@ -388,7 +388,13 @@ fn rs_make(function: *RsFunction, source: *CrustExpr, output: *RsStatements) -> 
         return made;
     }
     (*made).owned = rs_owns(stage, syntax);
-    var result: *RsValue = rs_capture(function, output, made, &(*source).loc);
+    var result: *RsValue = null(*RsValue);
+    var shape: *RsShape = rs_shape(stage, (*syntax).name);
+    if shape != null(*RsShape) {
+        result = rs_conditional_capture(function, output, made, &(*source).loc);
+    } else {
+        result = rs_capture(function, output, made, &(*source).loc);
+    }
     index = 0usize;
     while index < count &&!(*stage).failed {
 
@@ -552,6 +558,14 @@ fn rs_move_pointer(
     }
     (*place).mode = 0u32;
     (*place).owned = rs_owns(stage, (*place).syntax);
+    if (*stage).shapes.count != 0usize && (*place).local != null(*RsLocal) && rs_take_root(
+        operand
+    ) != null(*CrustName) && rs_take_guard(stage, (*(*place).local).syntax, operand) != null(
+        *RsGuard
+    ) {
+        (*place).owned = true;
+        return rs_capture(function, output, place, location);
+    }
     // Only an owner needs a new cleanup obligation. rs_expr saves other values across effects.
     if (*place).owned {
         return rs_capture(function, output, place, location);
@@ -1060,6 +1074,10 @@ fn rs_make_record_info(function: *RsFunction, source: *CrustExpr) -> *RsGlobal {
             &(*source).loc,
             "raw resource construction requires an unsafe region"
         );
+        return null(*RsGlobal);
+    }
+    var plan: *RsShape = rs_shape(stage, (*syntax).name);
+    if plan != null(*RsShape) && !rs_check_initializer(stage, source, plan) {
         return null(*RsGlobal);
     }
     return global;

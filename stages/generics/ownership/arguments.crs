@@ -165,6 +165,42 @@ fn og_payload(arguments: *OgArguments, syntax: *CrustTypeSyntax) -> bool {
     return result;
 }
 
+fn og_conditional_records(arguments: *OgArguments) -> bool {
+    var check: *OsCheck = &(*arguments).check;
+    var stage: *OsStage = (*check).stage;
+    var resources: *RsStage = (*stage).resources;
+    if (*resources).shapes.count == 0usize {
+        return true;
+    }
+    var global: *RsGlobal = (*resources).first_global;
+    while global != null(*RsGlobal) && !os_failed(check) {
+        var decl: *CrustDecl = (*global).source;
+        var shape: *RsShape = rs_shape(resources, (*decl).name);
+        if shape != null(*RsShape) {
+            var schema: *OsRecord = crust_map_get(&(*stage).records, decl as usize) as *OsRecord;
+            if schema == null(*OsRecord) || (*schema).opaque || (*schema).domain != null(
+                *CrustName
+            ) {
+                os_error(
+                    check,
+                    &(*decl).loc,
+                    "conditional storage requires a transparent domain-free record"
+                );
+                return false;
+            }
+            var field: *CrustField = (*decl).fields;
+            while field != null(*CrustField) {
+                if !og_payload_field(arguments, schema, field) {
+                    return false;
+                }
+                field = (*field).next;
+            }
+        }
+        global = (*global).next;
+    }
+    return !os_failed(check);
+}
+
 fn og_arguments(program: *OgProgram) -> bool {
     var arguments: OgArguments = uninit;
     arguments.visited = make CrustMap {
@@ -186,7 +222,7 @@ fn og_arguments(program: *OgProgram) -> bool {
         }
         instance = (*instance).next;
     }
-    return !os_failed(&arguments.check);
+    return !os_failed(&arguments.check) && og_conditional_records(&arguments);
 }
 
 fn og_opaque_payload(arguments: *OgArguments, syntax: *CrustTypeSyntax) -> bool {

@@ -30,6 +30,8 @@ STAGE = [
             "base",
             "read",
             "types",
+            "conditional",
+            "overlap",
             "constants",
             "state",
             "cleanup",

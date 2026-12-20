@@ -158,16 +158,9 @@ fn os_native_call(
     );
 }
 
-fn os_ungroup(expression: *CrustExpr) -> *CrustExpr {
-    while (*expression).kind == CRUST_E_GROUP {
-        expression = (*expression).left;
-    }
-    return expression;
-}
-
 fn os_sentinel_same(a: *CrustExpr, b: *CrustExpr) -> bool {
-    a = os_ungroup(a);
-    b = os_ungroup(b);
+    a = rs_ungroup(a);
+    b = rs_ungroup(b);
     if (*a).kind != (*b).kind {
         return false;
     }
@@ -175,8 +168,8 @@ fn os_sentinel_same(a: *CrustExpr, b: *CrustExpr) -> bool {
         if (*a).op != CRUST_OP_NEG || (*b).op != CRUST_OP_NEG {
             return false;
         }
-        a = os_ungroup((*a).left);
-        b = os_ungroup((*b).left);
+        a = rs_ungroup((*a).left);
+        b = rs_ungroup((*b).left);
     }
     if (*a).kind != (*b).kind {
         return false;
@@ -222,10 +215,10 @@ fn os_validate_sentinel(
     if expression == null(*CrustExpr) {
         return;
     }
-    expression = os_ungroup(expression);
+    expression = rs_ungroup(expression);
     var negative: bool = (*expression).kind == CRUST_E_UNARY && (*expression).op == CRUST_OP_NEG;
     if negative {
-        expression = os_ungroup((*expression).left);
+        expression = rs_ungroup((*expression).left);
     }
     if !negative && (*expression).kind == CRUST_E_NULL && (*syntax).kind == CRUST_T_POINTER {
         if rs_same(

@@ -22,6 +22,9 @@ fn os_join_value(
         os_error(check, location, "continuing paths must agree on resource kind");
         return;
     }
+    if (*a).known_tag != (*b).known_tag {
+        (*value).known_tag = null(*RsGuard);
+    }
     (*value).presence = (*a).presence & (*b).presence;
     (*value).literal_text = (*a).literal_text && (*b).literal_text;
     if (*a).object != (*b).object {

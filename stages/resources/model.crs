@@ -22,6 +22,20 @@ record RsReturnLoan {
     index: usize;
 }
 
+record RsGuard {
+    field: *CrustName;
+    member: *CrustName;
+    tag: *CrustName;
+    next: *RsGuard;
+    value: u64;
+    kind: u32;
+}
+
+record RsShape {
+    guards: *RsGuard;
+    overlap: bool;
+}
+
 record RsGlobal {
     fields: CrustMap;
     source: *CrustDecl;
@@ -36,6 +50,9 @@ record RsGlobal {
 }
 
 record RsStage {
+    shapes: CrustMap;
+    layouts: CrustMap;
+    inline_unions: CrustMap;
     globals: CrustMap;
     unsafe_functions: CrustMap;
     source_imports: CrustMap;

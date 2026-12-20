@@ -45,6 +45,12 @@ fn os_condition_inner(
     os_unused(check, state, value, &(*expression).loc);
     *yes = *state;
     *no = *state;
+    if !os_failed(check) && (*(*(*check).stage).resources).shapes.count != 0usize && value != null(
+        *OsValue
+    ) && (*value).syntax != null(*CrustTypeSyntax) && (*(*value).syntax).kind == CRUST_T_BOOL {
+        os_refine_tag(check, yes, (*value).place, 1u64);
+        os_refine_tag(check, no, (*value).place, 0u64);
+    }
 }
 
 fn os_condition_logical(
@@ -123,6 +129,17 @@ fn os_condition_refine(
     syntax: *CrustExpr,
     equal: bool
 ) -> unit {
+    if equal && (*syntax).kind == CRUST_E_INTEGER {
+        os_refine_tag(check, state, (*value).place, (*syntax).integer);
+    }
+    if (*syntax).kind == CRUST_E_BOOL {
+        os_refine_tag(
+            check,
+            state,
+            (*value).place,
+            (((*syntax).integer != 0u64) == equal) as u64
+        );
+    }
     os_native_refine(check, state, value, syntax, equal);
     os_refine_values(check, state, value, other, equal);
 }

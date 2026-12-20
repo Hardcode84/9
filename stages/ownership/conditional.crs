@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn os_shape(check: *OsCheck, object: *OsObject) -> *RsShape {
+    if object == null(*OsObject) {
+        return null(*RsShape);
+    }
+    return rs_shape((*(*check).stage).resources, (*(*object).syntax).name);
+}
+
+fn os_tag_slot(check: *OsCheck, slot: *OsSlot) -> bool {
+    return slot != null(*OsSlot) && rs_tag_case(
+        os_shape(check, (*slot).object),
+        (*slot).name,
+        0u64,
+        true
+    ) != null(*RsGuard);
+}
+
+fn os_check_tag_write(check: *OsCheck, slot: *OsSlot, loc: *CrustLoc) -> bool {
+    if slot != null(*OsSlot) && rs_overlap(
+        (*(*check).stage).resources,
+        (*(*slot).syntax).name
+    ) {
+        os_error(check, loc, "union storage cannot escape its tag");
+        return false;
+    }
+    if os_tag_slot(check, slot) {
+        os_error(check, loc, "conditional tag requires whole-record replacement");
+        return false;
+    }
+    return true;
+}
+
+fn os_refine_tag(check: *OsCheck, state: *OsState, slot: *OsSlot, bits: u64) -> unit {
+    if slot == null(*OsSlot) || (*slot).object == null(*OsObject) {
+        return;
+    }
+    var selected: *RsGuard = rs_tag_case(
+        os_shape(check, (*slot).object),
+        (*slot).name,
+        bits,
+        false
+    );
+    if selected == null(*RsGuard) {
+        return;
+    }
+    var value: *OsValue = os_copy(check, os_bound(state, slot));
+    if value == null(*OsValue) {
+        return;
+    }
+    (*value).known_tag = selected;
+    os_set(check, state, os_original(slot) as *u8, value, OS_READY);
+}
+
+fn os_guard_access(
+    check: *OsCheck,
+    state: *OsState,
+    base: *OsValue,
+    name: *CrustName,
+    loc: *CrustLoc
+) -> bool {
+    var object: *OsObject = (*base).object;
+    var shape: *RsShape = os_shape(check, object);
+    var guard: *RsGuard = rs_guard(shape, name, null(*CrustName));
+    if shape != null(*RsShape) && (*shape).overlap {
+        var slot: *OsSlot = (*base).place;
+        if slot != null(*OsSlot) {
+            object = (*slot).object;
+            guard = rs_guard(os_shape(check, object), (*slot).name, name);
+        }
+        if guard == null(*RsGuard) {
+            os_error(check, loc, "bare union has no proven active member");
+            return false;
+        }
+    }
+    if guard == null(*RsGuard) {
+        return true;
+    }
+    var slot: *OsSlot = os_object_slot(check, state, object, (*guard).tag);
+    var tag: *OsValue = os_bound(state, slot);
+    if tag == null(*OsValue) || (*tag).known_tag == null(*RsGuard) || (*(*tag).known_tag).tag != (
+        *guard
+    ).tag || (*(*tag).known_tag).value != (*guard).value {
+        os_error(check, loc, "conditional field requires proof of its active tag");
+        return false;
+    }
+    return true;
+}
+
+// The checker describes the payload on paths where its guard holds.
+// No stored value is read from an inactive field.
+fn os_conditional_make(
+    check: *OsCheck,
+    state: *OsState,
+    object: *OsObject,
+    expr: *CrustExpr
+) -> unit {
+    if os_failed(check) {
+        return;
+    }
+    var shape: *RsShape = os_shape(check, object);
+    var stage: *RsStage = (*(*check).stage).resources;
+    if shape == null(*RsShape) {
+        return;
+    }
+    var slot: *OsSlot = os_fields(state, object);
+    while slot != null(*OsSlot) && !os_failed(check) {
+        var init: *CrustExpr = rs_init_field(stage, expr, (*slot).name);
+        if init == null(*CrustExpr) {
+            os_object_field(check, state, object, slot, true);
+        } else {
+            if os_tag_slot(check, slot) {
+                os_refine_tag(check, state, slot, (*init).integer);
+            }
+        }
+        slot = (*slot).next;
+    }
+}
+
+fn os_inside_conditional(check: *OsCheck, object: *OsObject) -> bool {
+    if (*(*(*check).stage).resources).shapes.count == 0usize {
+        return false;
+    }
+    while object != null(*OsObject) {
+        if os_shape(check, object) != null(*RsShape) {
+            return true;
+        }
+        object = (*object).parent;
+    }
+    return false;
+}
+
+fn os_take_owner(check: *OsCheck, state: *OsState, operand: *CrustExpr, slot: *OsSlot) -> *OsSlot {
+    var stage: *RsStage = (*(*check).stage).resources;
+    if (*stage).shapes.count == 0usize || (*slot).object == null(*OsObject) {
+        return null(*OsSlot);
+    }
+    var shape: *RsShape = os_shape(check, (*slot).object);
+    if shape == null(*RsShape) || (
+        !(*shape).overlap && rs_guard(shape, (*slot).name, null(*CrustName)) == null(*RsGuard)
+    ) {
+        if (*slot).owns && os_inside_conditional(check, (*slot).object) {
+            os_error(
+                check,
+                &(*operand).loc,
+                "move the whole active payload before extracting a field"
+            );
+        }
+        return null(*OsSlot);
+    }
+    var name: *CrustName = rs_take_root(operand);
+    var owner: *OsSlot = null(*OsSlot);
+    if name != null(*CrustName) {
+        owner = os_local(state, name);
+    }
+    if owner == null(*OsSlot) || os_borrowed(check, (*owner).syntax) || (*slot).loan != null(
+        *OsLoan
+    ) {
+        os_error(
+            check,
+            &(*operand).loc,
+            "conditional extraction requires a whole owned local"
+        );
+        return null(*OsSlot);
+    }
+    var guard: *RsGuard = rs_take_guard(stage, (*owner).syntax, operand);
+    if guard == null(*RsGuard) {
+        os_error(
+            check,
+            &(*operand).loc,
+            "conditional extraction cannot leave the enclosing value live"
+        );
+        return null(*OsSlot);
+    }
+    var value: *OsValue = os_bound(state, owner);
+    if !os_move_allowed(check, state, owner, value, &(*operand).loc) {
+        return null(*OsSlot);
+    }
+    if !os_take_siblings(check, state, (*value).object, guard, &(*operand).loc) {
+        return null(*OsSlot);
+    }
+    return owner;
+}
+
+fn os_take_siblings(
+    check: *OsCheck,
+    state: *OsState,
+    object: *OsObject,
+    guard: *RsGuard,
+    loc: *CrustLoc
+) -> bool {
+    var sibling: *OsSlot = os_fields(state, object);
+    while sibling != null(*OsSlot) {
+        if (*sibling).owns && (*sibling).name != (*guard).field {
+            var other: *RsGuard = rs_guard(
+                os_shape(check, object),
+                (*sibling).name,
+                null(*CrustName)
+            );
+            if other == null(*RsGuard) || (*other).tag != (*guard).tag || (*other).value == (
+                *guard
+            ).value {
+                os_error(check, loc, "conditional extraction would abandon a sibling owner");
+                return false;
+            }
+        }
+        sibling = (*sibling).next;
+    }
+    return true;
+}
+
+// A call on the right can replace the record after evaluation of the destination.
+fn os_assignment_target(
+    check: *OsCheck,
+    state: *OsState,
+    slot: *OsSlot,
+    expr: *CrustExpr
+) -> bool {
+    if os_failed(check) || !os_check_tag_write(check, slot, &(*expr).loc) {
+        return false;
+    }
+    if !os_inside_conditional(check, (*slot).object) {
+        return true;
+    }
+    var base: *CrustExpr = rs_ungroup(expr);
+    while (*base).kind == CRUST_E_FIELD {
+        base = rs_ungroup((*base).left);
+    }
+    if (*base).kind != CRUST_E_NAME {
+        os_error(
+            check,
+            &(*expr).loc,
+            "conditional assignment requires a local field path"
+        );
+        return false;
+    }
+    var current: *OsSlot = os_place(check, state, expr);
+    if os_failed(check) {
+        return false;
+    }
+    if os_original(current) != os_original(slot) {
+        os_error(check, &(*expr).loc, "assignment lost its conditional destination");
+        return false;
+    }
+    return true;
+}
+
+// The destination now owns the allocations. Retire only the old inline slots.
+fn os_end_payload_storage(
+    check: *OsCheck,
+    state: *OsState,
+    object: *OsObject,
+    loc: *CrustLoc
+) -> unit {
+    if !os_enter(check, loc) {
+        return;
+    }
+    if os_opaque((*object).contract) || os_parameter_type(
+        (*check).stage,
+        (*object).syntax
+    ) {
+        os_set_fields(check, state, object, null(*OsSlot));
+    }
+    var slot: *OsSlot = os_fields(state, object);
+    while slot != null(*OsSlot) && !os_failed(check) {
+        var value: *OsValue = os_bound(state, slot);
+        if value != null(*OsValue) &&!(*value).pointer && (*value).object != null(*OsObject) {
+            os_end_payload_storage(check, state, (*value).object, loc);
+        }
+        os_set(check, state, slot as *u8, null(*OsValue), 0u32);
+        slot = (*slot).next;
+    }
+    os_mark(check, state, object, os_flags(state, object) & ~OS_LIVE);
+    (*check).depth = (*check).depth - 1usize;
+}

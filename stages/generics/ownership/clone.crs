@@ -125,6 +125,38 @@ fn og_clone_native(clone: *GsClone, source: *OsNative) -> *OsNative {
     return first;
 }
 
+fn og_clone_shape(program: *OgProgram, source: *CrustDecl, target: *CrustDecl) -> unit {
+    var original: *RsShape = rs_shape(&(*program).parsed_resources, (*source).name);
+    if original == null(*RsShape) {
+        return;
+    }
+    var stage: *RsStage = &(*program).resources;
+    var shape: *RsShape = rs_alloc(stage, sizeof(RsShape), alignof(RsShape)) as *RsShape;
+    if shape == null(*RsShape) {
+        return;
+    }
+    (*shape).overlap = (*original).overlap;
+    var guard: *RsGuard = (*original).guards;
+    while guard != null(*RsGuard) &&!(*stage).failed {
+        var copy: *RsGuard = rs_alloc(stage, sizeof(RsGuard), alignof(RsGuard)) as *RsGuard;
+        if copy == null(*RsGuard) {
+            return;
+        }
+        * copy = *guard;
+        (*copy).tag = gs_name((*stage).context, (*guard).tag);
+        (*copy).field = gs_name((*stage).context, (*guard).field);
+        (*copy).member = gs_name((*stage).context, (*guard).member);
+        if (*(*stage).context).error_count != 0usize {
+            (*stage).failed = true;
+            return;
+        }
+        (*copy).next = (*shape).guards;
+        (*shape).guards = copy;
+        guard = (*guard).next;
+    }
+    rs_put(stage, &(*stage).shapes, (*target).name as usize, shape as *u8);
+}
+
 fn og_clone_record(clone: *GsClone, source: *OsRecord, target: *CrustDecl) -> unit {
     if source == null(*OsRecord) {
         return;
@@ -138,6 +170,7 @@ fn og_clone_record(clone: *GsClone, source: *OsRecord, target: *CrustDecl) -> un
     if contract == null(*OsRecord) {
         return;
     }
+    og_clone_shape(program, (*source).declaration, target);
     (*contract).declaration = target;
     (*contract).owns = og_clone_fields(clone, (*source).owns);
     (*contract).opaque = (*source).opaque;

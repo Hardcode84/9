@@ -281,12 +281,16 @@ fn rs_place_field(
     if (*stage).failed {
         return null(*RsValue);
     }
-    var expression: *CrustExpr = rs_expr_node(stage, CRUST_E_FIELD, location);
-    if expression == null(*CrustExpr) {
+    var expression: *CrustExpr = rs_projection(
+        stage,
+        (*base).expression,
+        (*base).syntax,
+        field,
+        location
+    );
+    if (*stage).failed {
         return null(*RsValue);
     }
-    (*expression).left = (*base).expression;
-    (*expression).field_name = (*field).name;
     var value: *RsValue = rs_value(function, (*field).syntax_type, expression);
     if value != null(*RsValue) {
         (*value).local = (*base).local;

@@ -294,7 +294,21 @@ fn rs_collect(stage: *RsStage) -> bool {
         }
         unit_value = (*unit_value).next;
     }
-    return rs_collect_drops(stage);
+    if !rs_collect_drops(stage) {
+        return false;
+    }
+    if (*stage).shapes.count != 0usize {
+        var global: *RsGlobal = (*stage).first_global;
+        while global != null(*RsGlobal) &&!(*stage).failed {
+            if (*(*global).source).kind == CRUST_D_RECORD {
+                rs_check_guards(stage, global);
+            } else {
+                rs_check_storage_interface(stage, (*global).source);
+            }
+            global = (*global).next;
+        }
+    }
+    return!(*stage).failed;
 }
 
 fn rs_publish(stage: *RsStage) -> bool {
@@ -511,6 +525,9 @@ fn rs_collect_drops(stage: *RsStage) -> bool {
 }
 
 fn rs_publish_record(stage: *RsStage, source: *CrustDecl, target: *CrustDecl) -> bool {
+    if rs_overlap(stage, (*source).name) {
+        return rs_publish_overlap(stage, source, target);
+    }
     (*target).fields = null(*CrustField);
     var field: *CrustField = (*source).fields;
     var previous: *CrustField = null(*CrustField);

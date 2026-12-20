@@ -533,6 +533,14 @@ fn os_mutable_field(
         }
         return;
     }
+    if (*value).known_tag != null(*RsGuard) && os_tag_slot(check, slot) {
+        var changed: *OsValue = os_copy(check, value);
+        if changed != null(*OsValue) {
+            (*changed).known_tag = null(*RsGuard);
+            os_set(check, state, slot as *u8, changed, OS_READY);
+        }
+        return;
+    }
     if (*slot).owns && ((*value).pointer || (*value).native != null(*OsField)) {
         if!(*contract).has_modifies || os_writes(contract, (*slot).field) {
             os_mutable_owner(check, state, slot, value);

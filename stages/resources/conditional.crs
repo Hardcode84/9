@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn rs_shape(stage: *RsStage, name: *CrustName) -> *RsShape {
+    if (*stage).shapes.count == 0usize || name == null(*CrustName) {
+        return null(*RsShape);
+    }
+    return crust_map_get(&(*stage).shapes, name as usize) as *RsShape;
+}
+
+fn rs_guard(shape: *RsShape, field: *CrustName, member: *CrustName) -> *RsGuard {
+    if shape == null(*RsShape) {
+        return null(*RsGuard);
+    }
+    var guard: *RsGuard = (*shape).guards;
+    while guard != null(*RsGuard) {
+        if (*guard).field == field && (*guard).member == member {
+            return guard;
+        }
+        guard = (*guard).next;
+    }
+    return null(*RsGuard);
+}
+
+fn rs_tag_case(shape: *RsShape, name: *CrustName, value: u64, any: bool) -> *RsGuard {
+    if shape == null(*RsShape) {
+        return null(*RsGuard);
+    }
+    var guard: *RsGuard = (*shape).guards;
+    while guard != null(*RsGuard) {
+        if (*guard).tag == name && (any || (*guard).value == value) {
+            return guard;
+        }
+        guard = (*guard).next;
+    }
+    return null(*RsGuard);
+}
+
+fn rs_tag_fits(stage: *RsStage, kind: u32, value: u64) -> bool {
+    if kind == CRUST_T_BOOL {
+        return value <= 1u64;
+    }
+    if kind > CRUST_T_USIZE {
+        return false;
+    }
+    var width: u64 = (*(*stage).context).builtins[kind as usize].size * 8u64;
+    if kind % 2u32 == 0u32 {
+        width = width - 1u64;
+    }
+    return width == 64u64 || value < (1u64 << width);
+}
+
+fn rs_check_guards(stage: *RsStage, global: *RsGlobal) -> unit {
+    var decl: *CrustDecl = (*global).source;
+    var shape: *RsShape = rs_shape(stage, (*decl).name);
+    if shape == null(*RsShape) {
+        return;
+    }
+    if (*global).resource != null(*RsResource) || (*shape).overlap && (*shape).guards != null(
+        *RsGuard
+    ) {
+        rs_error(stage, &(*decl).loc, "when requires an ordinary enclosing record");
+        return;
+    }
+    var guard: *RsGuard = (*shape).guards;
+    while guard != null(*RsGuard) {
+        var field: *CrustField = crust_map_get(
+            &(*global).fields,
+            (*guard).tag as usize
+        ) as *CrustField;
+        if field == null(*CrustField) || (*(*field).syntax_type).kind != (*guard).kind || rs_guard(
+            shape,
+            (*guard).tag,
+            null(*CrustName)
+        ) != null(*RsGuard) {
+            rs_error(
+                stage,
+                &(*decl).loc,
+                "when requires an unconditional sibling tag with matching scalar type"
+            );
+            return;
+        }
+        if !rs_tag_fits(stage, (*guard).kind, (*guard).value) {
+            rs_error(stage, &(*decl).loc, "conditional tag is out of range");
+            return;
+        }
+        guard = (*guard).next;
+    }
+}
+
+fn rs_init_field(stage: *RsStage, source: *CrustExpr, name: *CrustName) -> *CrustExpr {
+    var value: *CrustExpr = null(*CrustExpr);
+    var item: *CrustInit = (*source).inits;
+    while item != null(*CrustInit) {
+        if (*item).name == name {
+            if value != null(*CrustExpr) {
+                rs_error(stage, &(*item).loc, "duplicate record initializer");
+                return null(*CrustExpr);
+            }
+            value = (*item).value;
+        }
+        item = (*item).next;
+    }
+    return value;
+}
+
+fn rs_guard_active(stage: *RsStage, source: *CrustExpr, guard: *RsGuard) -> bool {
+    var tag: *CrustExpr = rs_init_field(stage, source, (*guard).tag);
+    if tag == null(*CrustExpr) || (
+        (*tag).kind != CRUST_E_BOOL && (*tag).kind != CRUST_E_INTEGER
+    ) {
+        rs_error(stage, &(*source).loc, "conditional construction requires a literal tag");
+        return false;
+    }
+    var kind: u32 = (*tag).literal_type;
+    if (*tag).kind == CRUST_E_BOOL {
+        kind = CRUST_T_BOOL;
+    }
+    if kind != (*guard).kind || !rs_tag_fits(stage, kind, (*tag).integer) {
+        rs_error(
+            stage,
+            &(*tag).loc,
+            "conditional tag has incorrect type or is out of range"
+        );
+        return false;
+    }
+    return (*tag).integer == (*guard).value;
+}
+
+fn rs_check_initializer(stage: *RsStage, source: *CrustExpr, shape: *RsShape) -> bool {
+    if (*shape).overlap {
+        if crust_map_get(&(*stage).inline_unions, source as usize) == null(*u8) {
+            rs_error(
+                stage,
+                &(*source).loc,
+                "union construction requires an enclosing tag"
+            );
+            return false;
+        }
+        return true;
+    }
+    var global: *RsGlobal = rs_global(stage, (*(*source).syntax_type).name);
+    var field: *CrustField = (*(*global).source).fields;
+    while field != null(*CrustField) &&!(*stage).failed {
+        var guard: *RsGuard = rs_guard(shape, (*field).name, null(*CrustName));
+        var active: bool = guard == null(*RsGuard) || rs_guard_active(stage, source, guard);
+        var init: *CrustExpr = rs_init_field(stage, source, (*field).name);
+        if rs_overlap(stage, (*(*field).syntax_type).name) {
+            if !rs_inline_union(stage, shape, source, field, init) {
+                return false;
+            }
+        } else if active != (init != null(*CrustExpr)) {
+            rs_error(
+                stage,
+                &(*source).loc,
+                "initializer must supply exactly the active fields"
+            );
+        }
+        field = (*field).next;
+    }
+    return!(*stage).failed;
+}
+
+fn rs_member(stage: *RsStage, base: *CrustExpr, name: *CrustName, loc: *CrustLoc) -> *CrustExpr {
+    var result: *CrustExpr = rs_expr_node(stage, CRUST_E_FIELD, loc);
+    if result != null(*CrustExpr) {
+        (*result).left = base;
+        (*result).field_name = name;
+    }
+    return result;
+}
+
+fn rs_conditional_capture(
+    function: *RsFunction,
+    output: *RsStatements,
+    value: *RsValue,
+    loc: *CrustLoc
+) -> *RsValue {
+    var stage: *RsStage = (*function).stage;
+    var local: *RsLocal = rs_local(
+        function,
+        null(*CrustName),
+        (*value).syntax,
+        null(*CrustParam),
+        loc
+    );
+    if local == null(*RsLocal) {
+        return null(*RsValue);
+    }
+    var init: *CrustInit = (*(*value).expression).inits;
+    while init != null(*CrustInit) &&!(*stage).failed {
+        var base: *CrustExpr = rs_named(stage, (*local).storage, loc);
+        var global: *RsGlobal = rs_global(stage, (*(*value).syntax).name);
+        var field: *CrustField = crust_map_get(
+            &(*global).fields,
+            (*init).name as usize
+        ) as *CrustField;
+        var dest: *CrustExpr = rs_projection(
+            stage,
+            base,
+            (*value).syntax,
+            field,
+            &(*init).loc
+        );
+        rs_assign(function, output, dest, (*init).value, &(*init).loc);
+        init = (*init).next;
+    }
+    (*local).initialized = true;
+    (*value).expression = rs_named(stage, (*local).storage, loc);
+    (*value).local = local;
+    return value;
+}
+
+fn rs_guarded_drop(
+    stage: *RsStage,
+    guard: *RsGuard,
+    place: *CrustExpr,
+    drop: *CrustStmt,
+    loc: *CrustLoc
+) -> *CrustStmt {
+    if guard == null(*RsGuard) || (*stage).failed {
+        return drop;
+    }
+    var branch: *CrustStmt = rs_stmt_node(stage, CRUST_S_IF, loc);
+    var tag: *CrustExpr = rs_member(
+        stage,
+        rs_clone_expr(stage, place),
+        (*guard).tag,
+        loc
+    );
+    var literal: *CrustExpr = rs_expr_node(stage, CRUST_E_INTEGER, loc);
+    if (*stage).failed {
+        return null(*CrustStmt);
+    }
+    if (*guard).kind == CRUST_T_BOOL {
+        (*literal).kind = CRUST_E_BOOL;
+    }
+    (*literal).literal_type = (*guard).kind;
+    (*literal).integer = (*guard).value;
+    (*branch).expr = rs_cleanup_binary(stage, CRUST_OP_EQ, tag, literal, loc);
+    var body: RsStatements = make RsStatements {
+        first: drop,
+        last: drop
+    };
+    (*branch).body = rs_block(stage, &body, loc);
+    return branch;
+}
+
+fn rs_inline_union(
+    stage: *RsStage,
+    shape: *RsShape,
+    source: *CrustExpr,
+    field: *CrustField,
+    init: *CrustExpr
+) -> bool {
+    var loc: *CrustLoc = &(*source).loc;
+    if init == null(*CrustExpr) || (*init).kind != CRUST_E_RECORD || !rs_same(
+        stage,
+        (*field).syntax_type,
+        (*init).syntax_type
+    ) || (*init).inits == null(*CrustInit) || (*(*init).inits).next != null(*CrustInit) {
+        rs_error(stage, loc, "conditional storage requires one inline union member");
+        return false;
+    }
+    var guard: *RsGuard = rs_guard(shape, (*field).name, (*(*init).inits).name);
+    if guard == null(*RsGuard) || !rs_guard_active(stage, source, guard) {
+        rs_error(stage, &(*init).loc, "union member does not match the enclosing tag");
+        return false;
+    }
+    rs_put(stage, &(*stage).inline_unions, init as usize, guard as *u8);
+    return!(*stage).failed;
+}
+
+fn rs_drop_member(
+    function: *RsFunction,
+    shape: *RsShape,
+    place: *CrustExpr,
+    field: *CrustField,
+    loc: *CrustLoc
+) -> *CrustStmt {
+    var stage: *RsStage = (*function).stage;
+    var syntax: *CrustTypeSyntax = (*field).syntax_type;
+    var base: *CrustExpr = rs_member(
+        stage,
+        rs_clone_expr(stage, place),
+        (*field).name,
+        loc
+    );
+    if (*stage).failed {
+        return null(*CrustStmt);
+    }
+    if !rs_overlap(stage, (*syntax).name) {
+        var drop: *CrustStmt = rs_drop_tree(function, syntax, base);
+        return rs_guarded_drop(
+            stage,
+            rs_guard(shape, (*field).name, null(*CrustName)),
+            place,
+            drop,
+            loc
+        );
+    }
+    var list: RsStatements = make RsStatements {
+        first: null(*CrustStmt),
+        last: null(*CrustStmt)
+    };
+    var global: *RsGlobal = rs_global(stage, (*syntax).name);
+    var member: *CrustField = (*(*global).source).fields;
+    while member != null(*CrustField) &&!(*stage).failed {
+        var guard: *RsGuard = rs_guard(shape, (*field).name, (*member).name);
+        if guard == null(*RsGuard) {
+            rs_error(stage, loc, "union cleanup requires an enclosing tag");
+            return null(*CrustStmt);
+        }
+        if rs_owns(stage, (*member).syntax_type) {
+            var payload: *CrustExpr = rs_projection(
+                stage,
+                rs_clone_expr(stage, base),
+                syntax,
+                member,
+                loc
+            );
+            var drop: *CrustStmt = rs_drop_tree(function, (*member).syntax_type, payload);
+            rs_append(&list, rs_guarded_drop(stage, guard, place, drop, loc));
+        }
+        member = (*member).next;
+    }
+    return rs_block(stage, &list, loc);
+}
+
+// Only a direct projection of a local can consume the enclosing conditional value.
+fn rs_take_root(operand: *CrustExpr) -> *CrustName {
+    operand = rs_ungroup(operand);
+    if (*operand).kind != CRUST_E_FIELD {
+        return null(*CrustName);
+    }
+    var base: *CrustExpr = rs_ungroup((*operand).left);
+    if (*base).kind == CRUST_E_FIELD {
+        base = rs_ungroup((*base).left);
+    }
+    if (*base).kind != CRUST_E_NAME {
+        return null(*CrustName);
+    }
+    return (*base).name;
+}
+
+fn rs_take_guard(stage: *RsStage, syntax: *CrustTypeSyntax, operand: *CrustExpr) -> *RsGuard {
+    var shape: *RsShape = rs_shape(stage, (*syntax).name);
+    if shape == null(*RsShape) {
+        return null(*RsGuard);
+    }
+    operand = rs_ungroup(operand);
+    var base: *CrustExpr = rs_ungroup((*operand).left);
+    if (*base).kind == CRUST_E_FIELD {
+        return rs_guard(shape, (*base).field_name, (*operand).field_name);
+    }
+    return rs_guard(shape, (*operand).field_name, null(*CrustName));
+}
+
+fn rs_check_boundary(stage: *RsStage, syntax: *CrustTypeSyntax) -> unit {
+    while syntax != null(*CrustTypeSyntax) {
+        if rs_overlap(stage, (*syntax).name) {
+            rs_error(
+                stage,
+                &(*syntax).loc,
+                "bare union cannot cross an interface without its tag"
+            );
+            return;
+        }
+        syntax = (*syntax).base;
+    }
+}
+
+fn rs_check_storage_interface(stage: *RsStage, decl: *CrustDecl) -> unit {
+    rs_check_boundary(stage, (*decl).syntax_type);
+    var param: *CrustParam = (*decl).params;
+    while param != null(*CrustParam) &&!(*stage).failed {
+        rs_check_boundary(stage, (*param).syntax_type);
+        param = (*param).next;
+    }
+}

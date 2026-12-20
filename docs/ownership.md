@@ -670,6 +670,14 @@ trust in their receipts. See the [stage contract](ownership-model.md#independent
 The guarantee depends on the root selecting the checker and correct trusted
 implementations. Selecting the raw seed provides raw-pointer semantics.
 
+### Checked optional storage
+
+Use the [conditional field adapter](../stages/union/ownership/README.md)
+for a transparent record with an explicit tag. For example, declare
+`value: T when active;` next to `active: bool;`. Omit `value` when you set
+`active` to `false` in a constructor. The stage checks field access and
+selects cleanup from the tag.
+
 ### Trusted optional storage
 
 A trusted opaque resource can use `manual drop destructor`. Its destructor

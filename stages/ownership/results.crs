@@ -29,6 +29,9 @@ fn os_result_step(
         os_error(check, location, "returned view path requires schema storage");
         return null(*OsValue);
     }
+    if !os_guard_access(check, state, value, (*field).name, location) {
+        return null(*OsValue);
+    }
     var slot: *OsSlot = os_object_slot(check, state, (*value).object, (*field).name);
     if slot == null(*OsSlot) {
         os_error(check, location, "returned view path names an absent field");

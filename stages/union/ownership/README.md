@@ -1,56 +1,117 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Owned tagged unions
+# Conditional fields and overlapping storage
 
 Select [this package](package.crs) and call `owned_union_program` with the
-backend callback. The [file example](../../../examples/owned-result/README.md)
-shows the root and a checked client. The C99 seed needs no union operations.
+backend callback. See the [file example](../../../examples/owned-result/README.md)
+for the root and a checked client.
 
-## Source rules
+## Conditional fields
 
-```text
-union Name[!(T, E)] { Variant: Type; ... }
-construct Name[!(A, B)].Variant(place [, payload]);
-match Name[!(A, B)](expression) { Variant[(binding)] { statements } ... }
+```crust
+record Optional!(T) {
+    present: bool;
+    value: T when present;
+}
 ```
 
-Declare one or more variants. Give each variant a different name. Use a scalar,
-a record name, a type parameter, or `unit` for the variant type. Use a type
-parameter for a payload such as `Result!(File, i32)`. Supply that type as an
-argument at the use site. The [generic ownership rules](../../generics/ownership/README.md)
-require closed, movable values with domain-free cleanup. A union cannot be a
-domain member. The prefix `__ou_` is reserved for the storage provider.
+The field `value` contains an initialized `T` exactly when `present` is true.
+The field always occupies space. Each record instance has its own tag.
+You can use different tags for different fields in the same record.
 
-- Construct a value in uninitialized storage. Move an owned payload or supply
-  a fresh value. Omit the payload for `unit`. Before reuse, move or drop the
-  previous value. An assignment to a live owner is an error.
-- Match a fresh result or move an owned result into the match. The match
-  evaluates the expression once. Write exactly one arm for each variant.
-  Arms can occur in any order.
-- A binding moves the payload into a local in the selected arm. The local
-  follows the usual move and cleanup rules. A `unit` arm has no binding.
-  If you omit the binding, the result retains the payload until match exit.
-- A drop of the union destroys only the active payload. A return from an
-  arm runs the same cleanup as a return from an ordinary block.
+Use `when flag`, `when !flag`, or `when kind == 3u32`. Declare the tag as
+an unconditional field of the same record. Use a boolean tag for the first
+two forms. For equality, use a nonnegative integer literal of the tag type.
+Use [closed values](../../generics/ownership/README.md) for payloads.
 
-## Storage and trust
+```crust
+var empty: Optional!(i32) = make Optional!(i32) { present: false };
+var full: Optional!(i32) = make Optional!(i32) { present: true, value: 7i32 };
+```
 
-The root selects a trusted opaque storage provider. Each instance has a
-`u32` tag and one inline slot per non-unit variant. Space for the slots adds
-up. The [standalone union stage](../README.md) uses overlapping slots and a
-different layout. Keep the two layouts separate at binary interfaces.
+Give each tag a literal value in `make`. Supply all active fields. Omit
+all inactive fields. The checker rejects an initializer with a missing,
+duplicate, or inactive field.
 
-The provider writes the payload before it sets the variant tag. Only the
-matching arm can take that payload. A take clears the tag so the destructor
-can skip the empty storage. There is no separate runtime ownership flag or
-heap allocation for the union. The provider uses raw pointers to initialize,
-move, and destroy the selected slot. These operations are trusted.
+## Generic storage
 
-The reader accepts all source inputs before it resolves variants. It builds
-the provider from parsed identifiers and scalar keywords. User functions,
-destructors, payload expressions, and arm bodies stay in checked inputs.
-The adapter passes ordinary calls, assignments, and branches to the generic
-ownership stage before it checks definitions and specializes them.
+```crust
+union Storage!(A, B) {
+    value: A;
+    error: B;
+}
+record Result!(T, E) {
+    ok: bool;
+    data: Storage!(T when ok, E when !ok);
+}
+```
+
+Each member starts at offset zero. The union has the largest member alignment.
+Its size is the largest member size rounded up to that alignment. The union
+contains only payload bytes and padding. The record supplies the tag.
+
+Use a separate type parameter for each member. Use each parameter directly
+as its member type. Set the conditions on the type arguments in the enclosing
+record. All members of one union must use distinct cases of one tag.
+
+```crust
+fn ok!(T, E)(x: T) -> Result!(T, E) {
+    return make Result!(T, E) {
+        ok: true,
+        data: make Storage!(T, E) { value: move x }
+    };
+}
+```
+
+Construct the union inside the record initializer. Supply exactly one
+member. Its condition must hold. Pass the entire record across a function
+boundary. A separate union value has no proof of its active member.
+
+## Access and cleanup
+
+Test the tag on the same instance before you use a conditional field.
+A constructor can also establish the tag value. At a join, the checker
+keeps only facts that hold on all continuing paths. After a mutable call
+on the record, test its tag again.
+
+```crust
+fn code(r: read Result!(i32, i32)) -> i32 {
+    if r.ok {
+        return r.data.value;
+    }
+    return r.data.error;
+}
+```
+
+Use whole-record replacement to change the tag. First move or drop any
+live owner. End all conflicting loans before replacement or extraction.
+A move from a direct conditional field or an active union member consumes
+the enclosing local. The checker must exclude all other live owners in
+that local. For a nested value, move the outer payload to a local first.
+
+For a record with one boolean tag and two conditional union members, you
+can use a consuming match. The match evaluates the input once. Write each
+member exactly once, in either order.
+
+```crust
+match Result!(File, i32)(move result) {
+    value(file) { drop file; }
+    error(status) { return status; }
+}
+```
+
+Each binding belongs to its arm. An omitted binding discards the selected
+payload at arm exit. Ordinary scope cleanup applies on early returns.
+Dropping the whole record tests the explicit tag before each conditional
+owner cleanup. Extraction transfers that obligation to the new local.
+
+The reader resolves the conditions after it reads all inputs. The ownership
+stage checks definitions and clients. The resource stage emits field access
+and cleanup. The compiler erases the proof state. This package needs no
+trusted storage provider, hidden flag, heap allocation, or seed extension.
+
+The [standalone tagged union package](../README.md) has a different source
+contract and layout. Keep the two layouts separate at binary interfaces.
 
 Run `make check-ownership-generics` for native cleanup, rejection cases,
 and allocation failures. Run `make check-tutorials` for the file example

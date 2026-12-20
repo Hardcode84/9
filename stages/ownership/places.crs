@@ -62,6 +62,10 @@ fn os_storage_access(
 }
 
 fn os_read_slot(check: *OsCheck, state: *OsState, slot: *OsSlot, location: *CrustLoc) -> *OsValue {
+    if rs_overlap((*(*check).stage).resources, (*(*slot).syntax).name) {
+        os_error(check, location, "union storage cannot escape its tag");
+        return null(*OsValue);
+    }
     if !os_borrowed(check, (*slot).syntax) && !os_loan_place_access(
         check,
         state,
@@ -210,6 +214,15 @@ fn os_field_place(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *
         );
         return null(*OsSlot);
     }
+    if !os_guard_access(
+        check,
+        state,
+        base,
+        (*expression).field_name,
+        &(*expression).loc
+    ) {
+        return null(*OsSlot);
+    }
     var field: *OsSlot = os_object_slot(
         check,
         state,
@@ -251,6 +264,16 @@ fn os_move(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *OsValue
     }
     var value: *OsValue = os_read_slot(check, state, slot, &(*expression).loc);
     if value == null(*OsValue) {
+        return value;
+    }
+    var enclosing: *OsSlot = os_take_owner(check, state, (*expression).left, slot);
+    if os_failed(check) {
+        return null(*OsValue);
+    }
+    if enclosing != null(*OsSlot) {
+        os_set(check, state, enclosing as *u8, null(*OsValue), 0u32);
+        (*value).place = null(*OsSlot);
+        (*value).owner = os_affine(check, (*value).syntax);
         return value;
     }
     if !os_move_allowed(check, state, slot, value, &(*expression).loc) || !os_field_write(
@@ -395,6 +418,9 @@ fn os_store(
     }
     if!(*value).pointer && (*value).object != null(*OsObject) && previous != null(*OsValue) {
         os_store_record(check, state, (*previous).object, (*value).object, location);
+        if (*value).owner && os_inside_conditional(check, (*slot).object) && !os_failed(check) {
+            os_end_payload_storage(check, state, (*value).object, location);
+        }
     } else {
         os_set(check, state, os_original(slot) as *u8, value, OS_READY);
     }
@@ -616,6 +642,17 @@ fn os_store_owner(
 fn os_address(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *OsValue {
     var slot: *OsSlot = os_place(check, state, (*expression).left);
     if slot == null(*OsSlot) || os_failed(check) {
+        return null(*OsValue);
+    }
+    if !os_check_tag_write(check, slot, &(*expression).loc) {
+        return null(*OsValue);
+    }
+    if os_inside_conditional(check, (*slot).object) {
+        os_error(
+            check,
+            &(*expression).loc,
+            "a conditional field cannot supply a raw address"
+        );
         return null(*OsValue);
     }
     var value: *OsValue = os_bound(state, slot);

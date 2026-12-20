@@ -183,6 +183,14 @@ fn rs_drop_header(stage: *RsStage, global: *RsGlobal) -> *CrustDecl {
 }
 
 fn rs_drop_helper(stage: *RsStage, global: *RsGlobal) -> *CrustDecl {
+    if rs_overlap(stage, (*(*global).source).name) {
+        rs_error(
+            stage,
+            &(*(*global).source).loc,
+            "bare union has no proven active member for cleanup"
+        );
+        return null(*CrustDecl);
+    }
     if (*global).drop_helper != null(*CrustDecl) {
         return (*global).drop_helper;
     }
@@ -220,17 +228,8 @@ fn rs_drop_helper(stage: *RsStage, global: *RsGlobal) -> *CrustDecl {
     }
     while field != null(*CrustField) &&!(*stage).failed {
         if rs_owns(stage, (*field).syntax_type) {
-            var field_place: *CrustExpr = rs_expr_node(stage, CRUST_E_FIELD, location);
-            if field_place == null(*CrustExpr) {
-                return null(*CrustDecl);
-            }
-            (*field_place).left = rs_clone_expr(stage, place);
-            (*field_place).field_name = (*field).name;
-            var drop: *CrustStmt = rs_drop_tree(
-                function,
-                (*field).syntax_type,
-                field_place
-            );
+            var shape: *RsShape = rs_shape(stage, (*(*global).source).name);
+            var drop: *CrustStmt = rs_drop_member(function, shape, place, field, location);
             if (*stage).failed {
                 return null(*CrustDecl);
             }

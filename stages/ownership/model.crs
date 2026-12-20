@@ -145,6 +145,7 @@ record OsSlot {
 }
 
 record OsValue {
+    known_tag: *RsGuard;
     syntax: *CrustTypeSyntax;
     object: *OsObject;
     place: *OsSlot;

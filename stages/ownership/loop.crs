@@ -259,6 +259,10 @@ fn os_loop_fixed_value(
         );
         return;
     }
+    if (*before).known_tag != null(*RsGuard) && (*before).known_tag != (*after).known_tag {
+        os_error(check, location, "loop backedge must preserve the proven tag");
+        return;
+    }
     if ((*after).presence & (*before).presence) != (*before).presence {
         os_error(check, location, "loop backedge must preserve resource validity");
         return;

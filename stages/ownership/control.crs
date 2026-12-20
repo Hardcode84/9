@@ -45,7 +45,12 @@ fn os_statement_inner(check: *OsCheck, state: *OsState, statement: *CrustStmt) -
     if kind == CRUST_S_ASSIGN {
         var slot: *OsSlot = os_place(check, state, (*statement).expr);
         var value: *OsValue = os_expr(check, state, (*statement).value);
-        if slot != null(*OsSlot) {
+        if slot != null(*OsSlot) && os_assignment_target(
+            check,
+            state,
+            slot,
+            (*statement).expr
+        ) {
             os_store(check, state, slot, value, &(*statement).loc);
         }
         return;

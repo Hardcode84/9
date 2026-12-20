@@ -117,6 +117,25 @@ for plain and resource payloads, generic destructors, owner-based loans, and
 independent imports. The standalone ownership entry point retains its ordinary
 record syntax; the combined entry point selects the generic reader too.
 
+## Conditional initialization
+
+The [owned union adapter](../stages/union/ownership/README.md) adds
+`when` to a record field or a direct union type argument. A boolean test
+or a typed integer equality selects the initialized payload. The tag must
+be an unconditional sibling field. Each union member requires a distinct
+case of one tag. All members share offset zero.
+
+A constructor must supply exactly the live fields for its literal tags.
+A read or loan requires proof of the condition on that instance. A join
+keeps the record contract and discards conflicting tag facts. A mutable
+call on the record invalidates the tag proof. Change the tag only by
+replacing the whole record. Keep the union and its tag together across calls.
+
+A move of the active payload consumes its enclosing local. The checker
+rejects extraction through a loan or with another possible live owner.
+Cleanup of the intact record uses the explicit tag to select each live
+owner. The stage erases all proof state.
+
 ## Native resources
 
 Ownership and representation are separate. An owned integer is not copyable

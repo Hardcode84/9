@@ -310,12 +310,13 @@ The supplied semantic combinations are bounded to these entries:
 | Overloads with resources | [Overload resource adapter](../stages/overload/resource_program.crs): `ov_prepare` through resource query providers, `rs_prepare`, resource emission | `make check-overload` |
 | Overloads with ownership and resources | [Composition example](../examples/composition/README.md): `ov_prepare` through ownership and resource providers, `os_lower`, `os_verify`, resource emission | `make check-overload` |
 | Generics with ownership and resources | [Generic ownership adapter](../stages/generics/ownership/README.md): check abstract definitions, specialize syntax and contracts, lower concrete resources, validate arguments and ownership, resource emission | `make check-ownership-generics` |
-| Owned unions with generics, ownership, and resources | [Owned union adapter](../stages/union/ownership/README.md) resolves variants, creates a trusted storage provider, and passes checked clients to the generic ownership adapter | `make check-ownership-generics` |
+| Conditional fields and overlapping storage | [Owned union adapter](../stages/union/ownership/README.md) binds field conditions to sibling tags and checks generic definitions and clients | `make check-ownership-generics` |
 
 Standalone generics, overloads, and tagged unions have their own entry points.
 The generic ownership adapter derives closed-value and indirect parameter
 contracts from declaration signatures. See its argument rules in the linked guide.
-The owned union adapter requires a move or a fresh value for a match.
+The owned union adapter uses the explicit tag in the enclosing record.
+A consuming match on an owner requires a move or a fresh value.
 It rejects replacement of a live owner. The standalone union stage keeps its
 raw copy and replacement rules. Use separate compilation inputs for overloads
 and generic or owned union code. The supplied adapters have no combined

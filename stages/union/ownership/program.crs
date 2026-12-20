@@ -1,98 +1,185 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn ou_reserved(name: *CrustName) -> bool {
-    var prefix: *u8 = "__ou_";
-    var index: usize = 0usize;
-    while prefix[index] != 0u8 {
-        if index >= (*name).size || (*name).text[index] != prefix[index] {
+fn ou_guard(stage: *OuStage, syntax: *CrustTypeSyntax) -> *RsGuard {
+    return crust_map_get(&(*stage).tests, syntax as usize) as *RsGuard;
+}
+
+fn ou_add(
+    stage: *OuStage,
+    shape: *RsShape,
+    field: *CrustField,
+    member: *CrustName,
+    guard: *RsGuard
+) -> unit {
+    (*guard).field = (*field).name;
+    (*guard).member = member;
+    (*guard).next = (*shape).guards;
+    (*shape).guards = guard;
+    (*stage).consumed = (*stage).consumed + 1usize;
+}
+
+fn ou_unique(resources: *RsStage, shape: *RsShape, field: *CrustField, guard: *RsGuard) -> bool {
+    var other: *RsGuard = (*shape).guards;
+    while other != null(*RsGuard) {
+        if (*other).field == (*field).name && (
+            (*other).tag != (*guard).tag || (*other).value == (*guard).value
+        ) {
+            rs_error(
+                resources,
+                &(*field).loc,
+                "overlapping payloads require disjoint cases of one tag"
+            );
             return false;
         }
-        index = index + 1usize;
+        other = (*other).next;
     }
     return true;
 }
 
-fn ou_detach(program: *OgProgram, stage: *OuStage, input: *CrustUnit) -> bool {
-    var link: **CrustDecl = &(*input).declarations;
-    while *link != null(*CrustDecl) {
-        var decl: *CrustDecl = *link;
-        var sum: *OuUnion = crust_map_get(&(*stage).unions, (*decl).name as usize) as *OuUnion;
-        if sum != null(*OuUnion) && (*sum).declaration == decl {
-            *link = (*decl).next;
-        } else {
-            var domain: *OsDomain = crust_map_get(
-                &(*program).parsed.domains,
-                (*decl).name as usize
-            ) as *OsDomain;
-            if domain != null(*OsDomain) {
-                var member: *OsField = (*domain).records;
-                while member != null(*OsField) {
-                    if crust_map_get(&(*stage).unions, (*member).name as usize) != null(*u8) {
-                        gs_error(
-                            &(*program).generics.syntax,
-                            &(*decl).loc,
-                            "owned union requires domain-free cleanup"
-                        );
-                        return false;
-                    }
-                    member = (*member).next;
-                }
-            }
-            link = &(*decl).next;
+fn ou_argument(params: *GpParameters, syntax: *CrustTypeSyntax, name: *CrustName) -> *CrustTypeSyntax {
+    var index: usize = 0usize;
+    while index < (*params).count {
+        if (*params).names[index] == name {
+            return (*syntax).params[index];
         }
+        index = index + 1usize;
+    }
+    return null(*CrustTypeSyntax);
+}
+
+fn ou_storage(
+    program: *OgProgram,
+    stage: *OuStage,
+    shape: *RsShape,
+    field: *CrustField,
+    storage: *CrustDecl
+) -> bool {
+    var resources: *RsStage = &(*program).parsed_resources;
+    var params: *GpParameters = crust_map_get(
+        &(*program).generics.parameters,
+        storage as usize
+    ) as *GpParameters;
+    var syntax: *CrustTypeSyntax = (*field).syntax_type;
+    if params == null(*GpParameters) || (*params).count != (*syntax).param_count {
+        rs_error(
+            resources,
+            &(*field).loc,
+            "overlapping storage requires a conditional argument per member"
+        );
+        return false;
+    }
+    var member: *CrustField = (*storage).fields;
+    while member != null(*CrustField) {
+        var arg: *CrustTypeSyntax = ou_argument(
+            params,
+            syntax,
+            (*(*member).syntax_type).name
+        );
+        var guard: *RsGuard = ou_guard(stage, arg);
+        if guard == null(*RsGuard) || (*guard).field != null(*CrustName) || (
+            *(*member).syntax_type
+        ).param_count != 0usize {
+            rs_error(
+                resources,
+                &(*field).loc,
+                "each overlapping member requires its own conditional type parameter"
+            );
+            return false;
+        }
+        if !ou_unique(resources, shape, field, guard) {
+            return false;
+        }
+        ou_add(stage, shape, field, (*member).name, guard);
+        rs_put(resources, &(*stage).payloads, guard as usize, arg as *u8);
+        if (*resources).failed {
+            return false;
+        }
+        member = (*member).next;
     }
     return true;
+}
+
+fn ou_fields(program: *OgProgram, stage: *OuStage, decl: *CrustDecl) -> bool {
+    var resources: *RsStage = &(*program).parsed_resources;
+    var shape: RsShape = make RsShape {
+        guards: null(*RsGuard),
+        overlap: crust_map_get(&(*stage).unions, (*decl).name as usize) != null(*u8)
+    };
+    var field: *CrustField = (*decl).fields;
+    while field != null(*CrustField) {
+        var syntax: *CrustTypeSyntax = (*field).syntax_type;
+        var guard: *RsGuard = ou_guard(stage, syntax);
+        var storage: *CrustDecl = null(*CrustDecl);
+        if (*syntax).kind == CRUST_T_NAME {
+            storage = crust_map_get(&(*stage).unions, (*syntax).name as usize) as *CrustDecl;
+        }
+        if storage != null(*CrustDecl) {
+            if !ou_storage(program, stage, &shape, field, storage) {
+                return false;
+            }
+        } else if guard != null(*RsGuard) {
+            ou_add(stage, &shape, field, null(*CrustName), guard);
+        }
+        field = (*field).next;
+    }
+    if shape.guards == null(*RsGuard) && !shape.overlap {
+        return true;
+    }
+    var stored: *RsShape = rs_alloc(resources, sizeof(RsShape), alignof(RsShape)) as *RsShape;
+    if stored == null(*RsShape) {
+        return false;
+    }
+    * stored = shape;
+    rs_put(resources, &(*stage).records, (*decl).name as usize, decl as *u8);
+    rs_put(resources, &(*resources).shapes, (*decl).name as usize, stored as *u8);
+    return!(*resources).failed;
 }
 
 fn ou_prepare(program: *OgProgram, user: *u8) -> bool {
     var stage: *OuStage = user as *OuStage;
-    var context: *CrustContext = &(*program).generics.syntax;
-    if (*stage).definitions != null(*OuUnion) {
-        var index: usize = 0usize;
-        while index < (*context).name_capacity {
-            var name: *CrustName = (*context).names[index];
-            if name != null(*CrustName) && ou_reserved(name) {
-                gs_error(
-                    context,
-                    &(*(*(*stage).definitions).declaration).loc,
-                    "__ou_ names are private to owned unions"
-                );
+    var input: *CrustUnit = (*program).generics.syntax.units;
+    while input != null(*CrustUnit) {
+        var decl: *CrustDecl = (*input).declarations;
+        while decl != null(*CrustDecl) {
+            if (*decl).kind == CRUST_D_RECORD && !ou_fields(program, stage, decl) {
                 return false;
             }
-            index = index + 1usize;
+            decl = (*decl).next;
         }
-        var input: *CrustUnit = (*context).units;
-        while input != null(*CrustUnit) {
-            if !ou_detach(program, stage, input) {
-                return false;
-            }
-            input = (*input).next;
-        }
+        input = (*input).next;
+    }
+    if (*stage).consumed != (*stage).tests.count {
+        gs_error(
+            &(*program).generics.syntax,
+            &(*(*stage).first).loc,
+            "when requires an inline field or storage argument"
+        );
+        return false;
     }
     var op: *OuOperation = (*stage).operations;
-    var serial: u64 = 0u64;
     while op != null(*OuOperation) {
-        if !ou_lower(program, stage, op, serial) {
+        if !ou_lower(program, stage, op) {
             return false;
         }
-        serial = serial + 1u64;
         op = (*op).next;
     }
-    return (*stage).definitions == null(*OuUnion) || ou_provider(
-        program,
-        (*stage).definitions
-    );
+    return true;
 }
 
 fn ou_extension(stage: *OuStage, extension: *OgExtension) -> unit {
+    var empty: CrustMap = make CrustMap {
+        entries: null(*CrustMapEntry),
+        count: 0usize,
+        capacity: 0usize
+    };
     *stage = make OuStage {
-        unions: make CrustMap {
-            entries: null(*CrustMapEntry),
-            count: 0usize,
-            capacity: 0usize
-        },
-        definitions: null(*OuUnion),
-        operations: null(*OuOperation)
+        operations: null(*OuOperation),
+        records: empty,
+        payloads: empty,
+        tests: empty,
+        unions: empty,
+        consumed: 0usize,
+        first: null(*CrustTypeSyntax)
     };
     var hooks: CrustReaderHooks = make CrustReaderHooks {
         next: null(*CrustReaderHooks),
@@ -101,7 +188,7 @@ fn ou_extension(stage: *OuStage, extension: *OgExtension) -> unit {
         declaration: ou_declaration,
         statement: ou_statement,
         prefix: null(fn(*CrustReader, *u8) -> *CrustExpr),
-        type_syntax: null(fn(*CrustReader, *u8) -> *CrustTypeSyntax)
+        type_syntax: ou_type
     };
     *extension = make OgExtension {
         hooks: hooks,

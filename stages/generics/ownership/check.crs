@@ -38,9 +38,9 @@ fn og_check_definitions(program: *OgProgram) -> bool {
     var stage: *OsStage = &(*program).ownership;
     // Without type parameters the concrete interfaces are the proof interfaces.
     if (*program).generics.parameters.count == 0usize {
-        return og_seal_domains(program) && og_lower_syntax(program) && os_abstract_collect(stage) && os_lower_collected(
-            stage
-        ) && os_check_bodies(stage);
+        return og_seal_domains(program) && og_lower_syntax(program) && os_abstract_collect(stage) && (
+            (*program).resources.shapes.count == 0usize || og_arguments(program)
+        ) && os_lower_collected(stage) && os_check_bodies(stage);
     }
     return og_lower_mixed(program) && os_lower(stage) && og_arguments(program) && og_instance_receipts(
         program

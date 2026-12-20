@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn allocate(size: usize) -> *u8 foreign(allocate) = "malloc";
+extern fn release(pointer: *u8) -> unit foreign(release) = "free";
+extern fn emit(code: i32) -> i32 foreign(scalar) = "putchar";
+
+const BEGIN_GROUP: i32 = 91i32;
+const END_GROUP: i32 = 93i32;
+const EARLY_EXIT: i32 = 33i32;
+const DIGIT_ZERO: i32 = 48i32;
+const INPUT_NAME: i32 = 120i32;
+const FIRST_RESULT: i32 = 65i32;
+const NEWLINE: i32 = 10i32;
+
+domain SSA(Graph, Marker, Cursor, Phi, Use);
+record Use {
+    prev: *Use;
+    next: *Use;
+    stmt: *Phi;
+    slot: *usize;
+    value: usize;
+    location: usize;
+}
+opaque;
+record Phi {
+    count: usize;
+    capacity: usize;
+}
+opaque;
+resource Graph {
+    head: Use;
+    defs: [*Phi; 3];
+}
+opaque stable drop graph_drop;
+resource Marker {
+    link: Use;
+}
+opaque stable drop marker_drop;
+record Cursor {
+    at: *Use;
+}
+opaque scoped;
+
+fn reset(u: *Use) -> unit {
+    u -> prev = u;
+    u -> next = u;
+    u -> stmt = null(*Phi);
+    u -> slot = null(*usize);
+    u -> value = 0usize;
+    u -> location = 0usize;
+}
+
+fn detach(u: *Use) -> unit {
+    u -> prev -> next = u -> next;
+    u -> next -> prev = u -> prev;
+    u -> prev = u;
+    u -> next = u;
+}
+
+fn insert(at: *Use, u: *Use) -> unit {
+    u -> prev = at;
+    u -> next = at -> next;
+    u -> next -> prev = u;
+    at -> next = u;
+}
+
+fn graph_init(g: *Graph) -> unit access(reclaim, SSA) initializes(g) {
+    reset(&g -> head);
+    g -> defs = make [*Phi; 3] {
+        null(*Phi),
+        null(*Phi),
+        null(*Phi)
+    };
+}
+
+fn graph_drop(g: mut Graph) -> unit access(reclaim, SSA) {
+    while g.head.next != &g.head {
+        detach(g.head.next);
+    }
+    var i: usize = 0usize;
+    while i < 3usize {
+        if g.defs[i] != null(*Phi) {
+            release(g.defs[i] as *u8);
+        }
+        i = i + 1usize;
+    }
+}
+
+fn marker_init(marker: *Marker) -> unit access(reclaim, SSA) initializes(marker) {
+    reset(&marker -> link);
+}
+fn marker_drop(marker: mut Marker) -> unit access(reclaim, SSA) {
+    detach(&marker.link);
+}
+
+fn args(p: *Phi) -> *Use {
+    return &p[1usize] as *Use;
+}
+
+fn relocate(dest: *Use, source: *Use, p: *Phi) -> unit {
+    dest -> stmt = p;
+    dest -> slot = &dest -> value;
+    dest -> value = source -> value;
+    dest -> location = source -> location;
+    if dest -> value != 0usize {
+        dest -> prev = source -> prev;
+        dest -> next = source -> next;
+        dest -> prev -> next = dest;
+        dest -> next -> prev = dest;
+    } else {
+        dest -> prev = dest;
+        dest -> next = dest;
+    }
+}
+
+fn reserve(g: mut Graph, id: usize) -> bool access(reclaim, SSA) {
+    var p: *Phi = g.defs[id];
+    var capacity: usize = 2usize;
+    var count: usize = 0usize;
+    if p != null(*Phi) {
+        if p -> count < p -> capacity {
+            return true;
+        }
+        if p -> capacity > ((0usize - 1usize) - sizeof(Phi)) / sizeof(Use) / 2usize {
+            return false;
+        }
+        capacity = p -> capacity * 2usize;
+        count = p -> count;
+    }
+    var q: *Phi = allocate(sizeof(Phi) + capacity * sizeof(Use)) as *Phi;
+    if q == null(*Phi) {
+        return false;
+    }
+    q -> count = count;
+    q -> capacity = capacity;
+    var i: usize = 0usize;
+    while i < count {
+        relocate(&args(q)[i], &args(p)[i], q);
+        i = i + 1usize;
+    }
+    g.defs[id] = q;
+    if p != null(*Phi) {
+        release(p as *u8);
+    }
+    return true;
+}
+
+fn append(g: mut Graph, id: usize, location: usize) -> bool access(reclaim, SSA) {
+    if !reserve(mut g, id) {
+        return false;
+    }
+    var p: *Phi = g.defs[id];
+    var u: *Use = &args(p)[p -> count];
+    p -> count = p -> count + 1usize;
+    u -> stmt = p;
+    u -> slot = &u -> value;
+    u -> value = 1usize;
+    u -> location = location;
+    insert(&g.head, u);
+    return true;
+}
+
+fn location_of(g: read Graph, id: usize, index: usize) -> read usize access(read, SSA) from g {
+    var p: *Phi = g.defs[id];
+    if p == null(*Phi) || index >= p -> count {
+        trap;
+    }
+    return read args(p)[index].location;
+}
+
+fn remove_arg(g: mut Graph, id: usize, index: usize) -> unit access(reclaim, SSA) {
+    var p: *Phi = g.defs[id];
+    if p == null(*Phi) || index >= p -> count {
+        trap;
+    }
+    var u: *Use = &args(p)[index];
+    detach(u);
+    p -> count = p -> count - 1usize;
+    if index != p -> count {
+        relocate(u, &args(p)[p -> count], p);
+    }
+}
+
+fn first(g: read Graph) -> Cursor access(read, SSA) {
+    return make Cursor {
+        at: g.head.next
+    };
+}
+fn has_use(cursor: read Cursor) -> bool access(read, SSA) {
+    return cursor.at -> stmt != null(*Phi);
+}
+fn in_group(cursor: read Cursor, marker: read Marker) -> bool access(read, SSA) {
+    return cursor.at != &marker.link;
+}
+fn group(cursor: read Cursor, marker: mut Marker) -> unit access(edit, SSA) {
+    var head: *Use = cursor.at;
+    var last: *Use = head;
+    var p: *Phi = head -> stmt;
+    if p == null(*Phi) || head -> value == 0usize {
+        trap;
+    }
+    var i: usize = 0usize;
+    while i < p -> count {
+        var u: *Use = &args(p)[i];
+        if u != head && *u -> slot != 0usize {
+            if last -> next != u {
+                detach(u);
+                insert(last, u);
+            }
+            last = u;
+        }
+        i = i + 1usize;
+    }
+    detach(&marker.link);
+    insert(last, &marker.link);
+}
+fn take_use(cursor: mut Cursor) -> usize access(edit, SSA) {
+    var u: *Use = cursor.at;
+    if u -> stmt == null(*Phi) {
+        trap;
+    }
+    cursor.at = u -> next;
+    detach(u);
+    *u -> slot = 0usize;
+    return u -> location;
+}
+fn advance(cursor: mut Cursor, marker: read Marker) -> unit access(read, SSA) {
+    cursor.at = marker.link.next;
+}
+
+fn dump_phi(p: *Phi, print: bool) -> usize {
+    var live: usize = 0usize;
+    var i: usize = 0usize;
+    while i < p -> count {
+        var u: *Use = &args(p)[i];
+        if u -> stmt != p || u -> slot != &u -> value {
+            trap;
+        }
+        var code: i32 = DIGIT_ZERO;
+        if u -> value != 0usize {
+            live = live + 1usize;
+            if u -> prev -> next != u || u -> next -> prev != u {
+                trap;
+            }
+            code = INPUT_NAME;
+        } else if u -> prev != u || u -> next != u {
+            trap;
+        }
+        if print {
+            emit(DIGIT_ZERO + (u -> location as i32));
+            emit(code);
+        }
+        i = i + 1usize;
+    }
+    return live;
+}
+fn dump(g: read Graph, print: bool) -> unit access(read, SSA) {
+    var live: usize = 0usize;
+    var id: usize = 0usize;
+    while id < 3usize {
+        var p: *Phi = g.defs[id];
+        if p != null(*Phi) {
+            if print {
+                emit(FIRST_RESULT + (id as i32));
+            }
+            live = live + dump_phi(p, print);
+        }
+        id = id + 1usize;
+    }
+    var u: *Use = g.head.next;
+    while u != &g.head {
+        if live == 0usize || u -> stmt == null(*Phi) || *u -> slot == 0usize {
+            trap;
+        }
+        live = live - 1usize;
+        u = u -> next;
+    }
+    if live != 0usize || g.head.prev -> next != &g.head || g.head.next -> prev != &g.head {
+        trap;
+    }
+    if print {
+        emit(NEWLINE);
+    }
+}

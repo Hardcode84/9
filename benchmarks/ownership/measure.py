@@ -108,7 +108,7 @@ def measure(driver, work, name, client, provider, copies, pairs, rng, imported=N
     }
 
 
-def application(build, work, name, source, provider, pairs, rng):
+def prepare_application(build, work, name, source, provider):
     root = work / f"{name}-root.crs"
     target, symbols = work / f"{name}.c", work / f"{name}.rsp"
     interfaces = [
@@ -145,6 +145,13 @@ def application(build, work, name, source, provider, pairs, rng):
         "check": [*prefix, "--check"],
         "handoff": [*prefix, "--emit", "-o", str(target), "--symbols", str(symbols)],
     }
+    return commands, root, target, symbols, interfaces
+
+
+def application(build, work, name, source, provider, pairs, rng):
+    commands, root, target, symbols, interfaces = prepare_application(
+        build, work, name, source, provider
+    )
     samples = []
     memory = {}
     for mode, command in commands.items():

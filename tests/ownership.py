@@ -19,6 +19,7 @@ from ownership_loops import check_loops
 from ownership_origins import check_origins
 from ownership_places import check_places
 from ownership_runtime import check_runtime
+from ownership_ssa import check_ssa
 from ownership_support import ROOT, SCALAR_FLOW, command, execute
 from ownership_transfers import check_transfers
 from resources import consumption_rejects
@@ -229,6 +230,7 @@ RUNTIME_TREE = "fn main(argc:i32,argv:**u8)->i32 access(reclaim,Forest) {\n var 
 
 def run(build, directory, sanitize):
     check_graph(build, directory, sanitize)
+    check_ssa(build, directory, sanitize)
     compiler = build / "crust-ownership-test"
     provider = ROOT / "examples/intrusive/links.crs"
     cases = rejects()

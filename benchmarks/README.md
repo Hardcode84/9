@@ -52,11 +52,12 @@ stored views. The parallel driver covers wide and deep graphs and body,
 signature, and layout edits. Allocation and illegal-borrow tests are correctness
 checks; C does not supply an equivalent borrow-rejection contract.
 
-These cases do not implement the complete Linux waiter, GCC SSA relocation,
-or LLVM replacement protocols in the
-[source study](../docs/exploration/systems-capabilities.md#acceptance-experiments).
-Those comparisons require executable providers and clients that retain the
-original synchronization, observer, and relocation rules. A sequential list or
+The [SSA experiment](ownership/ssa/README.md) measures mutable traversal
+and PHI relocation separately. It checks reuse after an operand loan ends.
+The Linux waiter and LLVM replacement protocols in the
+[source study](../docs/exploration/systems-capabilities.md#acceptance-experiments)
+require executable providers and clients that keep the original
+synchronization and observer rules. A sequential list or
 index cannot substitute for them. The C frontend extension and LLVM adapter
 also require their own consumers and measurements. Do not treat this matrix as
 full language conformance.

@@ -288,9 +288,10 @@ The ownership tutorial uses a trusted direct-pointer provider and a checked
 client. It tests two hooks, stable stack heads, individual destruction, and
 replacement allocations while the lists remain live. The native test now forces
 exact-address reuse and checks allocation failures. The owning tree and one-way
-index test the same generic client rules. The Linux, GCC, and LLVM protocol tests
-below still require translations that preserve their synchronization,
-relocation, and callback behavior.
+index test the same generic client rules. The
+[GCC PHI experiment](../../benchmarks/ownership/ssa/README.md) tests the
+stack marker and operand relocation with a direct C control. The Linux
+and LLVM cases require separate synchronization and callback tests.
 
 | Case | Required visible result and failure tests |
 |---|---|
@@ -366,9 +367,10 @@ runtime costs. Erased language permissions cannot remove those operations.
 [writeback](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/fs/fs-writeback.c#L2621-L2690),
 [LRU restart](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/mm/list_lru.c#L210-L271)
 
-The next source-derived witnesses are mutable SSA traversal with a stack marker
-and removal of the current node, then operand growth with rejection of a stale
-operand view. The local ownership stage does not establish lock, RCU, atomic
-access, or partial-destruction contracts. Those programs require explicit
+The [SSA client](../../benchmarks/ownership/ssa/client.crs) removes the
+current use during traversal. The [rejection tests](../../tests/ownership_ssa.py)
+keep operand views across growth, removal and retirement.
+The local ownership stage does not establish lock, RCU, atomic access,
+or partial-destruction contracts. Those programs require explicit
 provider interfaces and a defined synchronization boundary before their checks
 or timing results can establish those capabilities.

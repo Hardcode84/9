@@ -68,6 +68,12 @@ Each ratio has paired samples and a bootstrap interval. The report records
 source and driver hashes, flags, commands, and CPU affinity. Keep it under
 ignored `build/` storage.
 
+## Edit SSA uses
+
+The [PHI relocation experiment](ssa/README.md) compares a checked client
+and a direct C program. It measures mutable traversal, changes to operand
+storage, and the cost of ownership verification on the same input.
+
 ## Separate graph construction from lowering
 
 Run `build/ownership-cost flow examples/ownership-basics/last-use.crs`.

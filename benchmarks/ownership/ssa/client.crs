@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record Cache {
+    location: read usize;
+}
+fn remember(location: read usize) -> Cache from location {
+    return make Cache {
+        location: read location
+    };
+}
+
+fn rewrite(g: mut Graph, stop: bool, print: bool) -> unit access(reclaim, SSA) {
+    var marker: Marker = uninit;
+    marker_init(&marker);
+    edit SSA {
+        var cursor: Cursor = first(read g);
+        while has_use(read cursor) {
+            group(read cursor, mut marker);
+            if print {
+                emit(BEGIN_GROUP);
+            }
+            while in_group(read cursor, read marker) {
+                var location: usize = take_use(mut cursor);
+                if print {
+                    emit(DIGIT_ZERO + (location as i32));
+                }
+                if stop {
+                    if print {
+                        emit(EARLY_EXIT);
+                    }
+                    return;
+                }
+            }
+            if print {
+                emit(END_GROUP);
+            }
+            advance(mut cursor, read marker);
+        }
+    }
+}
+
+fn run(print: bool) -> i32 {
+    domain SSA {
+        var g: Graph = uninit;
+        graph_init(&g);
+        if !append(mut g, 0usize, 1usize) || !append(mut g, 1usize, 2usize) || !append(
+            mut g,
+            0usize,
+            3usize
+        ) || !append(mut g, 1usize, 4usize) {
+            return 1i32;
+        }
+        var saved: read usize = location_of(read g, 0usize, 1usize);
+        var cache: Cache = remember(read saved);
+        if cache.location != 3usize {
+            trap;
+        }
+        drop cache;
+        if !append(mut g, 0usize, 5usize) {
+            return 1i32;
+        }
+        dump(read g, print);
+        remove_arg(mut g, 0usize, 1usize);
+        dump(read g, print);
+        rewrite(mut g, true, print);
+        dump(read g, print);
+        if !append(mut g, 2usize, 6usize) {
+            return 1i32;
+        }
+        rewrite(mut g, false, print);
+        dump(read g, print);
+    }
+    return 0i32;
+}
+fn main(argc: i32, argv: **u8) -> i32 {
+    var count: usize = 1usize;
+    if argc > 1i32 {
+        count = 100000usize;
+    }
+    var i: usize = 0usize;
+    while i < count {
+        if run(argc == 1i32) != 0i32 {
+            return 1i32;
+        }
+        i = i + 1usize;
+    }
+    return 0i32;
+}

@@ -31,6 +31,13 @@ fn ir_present(node: read IrNode) -> bool access(read, IrGraph) {
     return node.op != null(*IrOp);
 }
 
+fn ir_next(node: mut IrNode) -> unit access(read, IrGraph) {
+    if node.op == null(*IrOp) {
+        trap;
+    }
+    node.op = node.op -> next;
+}
+
 fn ir_previous(node: mut IrNode) -> unit access(read, IrGraph) {
     if node.op == null(*IrOp) {
         trap;
@@ -76,6 +83,15 @@ fn ir_next_block(blocks: mut IrBlocks) -> unit access(read, IrGraph) {
         trap;
     }
     blocks.block = blocks.block -> next;
+}
+
+fn ir_first(blocks: read IrBlocks) -> IrNode access(read, IrGraph) {
+    if blocks.block == null(*IrBlock) {
+        trap;
+    }
+    return make IrNode {
+        op: blocks.block -> first
+    };
 }
 
 fn ir_last(blocks: read IrBlocks) -> IrNode access(read, IrGraph) {

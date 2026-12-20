@@ -132,11 +132,7 @@ fn os_live_index_of(plan: read OsLiveCollector, node: read IrNode) -> usize acce
     return os_live_op(read plan, read node) -> index;
 }
 fn os_live_kind(plan: read OsLiveCollector, node: read IrNode) -> u32 access(read, IrGraph) {
-    var kind: u32 = rs_source(os_live_op(read plan, read node)) -> kind;
-    if rs_is_block(plan.check -> stage -> resources, kind) {
-        return CRUST_S_BLOCK;
-    }
-    return kind;
+    return os_node_kind(read(*plan.check), read node);
 }
 fn os_live_exits(plan: read OsLiveCollector, node: read IrNode) -> u32 access(read, IrGraph) {
     return rs_transfer_info(os_live_op(read plan, read node)) -> exits;

@@ -89,6 +89,25 @@ fn choose(success: bool, t: Token) -> Result!(Token, i32) {
     }
     return move r;
 }
+fn mark(code: i32) -> unit {
+    emit(code);
+}
+fn use_branch(x: Result!(Token, i32), early: bool) -> unit {
+    defer mark(78i32);
+    if!(false == x.ok || !early) {
+        defer mark(77i32);
+        emit(x.data.value.id);
+        return;
+    }
+    if x.ok && !early {
+        emit(x.data.value.id);
+    } else {
+        if x.ok {
+            trap;
+        }
+        emit(x.data.error);
+    }
+}
 fn selected(r: read Result!(Token, i32)) -> bool {
     if r.ok && r.data.value.id == 71i32 {
         return true;
@@ -278,5 +297,22 @@ fn main(argc: i32, argv: **u8) -> i32 {
         trap;
     }
     drop bad;
+    use_branch(
+        ok!(Token, i32)(
+            make Token {
+                id: 76i32
+            }
+        ),
+        true
+    );
+    use_branch(
+        ok!(Token, i32)(
+            make Token {
+                id: 79i32
+            }
+        ),
+        false
+    );
+    use_branch(err!(Token, i32)(80i32), true);
     return 0i32;
 }

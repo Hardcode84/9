@@ -338,7 +338,9 @@ record Cursor { node: *Node; } opaque scoped;
 ```
 
 Opaque fields are private to the selected implementation. Checked clients
-cannot project, construct, cast, or duplicate the representation. `stable`
+cannot project fields, construct the representation, or cast it to another
+type. A plain opaque value can be copied as a whole. Resources, stored views,
+and scoped handles retain their move and loan rules. `stable`
 requires a resource destructor. After in-place construction, its storage cannot
 move. `scoped` requires a domain and forbids a destructor or stable storage.
 It produces an affine value whose origin is the current read or edit scope.
@@ -459,10 +461,17 @@ execution. Output construction reserves storage while its arguments evaluate.
 The call checks reclamation permission after argument evaluation.
 
 Conditions use the effects of that evaluation. `&&` evaluates its right operand
-only when the left is true; `||` evaluates it only when the left is false.
+only when the left is true. `||` evaluates it only when the left is false.
 The checker joins the evaluated and skipped paths. Condition temporaries end
-before the selected body starts. A validity test applies to the value tested;
-later replacement of an owner requires a new test.
+before the selected body starts. A validity test applies to the value tested.
+If the right operand replaces the binding tested on the left, the comparison
+cannot establish a fact about the replacement.
+
+The [forward walk](../stages/ownership/branches.crs) checks both arms of
+an `if`. Only paths that reach the next statement supply facts to it.
+If the `else` arm is absent, the false path ends loans at the boundary
+after the `if`. The [bootstrap](../stages/conditional/README.md#bootstrap-the-compiler)
+checks which paths to join and when to apply condition facts.
 
 Continuing branches must agree on owner consumption and loan origins. Scalar
 initialization uses intersection. No drop flags reconcile different owner

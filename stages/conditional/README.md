@@ -250,23 +250,31 @@ Generation 0 uses the [raw IR library](../../lib/ir/README.md) to lower
 moves, drops, and deferred calls. It can build the checked interface
 without using that interface itself. It skips ownership proofs.
 Use it only for trusted bootstrap inputs. It cannot issue a verified
-receipt. An attempt to run the liveness checker in generation 0 traps.
+receipt. An attempt to run liveness, statement, or condition checks in
+generation 0 traps.
 A check failure in a later generation stops the build.
 
-The [analysis manifest](../ownership/analysis.crs) selects full checking for
-the [transfer rules](../resources/transfers.crs), the
-[backward liveness pass](../ownership/live_checked.crs), and
-[loan expiration](../ownership/live_end.crs). It trusts the
-[graph handles](../../lib/ir/handles.crs), the
-[liveness table accessors](../ownership/live_handles.crs), and the
-[loan and slot accessors](../ownership/live_state.crs).
-Graph construction, source expression inspection, and the rest of the
-checker use raw Crust. Each client package selects its own source options.
+The [analysis manifest](../ownership/analysis.crs) selects full checking
+for the [transfer rules](../resources/transfers.crs),
+[backward liveness pass](../ownership/live_checked.crs),
+[loan expiration](../ownership/live_end.crs),
+[forward branch walk](../ownership/branches.crs), and
+[condition evaluation order](../ownership/conditions.crs).
+
+The manifest trusts the [graph handles](../../lib/ir/handles.crs),
+[liveness table accessors](../ownership/live_handles.crs),
+[loan and slot accessors](../ownership/live_state.crs),
+[statement adapters](../ownership/branch_handles.crs), and
+[condition adapters](../ownership/condition_handles.crs).
+The adapters supply source operands, loan markers, and binding identities.
+Graph construction, general expression evaluation, state joins, and loop
+checks use raw Crust. Each client package selects its own source options.
 
 Run `make check-ownership-generics`. The [bootstrap test](../../tests/ir_bootstrap.py)
 starts with an empty dependency cache for each generation. It compares
 the generated C and symbol maps. It also checks last use, cleanup order,
-handle lifetimes, and rejection of a loan conflict in each liveness pass.
+handle lifetimes, and rejection of a loan conflict in each forward and
+backward analysis.
 It verifies that a repeated source cannot change the selected check policy.
 
 ## Checks

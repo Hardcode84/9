@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record OsOperand {
+    value: *OsValue;
+}
+opaque;
+
+record OsSavedBinding {
+    value: *OsValue;
+}
+opaque;
+
+fn os_condition(
+    check: *OsCheck,
+    state: *OsState,
+    expression: *CrustExpr,
+    yes: *OsState,
+    no: *OsState
+) -> unit {
+    os_decide(
+        mut(*check),
+        mut(*state),
+        read(*expression),
+        mut(*yes),
+        mut(*no)
+    );
+}
+fn os_test_enter(check: mut OsCheck, expression: read CrustExpr) -> bool {
+    return os_enter(&check, &expression.loc);
+}
+fn os_test_kind(expression: read CrustExpr) -> u32 {
+    return expression.kind;
+}
+fn os_test_op(expression: read CrustExpr) -> u32 {
+    return expression.op;
+}
+fn os_test_left(expression: read CrustExpr) -> read CrustExpr from expression {
+    return read(*expression.left);
+}
+fn os_test_right(expression: read CrustExpr) -> read CrustExpr from expression {
+    return read(*expression.right);
+}
+fn os_merge_test(
+    check: mut OsCheck,
+    target: mut OsState,
+    left: mut OsState,
+    right: mut OsState,
+    expression: read CrustExpr
+) -> unit {
+    os_join(&check, &target, &left, &right, &expression.loc);
+}
+fn os_test_eval(check: mut OsCheck, state: mut OsState, expression: read CrustExpr) -> OsOperand {
+    return make OsOperand {
+        value: os_expr(&check, &state, &expression)
+    };
+}
+fn os_test_has_value(operand: read OsOperand) -> bool {
+    return operand.value != null(*OsValue);
+}
+fn os_test_boolean(
+    check: mut OsCheck,
+    state: mut OsState,
+    expression: read CrustExpr,
+    operand: read OsOperand
+) -> unit {
+    os_abstract_condition(&check, operand.value, &expression.loc);
+    os_unused(&check, &state, operand.value, &expression.loc);
+}
+fn os_test_has_tags(check: read OsCheck) -> bool {
+    return check.stage -> resources -> shapes.count != 0usize;
+}
+fn os_test_bool_value(operand: read OsOperand) -> bool {
+    return operand.value != null(*OsValue) && operand.value -> syntax != null(*CrustTypeSyntax) && operand.value -> syntax -> kind == CRUST_T_BOOL;
+}
+fn os_test_binding(state: read OsState, operand: read OsOperand) -> OsSavedBinding {
+    return make OsSavedBinding {
+        value: os_bound(&state, operand.value -> place)
+    };
+}
+fn os_test_unchanged(
+    state: read OsState,
+    operand: read OsOperand,
+    binding: read OsSavedBinding
+) -> bool {
+    var place: *OsSlot = operand.value -> place;
+    return place == null(*OsSlot) || os_bound(&state, place) == binding.value;
+}
+fn os_test_compare(
+    check: mut OsCheck,
+    state: mut OsState,
+    expression: read CrustExpr,
+    left: read OsOperand,
+    right: read OsOperand
+) -> unit {
+    os_binary_access(&check, &expression, left.value, right.value);
+    os_unused(&check, &state, left.value, &expression.loc);
+    os_unused(&check, &state, right.value, &expression.loc);
+}
+fn os_test_tag(check: mut OsCheck, state: mut OsState, operand: read OsOperand, bits: u64) -> unit {
+    os_refine_tag(&check, &state, operand.value -> place, bits);
+}
+fn os_test_integer(check: read OsCheck, operand: read OsOperand, syntax: read CrustExpr) -> OsTagLiteral {
+    var place: *OsSlot = operand.value -> place;
+    if place != null(*OsSlot) {
+        var literal: *CrustExpr = rs_tag_literal(check.stage -> resources, &syntax);
+        if literal != null(*CrustExpr) && literal -> kind == CRUST_E_INTEGER && literal -> literal_type == place -> syntax -> kind {
+            return make OsTagLiteral {
+                present: true,
+                bits: literal -> integer
+            };
+        }
+    }
+    return make OsTagLiteral {
+        present: false
+    };
+}
+fn os_test_literal(syntax: read CrustExpr) -> bool {
+    return syntax.integer != 0u64;
+}
+fn os_test_refine(
+    check: mut OsCheck,
+    state: mut OsState,
+    operand: read OsOperand,
+    other: read OsOperand,
+    syntax: read CrustExpr,
+    equal: bool
+) -> unit {
+    os_native_refine(&check, &state, operand.value, &syntax, equal);
+    os_refine_values(&check, &state, operand.value, other.value, equal);
+}

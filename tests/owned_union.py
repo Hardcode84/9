@@ -29,6 +29,15 @@ def rejection_cases(overlap=True):
     escape = "conditional storage cannot escape its tag"
     replace = "conditional tag requires whole-record replacement"
     cases = {
+        "short-circuit-missing-proof": (
+            "fn bad(x:read Choice,b:bool)->i32{if !x.ok || b{return x.data.error;}return 0i32;}",
+            proof,
+        ),
+        "skipped-reset": (
+            "fn clear(x:mut Flag)->bool{x=make Flag{ok:false};return true;}"
+            "fn bad(x:Flag,b:bool)->i32{if x.ok && (b || clear(mut x)){return x.value;}return 0i32;}",
+            proof,
+        ),
         "inactive-write": ("fn bad(r:mut Choice)->unit{if r.ok{r.data.error=4i32;}}", proof),
         "inactive-loan": (
             "fn bad(r:read Choice)->unit{if !r.ok{var t:read Token=read r.data.value;}}",
@@ -438,9 +447,9 @@ def main():
         plain = [common, ROOT / "tests/conditional_records.crs"]
         for compiler, name, inputs, output in (
             (combined, "files", [client, types], b"FF"),
-            (combined, "nested", [common, ROOT / "tests/owned_union.crs"], b"ABCDEFGH"),
-            (combined, "plain-with-layout", plain, b"IJKABCDEFGH"),
-            (records, "plain", plain, b"IJKABCDEFGH"),
+            (combined, "nested", [common, ROOT / "tests/owned_union.crs"], b"ABCDEFGHLMNLONOPN"),
+            (combined, "plain-with-layout", plain, b"IJKABCDEFGHLMNLONOPN"),
+            (records, "plain", plain, b"IJKABCDEFGHLMNLONOPN"),
         ):
             generated, symbols = emit_c(compiler, directory, name, inputs)
             execute(generated, symbols, directory, name, True, output)

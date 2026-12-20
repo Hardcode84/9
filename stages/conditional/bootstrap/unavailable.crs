@@ -7,3 +7,15 @@ fn os_live_prepare(check: *OsCheck, body: *IrOp) -> unit {
 fn os_live_end(check: *OsCheck, state: *OsState, bits: *u64, location: *CrustLoc) -> unit {
     trap;
 }
+fn os_statement(check: *OsCheck, state: *OsState, op: *IrOp) -> unit {
+    trap;
+}
+fn os_condition(
+    check: *OsCheck,
+    state: *OsState,
+    expression: *CrustExpr,
+    yes: *OsState,
+    no: *OsState
+) -> unit {
+    trap;
+}

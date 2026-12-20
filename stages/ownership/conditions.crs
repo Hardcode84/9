@@ -1,148 +1,161 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn os_condition(
-    check: *OsCheck,
-    state: *OsState,
-    expression: *CrustExpr,
-    yes: *OsState,
-    no: *OsState
+record OsTagLiteral {
+    bits: u64 when present;
+    present: bool;
+}
+
+fn os_decide(
+    check: mut OsCheck,
+    state: mut OsState,
+    expression: read CrustExpr,
+    yes: mut OsState,
+    no: mut OsState
 ) -> unit {
-    if !os_enter(check, &(*expression).loc) {
+    if !os_test_enter(mut check, read expression) {
         return;
     }
-    os_condition_inner(check, state, expression, yes, no);
-    (*check).depth = (*check).depth - 1usize;
+    os_condition_inner(mut check, mut state, read expression, mut yes, mut no);
+    os_forward_leave(mut check);
 }
 
 fn os_condition_inner(
-    check: *OsCheck,
-    state: *OsState,
-    expression: *CrustExpr,
-    yes: *OsState,
-    no: *OsState
+    check: mut OsCheck,
+    state: mut OsState,
+    expression: read CrustExpr,
+    yes: mut OsState,
+    no: mut OsState
 ) -> unit {
-    if (*expression).kind == CRUST_E_GROUP {
-        os_condition(check, state, (*expression).left, yes, no);
+    var kind: u32 = os_test_kind(read expression);
+    if kind == CRUST_E_GROUP {
+        var child: read CrustExpr = os_test_left(read expression);
+        os_decide(mut check, mut state, read child, mut yes, mut no);
         return;
     }
-    if (*expression).kind == CRUST_E_UNARY && (*expression).op == CRUST_OP_NOT {
-        os_condition(check, state, (*expression).left, no, yes);
+    if kind == CRUST_E_UNARY && os_test_op(read expression) == CRUST_OP_NOT {
+        var inner: read CrustExpr = os_test_left(read expression);
+        os_decide(mut check, mut state, read inner, mut no, mut yes);
         return;
     }
-    if (*expression).kind == CRUST_E_BINARY {
-        var operation: u32 = (*expression).op;
+    if kind == CRUST_E_BINARY {
+        var operation: u32 = os_test_op(read expression);
         if operation == CRUST_OP_AND || operation == CRUST_OP_OR {
-            os_condition_logical(check, state, expression, yes, no);
+            os_condition_logical(mut check, mut state, read expression, mut yes, mut no);
             return;
         }
         if operation == CRUST_OP_EQ || operation == CRUST_OP_NE {
-            os_condition_equality(check, state, expression, yes, no);
+            os_condition_equality(mut check, mut state, read expression, mut yes, mut no);
             return;
         }
     }
-    var value: *OsValue = os_expr(check, state, expression);
-    os_abstract_condition(check, value, &(*expression).loc);
-    os_unused(check, state, value, &(*expression).loc);
-    *yes = *state;
-    *no = *state;
-    if !os_failed(check) && (*(*(*check).stage).resources).shapes.count != 0usize && value != null(
-        *OsValue
-    ) && (*value).syntax != null(*CrustTypeSyntax) && (*(*value).syntax).kind == CRUST_T_BOOL {
-        os_refine_tag(check, yes, (*value).place, 1u64);
-        os_refine_tag(check, no, (*value).place, 0u64);
+    var value: OsOperand = os_test_eval(mut check, mut state, read expression);
+    os_test_boolean(mut check, mut state, read expression, read value);
+    yes = state;
+    no = state;
+    if !os_forward_failed(read check) && os_test_has_tags(read check) && os_test_bool_value(
+        read value
+    ) {
+        os_test_tag(mut check, mut yes, read value, 1u64);
+        os_test_tag(mut check, mut no, read value, 0u64);
     }
 }
 
 fn os_condition_logical(
-    check: *OsCheck,
-    state: *OsState,
-    expression: *CrustExpr,
-    yes: *OsState,
-    no: *OsState
+    check: mut OsCheck,
+    state: mut OsState,
+    expression: read CrustExpr,
+    yes: mut OsState,
+    no: mut OsState
 ) -> unit {
-    var left_yes: OsState = *state;
-    var left_no: OsState = *state;
-    os_condition(check, state, (*expression).left, &left_yes, &left_no);
-    if os_failed(check) {
+    var left_yes: OsState = state;
+    var left_no: OsState = state;
+    var left: read CrustExpr = os_test_left(read expression);
+    os_decide(mut check, mut state, read left, mut left_yes, mut left_no);
+    if os_forward_failed(read check) {
         return;
     }
-    var branch: *OsState = &left_yes;
-    if (*expression).op == CRUST_OP_OR {
-        branch = &left_no;
-    }
-    var before: *OsLoan = (*check).loans;
-    os_condition(check, branch, (*expression).right, yes, no);
-    os_end_expression(check, yes, before);
-    os_end_expression(check, no, before);
-    if os_failed(check) {
-        return;
-    }
-    if (*expression).op == CRUST_OP_AND {
-        var evaluated: OsState = *no;
-        *no = left_no;
-        os_join(check, no, &left_no, &evaluated, &(*expression).loc);
+    var right: read CrustExpr = os_test_right(read expression);
+    var conjunction: bool = os_test_op(read expression) == CRUST_OP_AND;
+    var before: OsLoanMark = os_loan_mark(read check);
+    if conjunction {
+        os_decide(mut check, mut left_yes, read right, mut yes, mut no);
     } else {
-        var evaluated: OsState = *yes;
-        *yes = left_yes;
-        os_join(check, yes, &left_yes, &evaluated, &(*expression).loc);
+        os_decide(mut check, mut left_no, read right, mut yes, mut no);
     }
+    os_finish_expression(mut check, mut yes, read before);
+    os_finish_expression(mut check, mut no, read before);
+    if os_forward_failed(read check) {
+        return;
+    }
+    if conjunction {
+        os_short_join(mut check, mut no, mut left_no, read expression);
+    } else {
+        os_short_join(mut check, mut yes, mut left_yes, read expression);
+    }
+}
+
+fn os_short_join(
+    check: mut OsCheck,
+    result: mut OsState,
+    skipped: mut OsState,
+    expression: read CrustExpr
+) -> unit {
+    var evaluated: OsState = result;
+    result = skipped;
+    os_merge_test(mut check, mut result, mut skipped, mut evaluated, read expression);
 }
 
 fn os_condition_equality(
-    check: *OsCheck,
-    state: *OsState,
-    expression: *CrustExpr,
-    yes: *OsState,
-    no: *OsState
+    check: mut OsCheck,
+    state: mut OsState,
+    expression: read CrustExpr,
+    yes: mut OsState,
+    no: mut OsState
 ) -> unit {
-    var left: *OsValue = os_expr(check, state, (*expression).left);
-    if left == null(*OsValue) || os_failed(check) {
+    var lhs: read CrustExpr = os_test_left(read expression);
+    var left: OsOperand = os_test_eval(mut check, mut state, read lhs);
+    if !os_test_has_value(read left) || os_forward_failed(read check) {
         return;
     }
-    var binding: *OsValue = os_bound(state, (*left).place);
-    var right: *OsValue = os_expr(check, state, (*expression).right);
-    if right == null(*OsValue) || os_failed(check) {
+    var binding: OsSavedBinding = os_test_binding(read state, read left);
+    var rhs: read CrustExpr = os_test_right(read expression);
+    var right: OsOperand = os_test_eval(mut check, mut state, read rhs);
+    if !os_test_has_value(read right) || os_forward_failed(read check) {
         return;
     }
-    os_binary_access(check, expression, left, right);
-    os_unused(check, state, left, &(*expression).loc);
-    os_unused(check, state, right, &(*expression).loc);
-    *yes = *state;
-    *no = *state;
-    if os_failed(check) {
+    os_test_compare(mut check, mut state, read expression, read left, read right);
+    yes = state;
+    no = state;
+    if os_forward_failed(read check) {
         return;
     }
-    var equal: bool = (*expression).op == CRUST_OP_EQ;
-    if (*left).place == null(*OsSlot) || os_bound(state, (*left).place) == binding {
-        os_condition_refine(check, yes, left, right, (*expression).right, equal);
-        os_condition_refine(check, no, left, right, (*expression).right, !equal);
+    var equal: bool = os_test_op(read expression) == CRUST_OP_EQ;
+    // The right operand can replace the binding read by the left operand.
+    if os_test_unchanged(read state, read left, read binding) {
+        os_condition_refine(mut check, mut yes, read left, read right, read rhs, equal);
+        os_condition_refine(mut check, mut no, read left, read right, read rhs, !equal);
     }
-    os_condition_refine(check, yes, right, left, (*expression).left, equal);
-    os_condition_refine(check, no, right, left, (*expression).left, !equal);
+    os_condition_refine(mut check, mut yes, read right, read left, read lhs, equal);
+    os_condition_refine(mut check, mut no, read right, read left, read lhs, !equal);
 }
 
 fn os_condition_refine(
-    check: *OsCheck,
-    state: *OsState,
-    value: *OsValue,
-    other: *OsValue,
-    syntax: *CrustExpr,
+    check: mut OsCheck,
+    state: mut OsState,
+    value: read OsOperand,
+    other: read OsOperand,
+    syntax: read CrustExpr,
     equal: bool
 ) -> unit {
-    if equal && value -> place != null(*OsSlot) && check -> stage -> resources -> shapes.count != 0usize {
-        var literal: *CrustExpr = rs_tag_literal(check -> stage -> resources, syntax);
-        if literal != null(*CrustExpr) && literal -> kind == CRUST_E_INTEGER && literal -> literal_type == value -> place -> syntax -> kind {
-            os_refine_tag(check, state, value -> place, literal -> integer);
+    if equal && os_test_has_tags(read check) {
+        var literal: OsTagLiteral = os_test_integer(read check, read value, read syntax);
+        if literal.present {
+            os_test_tag(mut check, mut state, read value, literal.bits);
         }
     }
-    if (*syntax).kind == CRUST_E_BOOL {
-        os_refine_tag(
-            check,
-            state,
-            (*value).place,
-            (((*syntax).integer != 0u64) == equal) as u64
-        );
+    if os_test_kind(read syntax) == CRUST_E_BOOL {
+        var bits: u64 = (os_test_literal(read syntax) == equal) as u64;
+        os_test_tag(mut check, mut state, read value, bits);
     }
-    os_native_refine(check, state, value, syntax, equal);
-    os_refine_values(check, state, value, other, equal);
+    os_test_refine(mut check, mut state, read value, read other, read syntax, equal);
 }

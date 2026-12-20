@@ -19,7 +19,6 @@ stage_source(stage, "origins.crs");
 stage_source(stage, "selections.crs");
 stage_source(stage, "places.crs");
 stage_source(stage, "expressions.crs");
-stage_source(stage, "conditions.crs");
 stage_source(stage, "conditional.crs");
 stage_source(stage, "calls.crs");
 stage_source(stage, "entry.crs");

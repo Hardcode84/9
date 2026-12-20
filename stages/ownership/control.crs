@@ -1,37 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn os_statement(check: *OsCheck, state: *OsState, op: *IrOp) -> unit {
-    if op == null(*IrOp) || os_failed(check) {
-        return;
-    }
-    var statement: *CrustStmt = rs_source(op);
-    if !os_enter(check, &(*statement).loc) {
-        return;
-    }
-    var point: *OsLivePoint = os_live_point(check, op);
-    if point != null(*OsLivePoint) {
-        os_live_end(check, state, (*point).before, &(*statement).loc);
-    }
-    if os_failed(check) {
-        return;
-    }
-    var before: *OsLoan = (*check).loans;
-    os_statement_inner(check, state, op);
-    os_end_expression(check, state, before);
-    (*check).depth = (*check).depth - 1usize;
-}
-
-fn os_statement_inner(check: *OsCheck, state: *OsState, op: *IrOp) -> unit {
+fn os_nonbranch(check: *OsCheck, state: *OsState, op: *IrOp) -> unit {
     var statement: *CrustStmt = rs_source(op);
     var kind: u32 = (*statement).kind;
-    if rs_is_block(check -> stage -> resources, kind) {
-        os_block(check, state, op);
-        return;
-    }
-    if kind == CRUST_S_IF {
-        os_if(check, state, op);
-        return;
-    }
     if kind == CRUST_S_WHILE {
         os_checked_loop(check, state, op);
         return;
@@ -78,34 +49,6 @@ fn os_statement_inner(check: *OsCheck, state: *OsState, op: *IrOp) -> unit {
         return;
     }
     os_error(check, &(*statement).loc, "statement has no modular ownership contract");
-}
-
-fn os_block(check: *OsCheck, state: *OsState, op: *IrOp) -> unit {
-    var statement: *CrustStmt = rs_source(op);
-    os_scope(check, state);
-    if os_failed(check) {
-        return;
-    }
-    var access: *OsAccess = crust_map_get(
-        &(*(*check).stage).blocks,
-        statement as usize
-    ) as *OsAccess;
-    if access != null(*OsAccess) {
-        os_access_scope(check, state, access, &(*statement).loc);
-    }
-    var child: *IrOp = rs_body(op) -> first;
-    while child != null(*IrOp) && !os_failed(check) {
-        os_statement(check, state, child);
-        child = child -> next;
-    }
-    rs_check_exit(check -> stage -> resources, op);
-    if rs_falls(op) && !os_failed(check) {
-        var point: *OsLivePoint = os_live_point(check, op);
-        if point != null(*OsLivePoint) {
-            os_live_end(check, state, (*point).after, &(*statement).loc);
-        }
-        os_scope_end(check, state, &(*statement).loc);
-    }
 }
 
 fn os_access_scope(
@@ -157,39 +100,6 @@ fn os_variable(check: *OsCheck, state: *OsState, statement: *CrustStmt) -> unit 
             &(*statement).loc
         );
     }
-}
-
-fn os_if(check: *OsCheck, state: *OsState, op: *IrOp) -> unit {
-    var statement: *CrustStmt = rs_source(op);
-    var before: *OsLoan = (*check).loans;
-    var yes: OsState = *state;
-    var no: OsState = *state;
-    os_condition(check, state, (*statement).expr, &yes, &no);
-    os_end_expression(check, &yes, before);
-    os_end_expression(check, &no, before);
-    if os_failed(check) {
-        return;
-    }
-    var left: *IrOp = rs_body(op) -> first;
-    var right: *IrOp = rs_other(op);
-    os_statement(check, &yes, left);
-    os_statement(check, &no, right);
-    if os_failed(check) {
-        return;
-    }
-    var point: *OsLivePoint = os_live_point(check, op);
-    if point != null(*OsLivePoint) && right == null(*IrOp) {
-        os_live_end(check, &no, point -> after, &statement -> loc);
-    }
-    if !rs_falls(left) {
-        *state = no;
-        return;
-    }
-    if !rs_falls(right) {
-        *state = yes;
-        return;
-    }
-    os_join(check, state, &yes, &no, &(*statement).loc);
 }
 
 fn os_join(

@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record OsLoanMark {
+    loan: *OsLoan;
+}
+opaque;
+
+// Forward operations require a present statement in the body under analysis.
+// The graph and the source tree stay live until the walk returns.
+fn os_statement(check: *OsCheck, state: *OsState, op: *IrOp) -> unit {
+    domain IrGraph {
+        read IrGraph {
+            var node: IrNode = make IrNode {
+                op: op
+            };
+            os_forward(mut(*check), mut(*state), read node);
+        }
+    }
+}
+
+fn os_forward_failed(check: read OsCheck) -> bool {
+    return os_failed(&check);
+}
+fn os_forward_enter(check: mut OsCheck, node: read IrNode) -> bool access(read, IrGraph) {
+    return os_enter(&check, &rs_source(node.op) -> loc);
+}
+fn os_forward_leave(check: mut OsCheck) -> unit {
+    check.depth = check.depth - 1usize;
+}
+fn os_loan_mark(check: read OsCheck) -> OsLoanMark {
+    return make OsLoanMark {
+        loan: check.loans
+    };
+}
+fn os_finish_expression(check: mut OsCheck, state: mut OsState, mark: read OsLoanMark) -> unit {
+    os_end_expression(&check, &state, mark.loan);
+}
+fn os_before_node(check: mut OsCheck, state: mut OsState, node: read IrNode) -> unit access(
+    read,
+    IrGraph
+) {
+    var point: *OsLivePoint = os_live_point(&check, node.op);
+    if point != null(*OsLivePoint) {
+        os_live_end(&check, &state, point -> before, &rs_source(node.op) -> loc);
+    }
+}
+fn os_after_node(check: mut OsCheck, state: mut OsState, node: read IrNode) -> unit access(
+    read,
+    IrGraph
+) {
+    var point: *OsLivePoint = os_live_point(&check, node.op);
+    if point != null(*OsLivePoint) {
+        os_live_end(&check, &state, point -> after, &rs_source(node.op) -> loc);
+    }
+}
+fn os_node_kind(check: read OsCheck, node: read IrNode) -> u32 access(read, IrGraph) {
+    var kind: u32 = rs_source(node.op) -> kind;
+    if rs_is_block(check.stage -> resources, kind) {
+        return CRUST_S_BLOCK;
+    }
+    return kind;
+}
+fn os_continues(node: read IrNode) -> bool access(read, IrGraph) {
+    return rs_falls(node.op);
+}
+fn os_forward_nonbranch(check: mut OsCheck, state: mut OsState, node: read IrNode) -> unit access(
+    read,
+    IrGraph
+) {
+    os_nonbranch(&check, &state, node.op);
+}
+fn os_open_block(check: mut OsCheck, state: mut OsState, node: read IrNode) -> unit access(
+    read,
+    IrGraph
+) {
+    os_scope(&check, &state);
+    if os_failed(&check) {
+        return;
+    }
+    var statement: *CrustStmt = rs_source(node.op);
+    var access: *OsAccess = crust_map_get(&check.stage -> blocks, statement as usize) as *OsAccess;
+    if access != null(*OsAccess) {
+        os_access_scope(&check, &state, access, &statement -> loc);
+    }
+}
+fn os_verify_exit(check: mut OsCheck, node: read IrNode) -> unit access(read, IrGraph) {
+    rs_check_exit(check.stage -> resources, node.op);
+}
+fn os_close_block(check: mut OsCheck, state: mut OsState, node: read IrNode) -> unit access(
+    read,
+    IrGraph
+) {
+    os_scope_end(&check, &state, &rs_source(node.op) -> loc);
+}
+fn os_guard(node: read IrNode) -> read CrustExpr access(read, IrGraph) from node {
+    return read(*rs_source(node.op) -> expr);
+}
+fn os_merge_arms(
+    check: mut OsCheck,
+    target: mut OsState,
+    left: mut OsState,
+    right: mut OsState,
+    node: read IrNode
+) -> unit access(read, IrGraph) {
+    os_join(&check, &target, &left, &right, &rs_source(node.op) -> loc);
+}

@@ -58,11 +58,18 @@ fn check_graph(root:read IrNode)->unit access(read,IrGraph){
     var count:usize=0usize;
     var total:usize=0usize;
     var next:usize=2usize;
+    var forward:usize=1usize;
     while ir_has_region(read regions) {
         count=count+1usize;
         var blocks:IrBlocks=ir_blocks(read regions);
         while ir_has_block(read blocks) {
             total=total+1usize;
+            var first:IrNode=ir_first(read blocks);
+            while ir_present(read first) {
+                if total!=1usize || graph_index(read first)!=forward {trap;}
+                forward=forward+1usize;
+                ir_next(mut first);
+            }
             var node:IrNode=ir_last(read blocks);
             while ir_present(read node) {
                 if total!=1usize || graph_index(read node)!=next {trap;}
@@ -73,7 +80,7 @@ fn check_graph(root:read IrNode)->unit access(read,IrGraph){
         }
         ir_next_region(mut regions);
     }
-    if count!=2usize || total!=3usize || next!=0usize {trap;}
+    if count!=2usize || total!=3usize || forward!=3usize || next!=0usize {trap;}
 }
 fn main(argc:i32,argv:**u8)->i32 {
     domain IrGraph {
@@ -234,8 +241,8 @@ fn escape_regions(storage:read IrStorage)->IrRegions access(reclaim,IrGraph){
     )
     emit("downgrade", diagnostic=b"conflicting stage source options")
 
-    # A proof failure in either pass must stop the rebuild.
-    for name in ("live_checked", "live_end"):
+    # A proof failure in any checked analysis must stop the rebuild.
+    for name in ("live_checked", "live_end", "branches", "conditions"):
         source = work / f"stages/ownership/{name}.crs"
         original = source.read_text()
         source.write_text(original + CONFLICT.replace("fn main(", "fn bad_loan("))

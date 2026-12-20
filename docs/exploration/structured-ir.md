@@ -5,9 +5,11 @@
 The [first implementation](../../lib/ir/README.md) shares statement exits
 between resource lowering, liveness, and ownership. Expressions stay in
 the source tree. The [bootstrap](../../stages/conditional/README.md#bootstrap-the-compiler)
-checks the transfer rules, backward liveness analysis, and loan expiration.
-The stage still trusts the graph and ownership state accessors. The remaining
-sections specify the design and the criteria for wider use.
+checks transfer rules, backward liveness, loan expiration, forward branch
+traversal, and condition evaluation order. The stage still trusts the graph,
+expression, and ownership state accessors. State joins and loop checks use
+raw Crust. The remaining sections specify the design and the criteria
+for wider use.
 The [ownership contract](../ownership-model.md) applies.
 
 Give compiler stages an optional Crust library for a structured intermediate

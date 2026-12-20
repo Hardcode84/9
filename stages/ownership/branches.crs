@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn os_forward(check: mut OsCheck, state: mut OsState, node: read IrNode) -> unit access(
+    read,
+    IrGraph
+) {
+    if !os_forward_enter(mut check, read node) {
+        return;
+    }
+    os_before_node(mut check, mut state, read node);
+    if !os_forward_failed(read check) {
+        var before: OsLoanMark = os_loan_mark(read check);
+        var kind: u32 = os_node_kind(read check, read node);
+        if kind == CRUST_S_BLOCK {
+            os_forward_block(mut check, mut state, read node);
+        } else {
+            if kind == CRUST_S_IF {
+                os_forward_if(mut check, mut state, read node, read before);
+            } else {
+                os_forward_nonbranch(mut check, mut state, read node);
+            }
+        }
+        os_finish_expression(mut check, mut state, read before);
+    }
+    os_forward_leave(mut check);
+}
+
+fn os_forward_block(check: mut OsCheck, state: mut OsState, node: read IrNode) -> unit access(
+    read,
+    IrGraph
+) {
+    os_open_block(mut check, mut state, read node);
+    if os_forward_failed(read check) {
+        return;
+    }
+    var regions: IrRegions = ir_regions(read node);
+    var blocks: IrBlocks = ir_blocks(read regions);
+    var child: IrNode = ir_first(read blocks);
+    while ir_present(read child) && !os_forward_failed(read check) {
+        os_forward(mut check, mut state, read child);
+        ir_next(mut child);
+    }
+    os_verify_exit(mut check, read node);
+    if os_continues(read node) && !os_forward_failed(read check) {
+        os_after_node(mut check, mut state, read node);
+        os_close_block(mut check, mut state, read node);
+    }
+}
+
+fn os_forward_arm(check: mut OsCheck, state: mut OsState, arms: read IrRegions) -> bool access(
+    read,
+    IrGraph
+) {
+    var blocks: IrBlocks = ir_blocks(read arms);
+    // Each present arm contains one statement, including an empty source block.
+    var child: IrNode = ir_first(read blocks);
+    os_forward(mut check, mut state, read child);
+    return os_continues(read child);
+}
+
+fn os_forward_if(
+    check: mut OsCheck,
+    state: mut OsState,
+    node: read IrNode,
+    before: read OsLoanMark
+) -> unit access(read, IrGraph) {
+    var yes: OsState = state;
+    var no: OsState = state;
+    var guard: read CrustExpr = os_guard(read node);
+    os_decide(mut check, mut state, read guard, mut yes, mut no);
+    os_finish_expression(mut check, mut yes, read before);
+    os_finish_expression(mut check, mut no, read before);
+    if os_forward_failed(read check) {
+        return;
+    }
+    var arms: IrRegions = ir_regions(read node);
+    var left: bool = os_forward_arm(mut check, mut yes, read arms);
+    if os_forward_failed(read check) {
+        return;
+    }
+    ir_next_region(mut arms);
+    var right: bool = true;
+    if ir_has_region(read arms) {
+        right = os_forward_arm(mut check, mut no, read arms);
+    } else {
+        os_after_node(mut check, mut no, read node);
+    }
+    if os_forward_failed(read check) {
+        return;
+    }
+    if !left {
+        state = no;
+        return;
+    }
+    if !right {
+        state = yes;
+        return;
+    }
+    os_merge_arms(mut check, mut state, mut yes, mut no, read node);
+}

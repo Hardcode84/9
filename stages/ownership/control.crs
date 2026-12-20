@@ -1,189 +1,207 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn os_nonbranch(check: *OsCheck, state: *OsState, op: *IrOp) -> unit {
-    var statement: *CrustStmt = rs_source(op);
-    var kind: u32 = (*statement).kind;
+fn os_open_block(check: mut OsCheck, state: mut OsState, node: read IrNode) -> unit access(
+    read,
+    IrGraph
+) {
+    os_open_scope(mut check, mut state);
+    if os_forward_failed(read check) {
+        return;
+    }
+    var rule: OsAuthority = os_authority(read check, read node);
+    if !os_has_rule(read rule) {
+        return;
+    }
+    var location: read CrustLoc = os_node_location(read node);
+    if os_fresh_domain(read rule) {
+        if !os_known_domain(read check, read rule) {
+            os_flow_error(mut check, read location, "fresh domain requires a declared schema");
+            return;
+        }
+    } else if !os_same_domain(read state, read rule) || os_rule_effect(read rule) > os_state_effect(
+        read state
+    ) {
+        os_flow_error(
+            mut check,
+            read location,
+            "access scope cannot acquire undeclared authority"
+        );
+        return;
+    }
+    os_enter_rule(mut state, read rule);
+}
+fn os_close_block(check: mut OsCheck, state: mut OsState, node: read IrNode) -> unit access(
+    read,
+    IrGraph
+) {
+    var location: read CrustLoc = os_node_location(read node);
+    os_finish_scope(mut check, mut state, read location);
+}
+fn os_forward_nonbranch(
+    check: mut OsCheck,
+    state: mut OsState,
+    node: read IrNode,
+    kind: u32
+) -> unit access(read, IrGraph) {
+    var location: read CrustLoc = os_node_location(read node);
     if kind == CRUST_S_VAR {
-        os_variable(check, state, statement);
+        os_variable(mut check, mut state, read node);
         return;
     }
     if kind == CRUST_S_ASSIGN {
-        var slot: *OsSlot = os_place(check, state, (*statement).expr);
-        var value: *OsValue = os_expr(check, state, (*statement).value);
-        if slot != null(*OsSlot) && os_assignment_target(
-            check,
-            state,
-            slot,
-            (*statement).expr
-        ) {
-            os_store(check, state, slot, value, &(*statement).loc, false);
-        }
+        var lhs: read CrustExpr = os_node_expression(read node);
+        var rhs: read CrustExpr = os_node_value(read node);
+        os_assign(mut check, mut state, read lhs, read rhs, read location);
         return;
     }
     if kind == CRUST_S_EXPR {
-        var unused: *OsValue = os_expr(check, state, (*statement).expr);
-        os_unused(check, state, unused, &(*statement).loc);
+        var expression: read CrustExpr = os_node_expression(read node);
+        var unused: OsOperand = os_evaluate(mut check, mut state, read expression);
+        os_unused_operand(mut check, mut state, read unused, read location);
         return;
     }
     if kind == CRUST_S_RETURN {
-        os_return(check, state, statement);
+        os_return(mut check, mut state, read node, read location);
         return;
     }
-    if kind == rs_kind((*(*check).stage).resources, RS_DEFER) {
-        os_defer(check, state, (*statement).expr);
+    if kind == os_extension_kind(read check, RS_DEFER) {
+        var call: read CrustExpr = os_node_expression(read node);
+        os_defer(mut check, mut state, read call);
         return;
     }
-    if kind == rs_kind((*(*check).stage).resources, RS_DROP) {
-        os_drop_statement(check, state, statement);
+    if kind == os_extension_kind(read check, RS_DROP) {
+        var place: read CrustExpr = os_node_expression(read node);
+        os_drop_statement(mut check, mut state, read place, read location);
         return;
     }
-    if kind == CRUST_S_TRAP {
-        return;
+    if kind != CRUST_S_TRAP {
+        os_flow_error(mut check, read location, "statement has no modular ownership contract");
     }
-    os_error(check, &(*statement).loc, "statement has no modular ownership contract");
 }
-
-fn os_access_scope(
-    check: *OsCheck,
-    state: *OsState,
-    access: *OsAccess,
-    location: *CrustLoc
+fn os_variable(check: mut OsCheck, state: mut OsState, node: read IrNode) -> unit access(
+    read,
+    IrGraph
+) {
+    if !os_local_valid(mut check, mut state, read node) {
+        return;
+    }
+    if os_local_empty(read node) {
+        os_bind_empty(mut check, mut state, read node);
+        return;
+    }
+    var expression: read CrustExpr = os_node_value(read node);
+    var operand: OsOperand = os_evaluate(mut check, mut state, read expression);
+    if !os_forward_failed(read check) {
+        os_bind_operand(mut check, mut state, read node, read operand);
+    }
+}
+fn os_assign(
+    check: mut OsCheck,
+    state: mut OsState,
+    lhs: read CrustExpr,
+    rhs: read CrustExpr,
+    location: read CrustLoc
 ) -> unit {
-    if (*access).fresh {
-        if crust_map_get(&(*(*check).stage).domains, (*access).domain as usize) == null(*u8) {
-            os_error(check, location, "fresh domain requires a declared schema");
-            return;
+    domain OsLifetime {
+        edit OsLifetime {
+            var slot: OsSlots = os_resolve_place(mut check, mut state, read lhs);
+            var value: OsOperand = os_evaluate(mut check, mut state, read rhs);
+            if os_scan_more(read slot) && os_assignable(
+                mut check,
+                mut state,
+                read slot,
+                read lhs
+            ) {
+                os_store_operand(
+                    mut check,
+                    mut state,
+                    read slot,
+                    read value,
+                    read location,
+                    false
+                );
+            }
         }
-        (*state).domain = (*access).domain;
-        (*state).brand = (*state).scope;
+    }
+}
+fn os_return(
+    check: mut OsCheck,
+    state: mut OsState,
+    node: read IrNode,
+    location: read CrustLoc
+) -> unit access(read, IrGraph) {
+    if os_has_expression(read node) {
+        var expression: read CrustExpr = os_node_expression(read node);
+        var value: OsOperand = os_evaluate(mut check, mut state, read expression);
+        os_return_value(mut check, mut state, read value, read location);
     } else {
-        if (*access).domain != (*state).domain || (*access).effect > (*state).effect {
-            os_error(check, location, "access scope cannot acquire undeclared authority");
-            return;
-        }
-        (*(*state).scope).access = true;
+        os_empty_result(mut check, read location);
     }
-    (*state).effect = (*access).effect;
+    if os_forward_failed(read check) {
+        return;
+    }
+    os_finish_function(mut check, mut state, read location);
 }
-
-fn os_variable(check: *OsCheck, state: *OsState, statement: *CrustStmt) -> unit {
-    if !os_abstract_local(check, state, (*statement).name, &(*statement).loc) {
-        return;
-    }
-    if os_abstract_active(check) && !os_abstract_type(
-        check,
-        (*statement).syntax_type,
-        false
-    ) {
-        return;
-    }
-    if (*statement).uninitialized {
-        os_bind_uninitialized(check, state, statement);
-        return;
-    }
-    var value: *OsValue = os_expr(check, state, (*statement).value);
-    if !os_failed(check) {
-        os_bind(
-            check,
-            state,
-            (*statement).name,
-            (*statement).syntax_type,
-            value,
-            &(*statement).loc
-        );
-    }
-}
-
-fn os_return(check: *OsCheck, state: *OsState, statement: *CrustStmt) -> unit {
-    os_return_value(check, state, statement);
-    if os_failed(check) {
-        return;
-    }
-    os_function_exit(check, state, &(*statement).loc);
-    while (*state).scope != null(*OsScope) && !os_failed(check) {
-        os_scope_end(check, state, &(*statement).loc);
-    }
-    os_contract_end(check, state, &(*statement).loc);
-}
-
-fn os_return_value(check: *OsCheck, state: *OsState, statement: *CrustStmt) -> unit {
-    if (*statement).expr == null(*CrustExpr) {
-        os_abstract_empty_return(check, &(*statement).loc);
-        return;
-    }
-    var value: *OsValue = os_expr(check, state, (*statement).expr);
-    if value == null(*OsValue) || os_failed(check) || !os_plain(
-        check,
-        value,
-        &(*statement).loc
-    ) {
-        return;
-    }
-    if !os_abstract_same(
-        check,
-        (*(*(*check).function).declaration).syntax_type,
-        (*value).syntax,
-        &(*statement).loc
-    ) {
-        return;
-    }
-    if (*value).object != null(*OsObject) &&!(*value).pointer && !os_borrowed(
-        check,
-        (*value).syntax
-    ) {
-        os_publish_value(check, state, (*value).object, &(*statement).loc);
-    }
-    if !os_transferable(check, state, value, &(*statement).loc) || !os_brand_return(
-        check,
-        state,
-        value,
-        &(*statement).loc
-    ) {
-        return;
-    }
-    os_return_lifetime(check, state, value, &(*statement).loc);
-    if !os_failed(check) {
-        os_result_ready(check, state, value, &(*statement).loc);
-    }
-}
-
-fn os_result_ready(
-    check: *OsCheck,
-    state: *OsState,
-    value: *OsValue,
-    location: *CrustLoc
+fn os_return_value(
+    check: mut OsCheck,
+    state: mut OsState,
+    value: read OsOperand,
+    location: read CrustLoc
 ) -> unit {
-    if os_scoped(check, (*value).syntax) && (*(*check).function).effect == OS_RECLAIM {
-        os_error(check, location, "scoped result cannot escape reclamation authority");
+    if !os_test_has_value(read value) || os_forward_failed(read check) || !os_operand_plain(
+        mut check,
+        read value,
+        read location
+    ) || !os_same_result(mut check, read value, read location) {
         return;
     }
-    if !os_initialized(check, state, (*value).object) {
-        os_error(check, location, "return value is not fully initialized");
-        return;
+    domain OsLifetime {
+        edit OsLifetime {
+            var payload: OsPayload = os_operand_payload(read value);
+            var borrowed: bool = os_operand_borrowed(read check, read value);
+            if os_has_payload(read payload) && !os_operand_pointer(read value) && !borrowed {
+                os_check_published(mut check, mut state, read payload, read location);
+            }
+            if !os_transfer_result(mut check, mut state, read value, read location) {
+                return;
+            }
+            os_return_lifetime(mut check, mut state, read value, borrowed, read location);
+            if os_forward_failed(read check) {
+                return;
+            }
+            if os_operand_scoped(read check, read value) && os_function_effect(read check) == OS_RECLAIM {
+                os_flow_error(
+                    mut check,
+                    read location,
+                    "scoped result cannot escape reclamation authority"
+                );
+                return;
+            }
+            if !os_state_initialized(mut check, read state, read payload) {
+                os_flow_error(mut check, read location, "return value is not fully initialized");
+            }
+        }
     }
 }
-
 fn os_return_lifetime(
-    check: *OsCheck,
-    state: *OsState,
-    value: *OsValue,
-    location: *CrustLoc
+    check: mut OsCheck,
+    state: mut OsState,
+    value: read OsOperand,
+    borrowed: bool,
+    location: read CrustLoc
 ) -> unit {
-    if !os_borrowed(check, (*value).syntax) && os_view_mode(check, (*value).syntax) >= rs_kind(
-        (*(*check).stage).resources,
-        RS_READ
-    ) {
-        os_return_view_record(check, state, (*value).object, location);
+    if borrowed {
+        os_return_loan(mut check, mut state, read value, read location);
+        return;
     }
-    if os_borrowed(check, (*value).syntax) {
-        os_return_view(check, state, value, location);
-    } else {
-        if (*value).pointer {
-            os_error(
-                check,
-                location,
-                "returning a cursor requires a declared lifetime interface"
-            );
-        }
+    if os_operand_view(mut check, read value) {
+        os_return_record(mut check, mut state, read value, read location);
+    }
+    if os_operand_pointer(read value) {
+        os_flow_error(
+            mut check,
+            read location,
+            "returning a cursor requires a declared lifetime interface"
+        );
     }
 }

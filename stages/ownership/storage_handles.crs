@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn os_initialized(check: *OsCheck, state: *OsState, object: *OsObject) -> bool {
+    domain OsLifetime {
+        read OsLifetime {
+            var payload: OsPayload = make OsPayload {
+                object: object
+            };
+            return os_state_initialized(mut(*check), read(*state), read payload);
+        }
+    }
+}
+fn os_ready_by_contract(check: read OsCheck, payload: read OsPayload) -> bool access(
+    read,
+    OsLifetime
+) {
+    return os_opaque(os_scan_object(read payload) -> contract) || os_parameter_type(
+        check.stage,
+        os_scan_object(read payload) -> syntax
+    );
+}
+fn os_payload_enter(check: mut OsCheck, payload: read OsPayload) -> bool access(read, OsLifetime) {
+    return os_enter(&check, &os_scan_object(read payload) -> syntax -> loc);
+}
+fn os_loan_permission(
+    check: *OsCheck,
+    state: *OsState,
+    through: *OsLoan,
+    write: bool,
+    location: *CrustLoc
+) -> bool {
+    domain OsLifetime {
+        read OsLifetime {
+            var lender: OsLender = make OsLender {
+                loan: through
+            };
+            return os_permission(
+                mut(*check),
+                read(*state),
+                read lender,
+                write,
+                read(*location)
+            );
+        }
+    }
+}
+fn os_region_conflicts(
+    check: *OsCheck,
+    state: *OsState,
+    object: *OsObject,
+    slot: *OsSlot,
+    through: *OsLoan,
+    write: bool,
+    location: *CrustLoc
+) -> bool {
+    domain OsLifetime {
+        edit OsLifetime {
+            var payload: OsPayload = make OsPayload {
+                object: object
+            };
+            var slots: OsSlots = make OsSlots {
+                scope: null(*OsScope),
+                slot: slot
+            };
+            var lender: OsLender = make OsLender {
+                loan: through
+            };
+            return os_conflict_free(
+                mut(*check),
+                read(*state),
+                read payload,
+                read slots,
+                read lender,
+                write,
+                read(*location)
+            );
+        }
+    }
+}
+fn os_exclusive(check: read OsCheck, lender: read OsLender) -> bool access(read, OsLifetime) {
+    return os_scan_lender(read lender) -> mode == rs_kind(check.stage -> resources, RS_MUT);
+}
+fn os_ancestor(check: mut OsCheck, ancestor: read OsLender, lender: read OsLender) -> bool access(
+    edit,
+    OsLifetime
+) {
+    return os_loan_ancestor(&check, ancestor.loan, lender.loan);
+}
+fn os_conflict(
+    check: mut OsCheck,
+    state: read OsState,
+    payload: read OsPayload,
+    slots: read OsSlots,
+    lender: read OsLender,
+    write: bool,
+    location: read CrustLoc
+) -> bool access(edit, OsLifetime) {
+    return os_loan_conflict(
+        &check,
+        &state,
+        payload.object,
+        slots.slot,
+        os_scan_lender(read lender),
+        write,
+        &location
+    );
+}
+fn os_storage_access(
+    check: *OsCheck,
+    state: *OsState,
+    object: *OsObject,
+    loan: *OsLoan,
+    write: bool,
+    location: *CrustLoc
+) -> bool {
+    domain OsLifetime {
+        read OsLifetime {
+            var payload: OsPayload = make OsPayload {
+                object: object
+            };
+            var lender: OsLender = make OsLender {
+                loan: loan
+            };
+            return os_storage_allowed(
+                mut(*check),
+                read(*state),
+                read payload,
+                read lender,
+                write,
+                read(*location)
+            );
+        }
+    }
+}
+fn os_slot_value(check: *OsCheck, state: *OsState, slot: *OsSlot, location: *CrustLoc) -> *OsValue {
+    domain OsLifetime {
+        read OsLifetime {
+            var slots: OsSlots = make OsSlots {
+                scope: null(*OsScope),
+                slot: slot
+            };
+            var result: OsOperand = os_load_place(
+                mut(*check),
+                read(*state),
+                read slots,
+                read(*location)
+            );
+            return result.value;
+        }
+    }
+}
+fn os_has_domain(payload: read OsPayload) -> bool access(read, OsLifetime) {
+    return os_scan_object(read payload) -> domain != null(*CrustName);
+}
+fn os_brand_matches(state: read OsState, payload: read OsPayload) -> bool access(
+    read,
+    OsLifetime
+) {
+    return state.brand == os_scan_object(read payload) -> brand;
+}
+fn os_payload_opaque(payload: read OsPayload) -> bool access(read, OsLifetime) {
+    return os_opaque(os_scan_object(read payload) -> contract);
+}
+fn os_state_effect(state: read OsState) -> u32 {
+    return state.effect;
+}
+fn os_tag_storage(check: read OsCheck, slots: read OsSlots) -> bool access(read, OsLifetime) {
+    return os_storage_slot(&check, os_scan_slot(read slots));
+}
+fn os_read_allowed(
+    check: mut OsCheck,
+    state: read OsState,
+    slots: read OsSlots,
+    location: read CrustLoc
+) -> bool access(edit, OsLifetime) {
+    return os_loan_place_access(
+        &check,
+        &state,
+        os_scan_slot(read slots),
+        os_scan_slot(read slots) -> loan,
+        false,
+        &location
+    );
+}
+fn os_held_unknown(held: read OsHeld) -> bool access(read, OsLifetime) {
+    return os_scan_value(read held) -> unknown;
+}
+fn os_read_copy(
+    check: mut OsCheck,
+    state: read OsState,
+    slots: read OsSlots,
+    held: read OsHeld
+) -> OsOperand access(read, OsLifetime) {
+    var slot: *OsSlot = os_scan_slot(read slots);
+    var value: *OsValue = os_scan_value(read held);
+    var result: *OsValue = os_copy(&check, value);
+    if result != null(*OsValue) {
+        (*result).place = slot;
+        (*result).owner = false;
+        (*result).fresh = false;
+        if (*slot).loan != null(*OsLoan) {
+            (*result).loan = (*slot).loan;
+        }
+        if (*result).pointer && (*result).object != null(*OsObject) && (*result).borrow_scope == null(
+            *OsScope
+        ) {
+            (*result).borrow_scope = os_access_origin(&state, (*result).object);
+        }
+    }
+    return make OsOperand {
+        value: result
+    };
+}

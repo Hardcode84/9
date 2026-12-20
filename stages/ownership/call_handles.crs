@@ -1,0 +1,350 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record OsCallee {
+    contract: *OsFunction;
+}
+opaque;
+fn os_callee_present(callee: read OsCallee) -> bool {
+    return callee.contract != null(*OsFunction);
+}
+fn os_callee_effect(callee: read OsCallee) -> u32 {
+    return callee.contract -> effect;
+}
+fn os_lookup_callee(check: read OsCheck, name: read CrustExpr) -> OsCallee {
+    return make OsCallee {
+        contract: os_function(check.stage, name.name)
+    };
+}
+fn os_foreign_mode(callee: read OsCallee) -> u32 {
+    return callee.contract -> foreign;
+}
+fn os_abstract_arguments(
+    check: mut OsCheck,
+    expression: read CrustExpr,
+    callee: read OsCallee
+) -> bool {
+    return os_abstract_arity(
+        &check,
+        callee.contract -> declaration,
+        expression.arg_count,
+        &expression.loc
+    );
+}
+fn os_defer_valid(check: mut OsCheck, expression: read CrustExpr, callee: read OsCallee) -> bool {
+    return os_abstract_defer(&check, &expression, callee.contract);
+}
+fn os_uncontracted(check: read OsCheck, callee: read OsCallee) -> bool {
+    return callee.contract -> declaration -> kind == CRUST_D_EXTERN && callee.contract -> foreign == 0u32 && !os_imported(
+        check.stage,
+        callee.contract -> declaration
+    );
+}
+fn os_drop_only(check: read OsCheck, callee: read OsCallee) -> bool {
+    return rs_global(check.stage -> resources, callee.contract -> declaration -> name) -> drop_only;
+}
+fn os_domain_matches(state: read OsState, callee: read OsCallee) -> bool {
+    return state.domain == callee.contract -> domain;
+}
+fn os_invoke_native(
+    check: mut OsCheck,
+    state: mut OsState,
+    expression: read CrustExpr,
+    callee: read OsCallee
+) -> OsOperand {
+    return make OsOperand {
+        value: os_native_call(&check, &state, &expression, callee.contract)
+    };
+}
+fn os_cursor_handle(check: mut OsCheck, state: read OsState, lender: read OsLender) -> bool access(
+    read,
+    OsLifetime
+) {
+    return os_handle_loan(&check, &state, lender.loan);
+}
+fn os_reclaim_conflict(
+    check: mut OsCheck,
+    state: mut OsState,
+    lender: read OsLender,
+    location: read CrustLoc
+) -> bool access(edit, OsLifetime) {
+    return os_domain_loan_conflict(
+        &check,
+        &state,
+        os_scan_lender(read lender),
+        null(**OsValue),
+        0usize,
+        OS_RECLAIM,
+        true,
+        &location
+    );
+}
+fn os_drop_access(
+    check: mut OsCheck,
+    state: mut OsState,
+    payload: read OsPayload,
+    location: read CrustLoc
+) -> bool access(edit, OsLifetime) {
+    return os_access(&check, &state, os_scan_object(read payload), true, &location);
+}
+
+record OsAllocationType {
+    schema: *OsRecord;
+}
+opaque;
+fn os_allocation_record(check: read OsCheck, expression: read CrustExpr) -> OsAllocationType {
+    return make OsAllocationType {
+        schema: os_record(check.stage, expression.syntax_type)
+    };
+}
+fn os_known_allocation(storage: read OsAllocationType) -> bool {
+    return storage.schema != null(*OsRecord);
+}
+fn os_allocation_valid(check: mut OsCheck, storage: read OsAllocationType) -> bool {
+    return storage.schema -> domain != null(*CrustName) || os_exclusive_storage(
+        &check,
+        storage.schema
+    );
+}
+fn os_allocation_result(
+    check: mut OsCheck,
+    state: mut OsState,
+    expression: read CrustExpr,
+    callee: read OsCallee
+) -> OsOperand {
+    var object: *OsObject = os_object(
+        &check,
+        &state,
+        expression.syntax_type,
+        null(*OsObject),
+        null(*OsScope),
+        false
+    );
+    if object == null(*OsObject) {
+        return os_no_operand();
+    }
+    object -> heap = true;
+    os_mark(&check, &state, object, os_flags(&state, object) & ~OS_NONNULL);
+    var result: *OsValue = os_value(
+        &check,
+        callee.contract -> declaration -> syntax_type,
+        object,
+        true
+    );
+    if result != null(*OsValue) {
+        result -> owner = true;
+        result -> allocation_type = expression.syntax_type;
+    }
+    return make OsOperand {
+        value: result
+    };
+}
+fn os_plain_result(check: mut OsCheck, callee: read OsCallee) -> OsOperand {
+    return make OsOperand {
+        value: os_value(
+            &check,
+            callee.contract -> declaration -> syntax_type,
+            null(*OsObject),
+            false
+        )
+    };
+}
+fn os_clear_operand(check: mut OsCheck, state: mut OsState, value: read OsOperand) -> unit access(
+    edit,
+    OsLifetime
+) {
+    os_set(&check, &state, value.value -> place as *u8, null(*OsValue), 0u32);
+}
+
+record OsParameters {
+    parameter: *CrustParam;
+}
+opaque;
+fn os_parameters(callee: read OsCallee) -> OsParameters {
+    return make OsParameters {
+        parameter: callee.contract -> declaration -> params
+    };
+}
+fn os_next_parameter(parameters: mut OsParameters) -> unit {
+    parameters.parameter = parameters.parameter -> next;
+}
+fn os_same_argument(
+    check: mut OsCheck,
+    parameters: read OsParameters,
+    value: read OsOperand,
+    location: read CrustLoc
+) -> bool {
+    return os_abstract_same(
+        &check,
+        parameters.parameter -> syntax_type,
+        value.value -> syntax,
+        &location
+    );
+}
+
+// The call and its syntax must remain in the arena through the last argument use.
+// Fill each argument once, in source order. Publish only a complete call.
+record OsInvocation {
+    call: OsDeferred;
+}
+opaque;
+record OsCallDraft {
+    call: OsDeferred;
+}
+opaque scoped;
+fn os_invocation(check: mut OsCheck, expression: read CrustExpr, callee: read OsCallee) -> OsCallDraft access(
+    edit,
+    OsLifetime
+) {
+    var arguments: **OsValue = os_alloc(
+        &check,
+        expression.arg_count * sizeof(*OsValue),
+        alignof(*OsValue)
+    ) as **OsValue;
+    return make OsCallDraft {
+        call: make OsDeferred {
+            contract: callee.contract,
+            arguments: arguments,
+            location: &expression.loc,
+            count: expression.arg_count
+        }
+    };
+}
+
+// The caller must discard the result on a check or allocation failure.
+fn os_finish_call(draft: OsCallDraft) -> OsInvocation access(edit, OsLifetime) {
+    return make OsInvocation {
+        call: draft.call
+    };
+}
+fn os_more_parameters(params: read OsParameters) -> bool {
+    return params.parameter != null(*CrustParam);
+}
+fn os_bind_argument(
+    check: mut OsCheck,
+    state: mut OsState,
+    draft: mut OsCallDraft,
+    params: read OsParameters,
+    index: usize,
+    value: read OsOperand
+) -> unit access(edit, OsLifetime) {
+    if index >= draft.call.count {
+        trap;
+    }
+    os_argument(
+        &check,
+        &state,
+        draft.call.contract,
+        params.parameter,
+        value.value,
+        draft.call.location
+    );
+    draft.call.arguments[index] = value.value;
+}
+fn os_argument_at(invocation: read OsInvocation, index: usize) -> *OsValue {
+    if index >= invocation.call.count {
+        trap;
+    }
+    return invocation.call.arguments[index];
+}
+fn os_end_argument(
+    check: mut OsCheck,
+    state: mut OsState,
+    invocation: read OsInvocation,
+    index: usize
+) -> unit {
+    os_loan_end(&check, &state, os_argument_at(read invocation, index));
+}
+fn os_call_size(invocation: read OsInvocation) -> usize {
+    return invocation.call.count;
+}
+fn os_call_location(invocation: read OsInvocation) -> read CrustLoc from invocation {
+    return read(*invocation.call.location);
+}
+fn os_call_callee(invocation: read OsInvocation) -> OsCallee {
+    return make OsCallee {
+        contract: invocation.call.contract
+    };
+}
+fn os_deferred_call(slots: read OsSlots) -> OsInvocation access(read, OsLifetime) {
+    return make OsInvocation {
+        call: *os_scan_slot(read slots) -> deferred
+    };
+}
+fn os_reserve_argument(
+    check: mut OsCheck,
+    state: mut OsState,
+    invocation: read OsInvocation,
+    index: usize
+) -> unit {
+    os_loan_keep(&check, &state, os_argument_at(read invocation, index));
+}
+fn os_capture_call(check: mut OsCheck, state: mut OsState, invocation: read OsInvocation) -> unit {
+    var deferred: *OsDeferred = os_alloc(&check, sizeof(OsDeferred), alignof(OsDeferred)) as *OsDeferred;
+    var slot: *OsSlot = os_slot(
+        &check,
+        invocation.call.contract -> declaration -> syntax_type,
+        null(*CrustName),
+        null(*OsObject),
+        state.scope
+    );
+    if os_failed(&check) {
+        return;
+    }
+    * deferred = invocation.call;
+    slot -> deferred = deferred;
+    slot -> next = state.scope -> locals;
+    state.scope -> locals = slot;
+}
+fn os_end_reservation(
+    check: mut OsCheck,
+    state: mut OsState,
+    invocation: read OsInvocation,
+    index: usize
+) -> unit {
+    var value: *OsValue = os_argument_at(read invocation, index);
+    if value -> pointer && value -> loan != null(*OsLoan) {
+        os_set(&check, &state, value -> loan as *u8, null(*OsValue), 0u32);
+    }
+}
+fn os_arguments_allowed(
+    check: mut OsCheck,
+    state: mut OsState,
+    invocation: read OsInvocation
+) -> bool {
+    var call: *OsDeferred = &invocation.call;
+    return os_call_loans(
+        &check,
+        &state,
+        call -> arguments,
+        call -> count,
+        call -> contract -> effect,
+        call -> location
+    );
+}
+fn os_apply_arguments(check: mut OsCheck, state: mut OsState, invocation: read OsInvocation) -> unit {
+    var call: *OsDeferred = &invocation.call;
+    os_mutable_call(&check, &state, call -> contract, call -> arguments, call -> location);
+    os_consume_owned_arguments(
+        &check,
+        &state,
+        call -> arguments,
+        call -> count,
+        call -> location
+    );
+}
+fn os_apply_interface(check: mut OsCheck, state: mut OsState, invocation: read OsInvocation) -> unit {
+    var call: *OsDeferred = &invocation.call;
+    os_apply_contract(&check, &state, call -> contract, call -> arguments, call -> location);
+}
+fn os_call_result(check: mut OsCheck, state: mut OsState, invocation: read OsInvocation) -> OsOperand {
+    var call: *OsDeferred = &invocation.call;
+    return make OsOperand {
+        value: os_local_result(
+            &check,
+            &state,
+            call -> contract,
+            call -> arguments,
+            call -> location
+        )
+    };
+}

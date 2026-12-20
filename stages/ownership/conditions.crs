@@ -48,8 +48,10 @@ fn os_condition_inner(
             return;
         }
     }
-    var value: OsOperand = os_test_eval(mut check, mut state, read expression);
-    os_test_boolean(mut check, mut state, read expression, read value);
+    var value: OsOperand = os_evaluate(mut check, mut state, read expression);
+    os_test_boolean(mut check, read expression, read value);
+    var location: read CrustLoc = os_place_location(read expression);
+    os_unused_operand(mut check, mut state, read value, read location);
     yes = state;
     no = state;
     if !os_forward_failed(read check) && os_test_has_tags(read check) && os_test_bool_value(
@@ -113,13 +115,13 @@ fn os_condition_equality(
     no: mut OsState
 ) -> unit {
     var lhs: read CrustExpr = os_test_left(read expression);
-    var left: OsOperand = os_test_eval(mut check, mut state, read lhs);
+    var left: OsOperand = os_evaluate(mut check, mut state, read lhs);
     if !os_test_has_value(read left) || os_forward_failed(read check) {
         return;
     }
     var binding: OsSavedBinding = os_test_binding(read state, read left);
     var rhs: read CrustExpr = os_test_right(read expression);
-    var right: OsOperand = os_test_eval(mut check, mut state, read rhs);
+    var right: OsOperand = os_evaluate(mut check, mut state, read rhs);
     if !os_test_has_value(read right) || os_forward_failed(read check) {
         return;
     }
@@ -157,5 +159,25 @@ fn os_condition_refine(
         var bits: u64 = (os_test_literal(read syntax) == equal) as u64;
         os_test_tag(mut check, mut state, read value, bits);
     }
-    os_test_refine(mut check, mut state, read value, read other, read syntax, equal);
+    os_test_refine(mut check, mut state, read value, read syntax, equal);
+    if os_operand_native(read value) || os_operand_native(read other) {
+        return;
+    }
+    if !os_operand_pointer(read value) || !os_operand_pointer(read other) || !os_operand_object(
+        read value
+    ) || os_operand_object(read other) {
+        return;
+    }
+    domain OsLifetime {
+        edit OsLifetime {
+            var payload: OsPayload = os_operand_payload(read value);
+            var flags: u32 = os_state_flags(read state, read payload);
+            if equal {
+                flags = (flags & ~OS_NONNULL) | OS_ABSENT;
+            } else {
+                flags = (flags & ~OS_ABSENT) | OS_NONNULL;
+            }
+            os_write_flags(mut check, mut state, read payload, flags);
+        }
+    }
 }

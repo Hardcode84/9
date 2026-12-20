@@ -129,41 +129,6 @@ fn os_loan_overlap(
     return possible || (*left).aliased || (*right).aliased;
 }
 
-fn os_loan_permission(
-    check: *OsCheck,
-    state: *OsState,
-    through: *OsLoan,
-    write: bool,
-    location: *CrustLoc
-) -> bool {
-    if through != null(*OsLoan) && (*through).via != null(*OsLoan) {
-        if !os_enter(check, location) {
-            return false;
-        }
-        var valid: bool = os_loan_permission(
-            check,
-            state,
-            (*through).parent,
-            write,
-            location
-        ) && os_loan_permission(check, state, (*through).via, write, location);
-        (*check).depth = (*check).depth - 1usize;
-        return valid;
-    }
-    if through != null(*OsLoan) && (os_loan_flags(state, through) & OS_LIVE) == 0u32 {
-        os_error(check, location, "access uses an expired payload loan");
-        return false;
-    }
-    if through != null(*OsLoan) && write && (*through).mode != rs_kind(
-        (*(*check).stage).resources,
-        RS_MUT
-    ) {
-        os_error(check, location, "shared loan cannot grant mutable access");
-        return false;
-    }
-    return true;
-}
-
 fn os_loan_access(
     check: *OsCheck,
     state: *OsState,
@@ -284,30 +249,6 @@ fn os_region_access(
         write,
         location
     );
-}
-
-fn os_region_conflicts(
-    check: *OsCheck,
-    state: *OsState,
-    object: *OsObject,
-    slot: *OsSlot,
-    through: *OsLoan,
-    write: bool,
-    location: *CrustLoc
-) -> bool {
-    var loan: *OsLoan = (*check).loans;
-    while loan != null(*OsLoan) && !os_failed(check) {
-        if (os_loan_flags(state, loan) & OS_LIVE) != 0u32 && !os_loan_ancestor(
-            check,
-            loan,
-            through
-        ) && os_loan_conflict(check, state, object, slot, loan, write, location) {
-            os_error(check, location, "access conflicts with an active payload loan");
-            return false;
-        }
-        loan = (*loan).next;
-    }
-    return !os_failed(check);
 }
 
 fn os_loan_conflict(
@@ -672,32 +613,6 @@ fn os_handle_loan(check: *OsCheck, state: *OsState, loan: *OsLoan) -> bool {
     var root: *OsObject = os_root(object);
     // A handle loan protects its local storage. Interior views retain domain conflicts.
     return!(*root).heap &&!(*root).aliased && os_owner(state, root) == null(*OsObject);
-}
-
-fn os_no_domain_loans(
-    check: *OsCheck,
-    state: *OsState,
-    domain: *CrustName,
-    location: *CrustLoc
-) -> bool {
-    var loan: *OsLoan = (*check).loans;
-    while loan != null(*OsLoan) && !os_failed(check) {
-        if (os_loan_flags(state, loan) & OS_LIVE) != 0u32 && os_domain_loan_conflict(
-            check,
-            state,
-            loan,
-            null(**OsValue),
-            0usize,
-            OS_RECLAIM,
-            true,
-            location
-        ) {
-            os_error(check, location, "reclamation conflicts with an active domain loan");
-            return false;
-        }
-        loan = (*loan).next;
-    }
-    return !os_failed(check);
 }
 
 fn os_loan_storage(

@@ -187,10 +187,6 @@ fn rs_kind(stage: *RsStage, offset: u32) -> u32 {
     return (*stage).kind_base + offset;
 }
 
-fn rs_is_block(stage: *RsStage, kind: u32) -> bool {
-    return kind == CRUST_S_BLOCK || kind == rs_kind(stage, RS_EXIT_BLOCK);
-}
-
 fn rs_ungroup(expr: *CrustExpr) -> *CrustExpr {
     while (*expr).kind == CRUST_E_GROUP {
         expr = (*expr).left;

@@ -309,39 +309,6 @@ fn os_abstract_value(
     (*check).depth = (*check).depth - 1usize;
 }
 
-fn os_function_exit(check: *OsCheck, state: *OsState, location: *CrustLoc) -> unit {
-    var scope: *OsScope = (*state).scope;
-    while (*scope).parent != null(*OsScope) {
-        scope = (*scope).parent;
-    }
-    var slot: *OsSlot = (*scope).locals;
-    while slot != null(*OsSlot) && !os_failed(check) {
-        var value: *OsValue = os_bound(state, slot);
-        if (*slot).argument && value != null(*OsValue) && (*value).object != null(*OsObject) {
-            if (*slot).authority {
-                os_destructor_end(check, state, (*value).object, location);
-            } else {
-                if (
-                    (*(*slot).syntax).kind == rs_kind(
-                        (*(*check).stage).resources,
-                        RS_READ
-                    ) || (*(*slot).syntax).kind == rs_kind(
-                        (*(*check).stage).resources,
-                        RS_MUT
-                    )
-                ) && !os_initialized(check, state, (*value).object) {
-                    os_error(
-                        check,
-                        location,
-                        "borrowed parameter must be initialized on return"
-                    );
-                }
-            }
-        }
-        slot = (*slot).next;
-    }
-}
-
 fn os_check_function(stage: *OsStage, global: *RsGlobal, contract: *OsFunction) -> unit {
     if os_imported(stage, (*global).source) || os_trusted(stage, (*global).source) {
         return;
@@ -391,13 +358,7 @@ fn os_check_function(stage: *OsStage, global: *RsGlobal, contract: *OsFunction) 
         return;
     }
     os_live_prepare(&check, op);
-    os_statement(&check, &state, op);
-    if os_failed(&check) {
-        return;
-    }
-    if rs_falls(op) {
-        os_function_fallthrough(&check, &state, declaration);
-    }
+    os_check_body(&check, &state, op, &declaration -> loc);
 }
 
 fn os_validate_borrows(check: *OsCheck, declaration: *CrustDecl) -> unit {
@@ -472,18 +433,4 @@ fn os_check_bodies(stage: *OsStage) -> bool {
         global = (*global).next;
     }
     return!(*resources).failed;
-}
-
-fn os_function_fallthrough(check: *OsCheck, state: *OsState, declaration: *CrustDecl) -> unit {
-    if os_abstract_active(check) && (*(*declaration).syntax_type).kind != CRUST_T_UNIT {
-        os_error(
-            check,
-            &(*declaration).loc,
-            "non-unit function must return a value on every continuing path"
-        );
-        return;
-    }
-    os_function_exit(check, state, &(*declaration).loc);
-    os_scope_end(check, state, &(*declaration).loc);
-    os_contract_end(check, state, &(*declaration).loc);
 }

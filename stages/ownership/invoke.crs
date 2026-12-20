@@ -1,0 +1,383 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn os_eval_call(check: mut OsCheck, state: mut OsState, expression: read CrustExpr) -> OsOperand {
+    var location: read CrustLoc = os_place_location(read expression);
+    var left: read CrustExpr = os_test_left(read expression);
+    var name: read CrustExpr = os_assignment_place(read left);
+    if os_test_kind(read name) != CRUST_E_NAME {
+        os_flow_error(mut check, read location, "indirect calls require an ownership interface");
+        return os_no_operand();
+    }
+    var callee: OsCallee = os_lookup_callee(read check, read name);
+    if !os_callee_present(read callee) {
+        os_flow_error(mut check, read location, "call has no ownership interface");
+        return os_no_operand();
+    }
+    if !os_abstract_arguments(mut check, read expression, read callee) || !os_explicit_call(
+        mut check,
+        read callee,
+        read location
+    ) {
+        return os_no_operand();
+    }
+    var mode: u32 = os_foreign_mode(read callee);
+    if mode == OS_NATIVE {
+        return os_invoke_native(mut check, mut state, read expression, read callee);
+    }
+    if mode == OS_ALLOCATE {
+        return os_allocate(mut check, mut state, read expression, read callee);
+    }
+    if mode == OS_RELEASE {
+        return os_release(mut check, mut state, read expression, read callee);
+    }
+    if mode == OS_SCALAR {
+        return os_scalar_call(mut check, mut state, read expression, read callee);
+    }
+    return os_local_call(mut check, mut state, read expression, read callee);
+}
+fn os_explicit_call(check: mut OsCheck, callee: read OsCallee, location: read CrustLoc) -> bool {
+    if os_uncontracted(read check, read callee) {
+        os_flow_error(
+            mut check,
+            read location,
+            "foreign calls require an explicit foreign contract"
+        );
+        return false;
+    }
+    if os_drop_only(read check, read callee) {
+        os_flow_error(
+            mut check,
+            read location,
+            "destructor calls require drop of an owned value"
+        );
+        return false;
+    }
+    return true;
+}
+fn os_effect_allowed(
+    check: mut OsCheck,
+    state: mut OsState,
+    callee: read OsCallee,
+    location: read CrustLoc
+) -> bool {
+    var effect: u32 = os_callee_effect(read callee);
+    if effect == OS_NO_EFFECT {
+        return true;
+    }
+    if !os_domain_matches(read state, read callee) || effect > os_state_effect(read state) {
+        os_flow_error(mut check, read location, "callee requires stronger domain authority");
+        return false;
+    }
+    if effect == OS_RECLAIM {
+        return os_no_cursors(mut check, mut state, read location);
+    }
+    return true;
+}
+fn os_no_cursors(check: mut OsCheck, state: mut OsState, location: read CrustLoc) -> bool {
+    domain OsLifetime {
+        edit OsLifetime {
+            var loan: OsLender = os_first_loan(read check);
+            while os_scan_has_loan(read loan) && !os_forward_failed(read check) {
+                if (os_state_loan(read state, read loan) & OS_LIVE) != 0u32 && os_reclaim_conflict(
+                    mut check,
+                    mut state,
+                    read loan,
+                    read location
+                ) {
+                    os_flow_error(
+                        mut check,
+                        read location,
+                        "reclamation conflicts with an active domain loan"
+                    );
+                    return false;
+                }
+                os_next_loan(mut loan);
+            }
+            var slots: OsSlots = os_state_locals(read state);
+            while os_scan_more(read slots) && !os_forward_failed(read check) {
+                if os_active_cursor(mut check, read state, read slots) {
+                    os_flow_error(
+                        mut check,
+                        read location,
+                        "reclamation conflicts with an active domain cursor"
+                    );
+                    return false;
+                }
+                os_scan_advance(mut slots);
+            }
+            return !os_forward_failed(read check);
+        }
+    }
+}
+fn os_active_cursor(check: mut OsCheck, state: read OsState, slots: read OsSlots) -> bool access(
+    read,
+    OsLifetime
+) {
+    if os_scan_owns(read slots) || os_slot_authority(read slots) {
+        return false;
+    }
+    var held: OsHeld = os_state_bound(read state, read slots);
+    if !os_scan_present(read held) {
+        return false;
+    }
+    var payload: OsPayload = os_scan_payload(read held);
+    if !os_has_payload(read payload) || !os_brand_matches(read state, read payload) {
+        return false;
+    }
+    if os_scan_pointer(read held) && os_payload_aliased(read payload) {
+        return true;
+    }
+    if !os_slot_borrowed(read check, read slots) {
+        return false;
+    }
+    var loan: OsLender = os_scan_loan(read held);
+    return !os_cursor_handle(mut check, read state, read loan);
+}
+fn os_reclaim(
+    check: mut OsCheck,
+    state: mut OsState,
+    payload: read OsPayload,
+    location: read CrustLoc
+) -> bool access(edit, OsLifetime) {
+    if !os_payload_exclusive(mut check, mut state, read payload, read location) {
+        return false;
+    }
+    if (os_state_flags(read state, read payload) & OS_LIVE) == 0u32 {
+        os_flow_error(mut check, read location, "allocation has already been released");
+        return false;
+    }
+    if !os_has_domain(read payload) {
+        return true;
+    }
+    if os_state_effect(read state) != OS_RECLAIM || !os_brand_matches(read state, read payload) {
+        os_flow_error(
+            mut check,
+            read location,
+            "release requires exclusive reclamation authority"
+        );
+        return false;
+    }
+    return os_no_cursors(mut check, mut state, read location);
+}
+
+fn os_allocate(
+    check: mut OsCheck,
+    state: mut OsState,
+    expression: read CrustExpr,
+    callee: read OsCallee
+) -> OsOperand {
+    var location: read CrustLoc = os_place_location(read expression);
+    if os_argument_count(read expression) != 1usize {
+        os_flow_error(mut check, read location, "allocation requires one size argument");
+        return os_no_operand();
+    }
+    var arg: read CrustExpr = os_argument_expr(read expression, 0usize);
+    var size: read CrustExpr = os_assignment_place(read arg);
+    var site: read CrustLoc = os_place_location(read size);
+    if os_test_kind(read size) != CRUST_E_SIZEOF {
+        os_flow_error(
+            mut check,
+            read site,
+            "allocation size must be sizeof(Record) so the checker can track its fields"
+        );
+        return os_no_operand();
+    }
+    var storage: OsAllocationType = os_allocation_record(read check, read size);
+    if !os_known_allocation(read storage) {
+        os_flow_error(
+            mut check,
+            read site,
+            "allocation type must be a record with field contracts"
+        );
+        return os_no_operand();
+    }
+    if os_in_loop(read check) {
+        os_flow_error(
+            mut check,
+            read location,
+            "direct allocation in a loop requires a helper that returns an owning resource"
+        );
+        return os_no_operand();
+    }
+    if !os_allocation_valid(mut check, read storage) {
+        return os_no_operand();
+    }
+    return os_allocation_result(mut check, mut state, read size, read callee);
+}
+fn os_release(
+    check: mut OsCheck,
+    state: mut OsState,
+    expression: read CrustExpr,
+    callee: read OsCallee
+) -> OsOperand {
+    var location: read CrustLoc = os_place_location(read expression);
+    if os_argument_count(read expression) != 1usize {
+        os_flow_error(mut check, read location, "release requires one owner pointer");
+        return os_no_operand();
+    }
+    var arg: read CrustExpr = os_argument_expr(read expression, 0usize);
+    var value: OsOperand = os_evaluate(mut check, mut state, read arg);
+    if !os_test_has_value(read value) || os_forward_failed(read check) {
+        return os_no_operand();
+    }
+    var params: OsParameters = os_parameters(read callee);
+    if !os_same_argument(mut check, read params, read value, read location) || !os_operand_plain(
+        mut check,
+        read value,
+        read location
+    ) {
+        return os_no_operand();
+    }
+    domain OsLifetime {
+        edit OsLifetime {
+            var payload: OsPayload = os_operand_payload(read value);
+            if os_has_payload(read payload) {
+                if !os_allocation_owner(read value, read payload, true) {
+                    os_flow_error(
+                        mut check,
+                        read location,
+                        "release requires the unique allocation owner"
+                    );
+                    return os_no_operand();
+                }
+                if !os_reclaim(mut check, mut state, read payload, read location) {
+                    return os_no_operand();
+                }
+                os_check_release(mut check, mut state, read payload, read location);
+                var flags: u32 = os_state_flags(read state, read payload);
+                os_write_flags(mut check, mut state, read payload, flags & ~OS_LIVE);
+            }
+            if os_operand_place(read value) {
+                os_clear_operand(mut check, mut state, read value);
+            }
+        }
+    }
+    return os_plain_result(mut check, read callee);
+}
+fn os_scalar_call(
+    check: mut OsCheck,
+    state: mut OsState,
+    expression: read CrustExpr,
+    callee: read OsCallee
+) -> OsOperand {
+    var location: read CrustLoc = os_place_location(read expression);
+    var params: OsParameters = os_parameters(read callee);
+    var index: usize = 0usize;
+    while index < os_argument_count(read expression) && !os_forward_failed(read check) {
+        var arg: read CrustExpr = os_argument_expr(read expression, index);
+        var value: OsOperand = os_evaluate(mut check, mut state, read arg);
+        if !os_test_has_value(read value) || !os_operand_plain(
+            mut check,
+            read value,
+            read location
+        ) || !os_same_argument(mut check, read params, read value, read location) {
+            return os_no_operand();
+        }
+        if os_operand_pointer(read value) || os_operand_object(read value) {
+            os_flow_error(
+                mut check,
+                read location,
+                "scalar foreign interface cannot receive checked storage"
+            );
+            return os_no_operand();
+        }
+        os_next_parameter(mut params);
+        index = index + 1usize;
+    }
+    return os_plain_result(mut check, read callee);
+}
+
+fn os_prepare_call(
+    check: mut OsCheck,
+    state: mut OsState,
+    expression: read CrustExpr,
+    callee: read OsCallee
+) -> OsInvocation {
+    domain OsLifetime {
+        edit OsLifetime {
+            var draft: OsCallDraft = os_invocation(mut check, read expression, read callee);
+            var params: OsParameters = os_parameters(read callee);
+            var index: usize = 0usize;
+            while os_more_parameters(read params) && !os_forward_failed(read check) {
+                if index >= os_argument_count(read expression) {
+                    var location: read CrustLoc = os_place_location(read expression);
+                    os_flow_error(mut check, read location, "missing ownership argument");
+                    break;
+                }
+                var arg: read CrustExpr = os_argument_expr(read expression, index);
+                var value: OsOperand = os_call_argument(mut check, mut state, read arg);
+                os_bind_argument(
+                    mut check,
+                    mut state,
+                    mut draft,
+                    read params,
+                    index,
+                    read value
+                );
+                os_next_parameter(mut params);
+                index = index + 1usize;
+            }
+            return os_finish_call(move draft);
+        }
+    }
+}
+fn os_call_argument(check: mut OsCheck, state: mut OsState, expression: read CrustExpr) -> OsOperand {
+    var source: read CrustExpr = os_assignment_place(read expression);
+    var kind: u32 = os_test_kind(read source);
+    if kind == os_extension_kind(read check, RS_READ) || kind == os_extension_kind(
+        read check,
+        RS_MUT
+    ) {
+        return os_eval_borrow(mut check, mut state, read source);
+    }
+    return os_evaluate(mut check, mut state, read expression);
+}
+fn os_allowed_call(check: mut OsCheck, state: mut OsState, invocation: read OsInvocation) -> bool {
+    var callee: OsCallee = os_call_callee(read invocation);
+    var location: read CrustLoc = os_call_location(read invocation);
+    if !os_effect_allowed(mut check, mut state, read callee, read location) {
+        return false;
+    }
+    return os_callee_effect(read callee) == OS_NO_EFFECT || os_arguments_allowed(
+        mut check,
+        mut state,
+        read invocation
+    );
+}
+fn os_end_arguments(check: mut OsCheck, state: mut OsState, invocation: read OsInvocation) -> unit {
+    var index: usize = 0usize;
+    while index < os_call_size(read invocation) && !os_forward_failed(read check) {
+        os_end_argument(mut check, mut state, read invocation, index);
+        index = index + 1usize;
+    }
+}
+fn os_local_call(
+    check: mut OsCheck,
+    state: mut OsState,
+    expression: read CrustExpr,
+    callee: read OsCallee
+) -> OsOperand {
+    var invocation: OsInvocation = os_prepare_call(
+        mut check,
+        mut state,
+        read expression,
+        read callee
+    );
+    if os_forward_failed(read check) {
+        return os_no_operand();
+    }
+    // Output reservations protect argument evaluation. Construction starts next.
+    var index: usize = 0usize;
+    while index < os_call_size(read invocation) && !os_forward_failed(read check) {
+        os_end_reservation(mut check, mut state, read invocation, index);
+        index = index + 1usize;
+    }
+    if !os_allowed_call(mut check, mut state, read invocation) {
+        return os_no_operand();
+    }
+    os_apply_interface(mut check, mut state, read invocation);
+    os_apply_arguments(mut check, mut state, read invocation);
+    var result: OsOperand = os_call_result(mut check, mut state, read invocation);
+    os_end_arguments(mut check, mut state, read invocation);
+    return result;
+}

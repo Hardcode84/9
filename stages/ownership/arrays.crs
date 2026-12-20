@@ -69,56 +69,6 @@ fn os_array_fields(
     os_set_fields(check, state, object, slot);
     os_object_field(check, state, object, slot, initialized);
 }
-fn os_array_make(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *OsValue {
-    var syntax: *CrustTypeSyntax = (*expression).syntax_type;
-    if os_abstract_active(check) && !os_abstract_type(check, syntax, false) {
-        return null(*OsValue);
-    }
-    if !os_array_validate(check, syntax) {
-        return null(*OsValue);
-    }
-    var count: usize = 0usize;
-    while count < (*expression).arg_count && !os_failed(check) {
-        var item: *CrustExpr = (*expression).args[count];
-        var value: *OsValue = os_expr(check, state, item);
-        if value == null(*OsValue) || !os_plain(check, value, &(*item).loc) {
-            return null(*OsValue);
-        }
-        if !os_transferable(check, state, value, &(*item).loc) {
-            return null(*OsValue);
-        }
-        if !os_abstract_same(
-            check,
-            (*syntax).base,
-            (*value).syntax,
-            &(*item).loc
-        ) {
-            return null(*OsValue);
-        }
-        count = count + 1usize;
-    }
-    if os_abstract_active(check) && count as u64 != (*syntax).count {
-        os_error(
-            check,
-            &(*expression).loc,
-            "array construction must initialize every element"
-        );
-        return null(*OsValue);
-    }
-    var object: *OsObject = os_object(
-        check,
-        state,
-        syntax,
-        null(*OsObject),
-        (*state).scope,
-        true
-    );
-    var result: *OsValue = os_value(check, syntax, object, false);
-    if result != null(*OsValue) {
-        (*result).fresh = true;
-    }
-    return result;
-}
 fn os_index_place(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *OsSlot {
     var base: *OsValue = os_projection(check, state, (*expression).left);
     if base == null(*OsValue) || os_failed(check) {

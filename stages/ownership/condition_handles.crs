@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+// An operand refers to an arena value. Test for presence before projection.
+// Only a fresh result can change. All copies become read-only after publication.
 record OsOperand {
     value: *OsValue;
 }
@@ -10,21 +12,6 @@ record OsSavedBinding {
 }
 opaque;
 
-fn os_condition(
-    check: *OsCheck,
-    state: *OsState,
-    expression: *CrustExpr,
-    yes: *OsState,
-    no: *OsState
-) -> unit {
-    os_decide(
-        mut(*check),
-        mut(*state),
-        read(*expression),
-        mut(*yes),
-        mut(*no)
-    );
-}
 fn os_test_enter(check: mut OsCheck, expression: read CrustExpr) -> bool {
     return os_enter(&check, &expression.loc);
 }
@@ -49,22 +36,11 @@ fn os_merge_test(
 ) -> unit {
     os_join(&check, &target, &left, &right, &expression.loc);
 }
-fn os_test_eval(check: mut OsCheck, state: mut OsState, expression: read CrustExpr) -> OsOperand {
-    return make OsOperand {
-        value: os_expr(&check, &state, &expression)
-    };
-}
 fn os_test_has_value(operand: read OsOperand) -> bool {
     return operand.value != null(*OsValue);
 }
-fn os_test_boolean(
-    check: mut OsCheck,
-    state: mut OsState,
-    expression: read CrustExpr,
-    operand: read OsOperand
-) -> unit {
+fn os_test_boolean(check: mut OsCheck, expression: read CrustExpr, operand: read OsOperand) -> unit {
     os_abstract_condition(&check, operand.value, &expression.loc);
-    os_unused(&check, &state, operand.value, &expression.loc);
 }
 fn os_test_has_tags(check: read OsCheck) -> bool {
     return check.stage -> resources -> shapes.count != 0usize;
@@ -84,17 +60,6 @@ fn os_test_unchanged(
 ) -> bool {
     var place: *OsSlot = operand.value -> place;
     return place == null(*OsSlot) || os_bound(&state, place) == binding.value;
-}
-fn os_test_compare(
-    check: mut OsCheck,
-    state: mut OsState,
-    expression: read CrustExpr,
-    left: read OsOperand,
-    right: read OsOperand
-) -> unit {
-    os_binary_access(&check, &expression, left.value, right.value);
-    os_unused(&check, &state, left.value, &expression.loc);
-    os_unused(&check, &state, right.value, &expression.loc);
 }
 fn os_test_tag(check: mut OsCheck, state: mut OsState, operand: read OsOperand, bits: u64) -> unit {
     os_refine_tag(&check, &state, operand.value -> place, bits);
@@ -121,10 +86,8 @@ fn os_test_refine(
     check: mut OsCheck,
     state: mut OsState,
     operand: read OsOperand,
-    other: read OsOperand,
     syntax: read CrustExpr,
     equal: bool
 ) -> unit {
     os_native_refine(&check, &state, operand.value, &syntax, equal);
-    os_refine_values(&check, &state, operand.value, other.value, equal);
 }

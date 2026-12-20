@@ -1,458 +1,334 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn os_expr(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *OsValue {
-    if !os_enter(check, &(*expression).loc) {
-        return null(*OsValue);
+fn os_evaluate(check: mut OsCheck, state: mut OsState, expression: read CrustExpr) -> OsOperand {
+    if !os_test_enter(mut check, read expression) {
+        return os_no_operand();
     }
-    var value: *OsValue = os_expr_inner(check, state, expression);
-    (*check).depth = (*check).depth - 1usize;
-    return value;
+    var result: OsOperand = os_eval_inner(mut check, mut state, read expression);
+    os_forward_leave(mut check);
+    return result;
 }
-
-fn os_expr_inner(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *OsValue {
-    var kind: u32 = (*expression).kind;
+fn os_eval_inner(check: mut OsCheck, state: mut OsState, expression: read CrustExpr) -> OsOperand {
+    var kind: u32 = os_test_kind(read expression);
     if kind == CRUST_E_GROUP {
-        return os_expr(check, state, (*expression).left);
+        var child: read CrustExpr = os_test_left(read expression);
+        return os_evaluate(mut check, mut state, read child);
     }
     if kind == CRUST_E_NAME || kind == CRUST_E_FIELD || kind == CRUST_E_INDEX {
-        return os_load(check, state, expression);
+        return os_eval_load(mut check, mut state, read expression);
     }
     if kind == CRUST_E_CALL {
-        return os_call(check, state, expression);
+        return os_eval_call(mut check, mut state, read expression);
     }
-    if kind == rs_kind((*(*check).stage).resources, RS_MOVE) {
-        return os_move(check, state, expression);
+    if kind == os_extension_kind(read check, RS_MOVE) {
+        return os_eval_move(mut check, mut state, read expression);
     }
     if kind == CRUST_E_ARRAY {
-        return os_array_make(check, state, expression);
+        return os_eval_array_make(mut check, mut state, read expression);
     }
     if kind == CRUST_E_RECORD {
-        return os_make(check, state, expression);
+        return os_eval_make(mut check, mut state, read expression);
     }
     if kind == CRUST_E_CAST {
-        return os_cast(check, state, expression);
+        return os_eval_cast(mut check, mut state, read expression);
     }
     if kind == CRUST_E_BINARY {
-        return os_binary(check, state, expression);
+        return os_eval_binary(mut check, mut state, read expression);
     }
     if kind == CRUST_E_UNARY {
-        return os_unary(check, state, expression);
+        return os_eval_unary(mut check, mut state, read expression);
     }
-    if kind == rs_kind((*(*check).stage).resources, RS_READ) || kind == rs_kind(
-        (*(*check).stage).resources,
+    if kind == os_extension_kind(read check, RS_READ) || kind == os_extension_kind(
+        read check,
         RS_MUT
     ) {
-        return os_borrow(check, state, expression);
+        return os_eval_borrow(mut check, mut state, read expression);
     }
-    return os_literal(check, expression);
+    return os_eval_literal(mut check, read expression);
 }
 
-fn os_literal(check: *OsCheck, expression: *CrustExpr) -> *OsValue {
-    var kind: u32 = (*expression).kind;
-    if !os_abstract_literal(check, expression) {
-        return null(*OsValue);
+fn os_eval_literal(check: mut OsCheck, expression: read CrustExpr) -> OsOperand {
+    if !os_literal_valid(mut check, read expression) {
+        return os_no_operand();
     }
+    var kind: u32 = os_test_kind(read expression);
     if kind == CRUST_E_STRING {
-        var syntax: *CrustTypeSyntax = os_syntax(
-            check,
-            CRUST_T_POINTER,
-            &(*expression).loc
-        );
-        if syntax == null(*CrustTypeSyntax) {
-            return null(*OsValue);
-        }
-        (*syntax).base = os_syntax(check, CRUST_T_U8, &(*expression).loc);
-        var value: *OsValue = os_value(check, syntax, null(*OsObject), true);
-        if value != null(*OsValue) {
-            (*value).literal_text = true;
-        }
-        return value;
+        return os_text_operand(mut check, read expression);
     }
     if kind == CRUST_E_NULL {
-        return os_value(check, (*expression).syntax_type, null(*OsObject), true);
+        return os_null_operand(mut check, read expression);
     }
-    var syntax: *CrustTypeSyntax = null(*CrustTypeSyntax);
-    if kind == CRUST_E_INTEGER || kind == CRUST_E_FLOAT || kind == CRUST_E_BOOL {
-        var type_kind: u32 = (*expression).literal_type;
-        if kind == CRUST_E_BOOL {
-            type_kind = CRUST_T_BOOL;
-        }
-        syntax = os_syntax(check, type_kind, &(*expression).loc);
-    } else {
-        if kind == CRUST_E_SIZEOF || kind == CRUST_E_ALIGNOF || kind == CRUST_E_OFFSETOF {
-            syntax = os_syntax(check, CRUST_T_USIZE, &(*expression).loc);
-        } else {
-            os_error(check, &(*expression).loc, "expression has no ownership contract");
-        }
+    var scalar: u32 = CRUST_T_USIZE;
+    if kind == CRUST_E_INTEGER || kind == CRUST_E_FLOAT {
+        scalar = os_literal_type(read expression);
+    } else if kind == CRUST_E_BOOL {
+        scalar = CRUST_T_BOOL;
+    } else if kind != CRUST_E_SIZEOF && kind != CRUST_E_ALIGNOF && kind != CRUST_E_OFFSETOF {
+        var location: read CrustLoc = os_place_location(read expression);
+        os_flow_error(mut check, read location, "expression has no ownership contract");
+        return os_no_operand();
     }
-    var result: *OsValue = os_value(check, syntax, null(*OsObject), false);
-    return result;
+    return os_scalar_operand(mut check, read expression, scalar);
 }
 
-fn os_unary(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *OsValue {
-    var operation: u32 = (*expression).op;
-    if operation == CRUST_OP_ADDRESS {
-        return os_address(check, state, expression);
+fn os_eval_plain(check: mut OsCheck, state: mut OsState, expression: read CrustExpr) -> OsOperand {
+    var child: read CrustExpr = os_test_left(read expression);
+    var operand: OsOperand = os_evaluate(mut check, mut state, read child);
+    if !os_test_has_value(read operand) || os_forward_failed(read check) {
+        return os_no_operand();
     }
-    var value: *OsValue = os_expr(check, state, (*expression).left);
-    if value == null(*OsValue) || os_failed(check) {
-        return null(*OsValue);
+    var location: read CrustLoc = os_place_location(read expression);
+    if !os_operand_plain(mut check, read operand, read location) {
+        return os_no_operand();
     }
-    if !os_plain(check, value, &(*expression).loc) {
-        return null(*OsValue);
+    return operand;
+}
+fn os_eval_unary(check: mut OsCheck, state: mut OsState, expression: read CrustExpr) -> OsOperand {
+    var op: u32 = os_test_op(read expression);
+    if op == CRUST_OP_ADDRESS {
+        return os_eval_address(mut check, mut state, read expression);
     }
-    if operation == CRUST_OP_DEREF {
-        return os_dereference(check, state, expression, value);
+    var operand: OsOperand = os_eval_plain(mut check, mut state, read expression);
+    if !os_test_has_value(read operand) {
+        return os_no_operand();
     }
-    if (*value).pointer || (*value).object != null(*OsObject) {
-        os_error(
-            check,
-            &(*expression).loc,
+    if op == CRUST_OP_DEREF {
+        if os_operand_object(read operand) && !os_operand_loan_read(
+            mut check,
+            mut state,
+            read expression,
+            read operand
+        ) {
+            return os_no_operand();
+        }
+        return os_eval_deref(mut check, mut state, read expression, read operand);
+    }
+    if os_operand_pointer(read operand) || os_operand_object(read operand) {
+        var location: read CrustLoc = os_place_location(read expression);
+        os_flow_error(
+            mut check,
+            read location,
             "unary operation cannot erase ownership provenance"
         );
+        return os_no_operand();
     }
-    if !os_abstract_unary(check, expression, value) {
-        return null(*OsValue);
-    }
-    var result: *OsValue = os_copy(check, value);
-    if result != null(*OsValue) {
-        (*result).place = null(*OsSlot);
-        (*result).known_tag = null(*RsGuard);
-    }
-    return result;
+    return os_unary_result(mut check, read expression, read operand);
 }
-
-fn os_dereference(
-    check: *OsCheck,
-    state: *OsState,
-    expression: *CrustExpr,
-    value: *OsValue
-) -> *OsValue {
-    if (*value).object != null(*OsObject) && !os_loan_access(
-        check,
-        state,
-        (*value).object,
-        (*value).loan,
-        false,
-        &(*expression).loc
-    ) {
-        return null(*OsValue);
+fn os_eval_deref(
+    check: mut OsCheck,
+    state: mut OsState,
+    expression: read CrustExpr,
+    operand: read OsOperand
+) -> OsOperand {
+    var location: read CrustLoc = os_place_location(read expression);
+    if !os_operand_pointer(read operand) && !os_operand_borrowed(read check, read operand) {
+        os_flow_error(mut check, read location, "dereference requires a pointer or loan");
+        return os_no_operand();
     }
-    return os_dereference_value(check, state, expression, value);
-}
-
-fn os_dereference_value(
-    check: *OsCheck,
-    state: *OsState,
-    expression: *CrustExpr,
-    value: *OsValue
-) -> *OsValue {
-    if!(*value).pointer && !os_borrowed(check, (*value).syntax) {
-        os_error(check, &(*expression).loc, "dereference requires a pointer or loan");
-        return null(*OsValue);
+    if !os_operand_object(read operand) {
+        return os_scalar_loan(mut check, mut state, read expression, read operand);
     }
-    if (*value).object != null(*OsObject) && !os_storage_access(
-        check,
-        state,
-        (*value).object,
-        (*value).loan,
-        false,
-        &(*expression).loc
-    ) {
-        return null(*OsValue);
+    if !os_operand_storage_read(mut check, mut state, read expression, read operand) {
+        return os_no_operand();
     }
-    if (*value).object == null(*OsObject) {
-        return os_loan_scalar(check, state, value, &(*expression).loc);
-    }
-    if !rs_same(
-        (*(*check).stage).resources,
-        (*(*value).syntax).base,
-        (*(*value).object).syntax
-    ) {
-        os_error(
-            check,
-            &(*expression).loc,
+    if !os_operand_same(read check, read operand) {
+        os_flow_error(
+            mut check,
+            read location,
             "dereference cannot reinterpret checked storage"
         );
-        return null(*OsValue);
+        return os_no_operand();
     }
-    var result: *OsValue = os_copy(check, value);
-    if result != null(*OsValue) {
-        (*result).syntax = (*(*value).syntax).base;
-        (*result).pointer = false;
-        (*result).fresh = false;
-        (*result).place = null(*OsSlot);
-        if os_borrowed(check, (*value).syntax) && (*value).loan != null(*OsLoan) {
-            (*result).place = (*(*value).loan).place;
-        }
-        if (*(*result).syntax).kind != CRUST_T_NAME {
-            (*result).object = null(*OsObject);
-        }
-    }
-    return result;
+    return os_load_operand(mut check, read operand);
 }
-
-fn os_mutable_borrow_allowed(check: *OsCheck, value: *OsValue, loc: *CrustLoc) -> bool {
-    if (*value).object != null(*OsObject) && (*os_root((*value).object)).aliased && rs_owns(
-        (*(*check).stage).resources,
-        (*value).syntax
+fn os_eval_borrow(check: mut OsCheck, state: mut OsState, expression: read CrustExpr) -> OsOperand {
+    var operand: OsOperand = os_eval_plain(mut check, mut state, read expression);
+    if !os_test_has_value(read operand) {
+        return os_no_operand();
+    }
+    var location: read CrustLoc = os_place_location(read expression);
+    if os_operand_owner(read operand) {
+        os_flow_error(mut check, read location, "borrow cannot consume a temporary owner");
+        return os_no_operand();
+    }
+    if os_operand_pointer(read operand) || (
+        !os_operand_object(read operand) && !os_operand_place(read operand)
     ) {
-        os_error(check, loc, "mutable resource loan requires an ownership origin");
-        return false;
+        os_flow_error(mut check, read location, "borrow requires a checked value place");
+        return os_no_operand();
     }
-    return os_check_tag_write(check, (*value).place, loc);
-}
-
-fn os_borrow(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *OsValue {
-    var value: *OsValue = os_expr(check, state, (*expression).left);
-    if value == null(*OsValue) || os_failed(check) {
-        return null(*OsValue);
-    }
-    if !os_plain(check, value, &(*expression).loc) {
-        return null(*OsValue);
-    }
-    if (*value).owner {
-        os_error(check, &(*expression).loc, "borrow cannot consume a temporary owner");
-        return null(*OsValue);
-    }
-    if (*value).pointer || (
-        (*value).object == null(*OsObject) && (*value).place == null(*OsSlot)
-    ) {
-        os_error(check, &(*expression).loc, "borrow requires a checked value place");
-        return null(*OsValue);
-    }
-    if (*expression).kind == rs_kind((*(*check).stage).resources, RS_MUT) && !os_mutable_borrow_allowed(
-        check,
-        value,
-        &(*expression).loc
-    ) {
-        return null(*OsValue);
-    }
-    var loan: *OsLoan = os_loan_new(
-        check,
-        state,
-        value,
-        (*expression).kind,
-        &(*expression).loc
-    );
-    if loan == null(*OsLoan) {
-        return null(*OsValue);
-    }
-    var syntax: *CrustTypeSyntax = os_syntax(
-        check,
-        (*expression).kind,
-        &(*expression).loc
-    );
-    if syntax != null(*CrustTypeSyntax) {
-        (*syntax).base = (*value).syntax;
-        if os_borrowed(check, (*value).syntax) {
-            (*syntax).base = (*(*value).syntax).base;
+    if os_test_kind(read expression) == os_extension_kind(read check, RS_MUT) {
+        if os_operand_object(read operand) && os_operand_aliased_owner(read check, read operand) {
+            os_flow_error(
+                mut check,
+                read location,
+                "mutable resource loan requires an ownership origin"
+            );
+            return os_no_operand();
+        }
+        if !os_operand_writable(mut check, read operand, read location) {
+            return os_no_operand();
         }
     }
-    (*value).syntax = syntax;
-    (*value).loan = loan;
-    (*value).borrow_scope = (*state).scope;
-    return value;
+    return os_start_loan(mut check, mut state, read expression, mut operand);
 }
 
-fn os_cast(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *OsValue {
-    var value: *OsValue = os_expr(check, state, (*expression).left);
-    if value == null(*OsValue) || os_failed(check) {
-        return null(*OsValue);
+fn os_eval_cast(check: mut OsCheck, state: mut OsState, expression: read CrustExpr) -> OsOperand {
+    var operand: OsOperand = os_eval_plain(mut check, mut state, read expression);
+    if !os_test_has_value(read operand) || !os_cast_valid(
+        mut check,
+        read expression,
+        read operand
+    ) {
+        return os_no_operand();
     }
-    if !os_plain(check, value, &(*expression).loc) {
-        return null(*OsValue);
-    }
-    var target: *CrustTypeSyntax = (*expression).syntax_type;
-    if !os_abstract_cast(check, target, (*value).syntax, &(*expression).loc) {
-        return null(*OsValue);
-    }
-    if (*target).kind == CRUST_T_POINTER {
-        if!(*value).pointer {
-            os_error(
-                check,
-                &(*expression).loc,
+    var kind: u32 = os_cast_kind(read expression);
+    var location: read CrustLoc = os_place_location(read expression);
+    if kind == CRUST_T_POINTER {
+        if !os_operand_pointer(read operand) {
+            os_flow_error(
+                mut check,
+                read location,
                 "pointer casts cannot create checked storage"
             );
-            return null(*OsValue);
+            return os_no_operand();
         }
-        if (*value).allocation_type != null(*CrustTypeSyntax) {
-            if !rs_same(
-                (*(*check).stage).resources,
-                (*target).base,
-                (*value).allocation_type
-            ) {
-                os_error(
-                    check,
-                    &(*expression).loc,
+        if os_operand_allocation(read operand) {
+            if !os_cast_allocation(read check, read expression, read operand) {
+                os_flow_error(
+                    mut check,
+                    read location,
                     "allocation size must match its checked target type"
                 );
+                return os_no_operand();
             }
-            (*value).allocation_type = null(*CrustTypeSyntax);
-        } else {
-            if (*(*target).base).kind != CRUST_T_U8 && !rs_same(
-                (*(*check).stage).resources,
-                (*target).base,
-                (*(*value).syntax).base
-            ) {
-                os_error(
-                    check,
-                    &(*expression).loc,
-                    "pointer cast cannot change the checked storage type"
-                );
-            }
+        } else if !os_cast_bytes(read expression) && !os_cast_storage(
+            read check,
+            read expression,
+            read operand
+        ) {
+            os_flow_error(
+                mut check,
+                read location,
+                "pointer cast cannot change the checked storage type"
+            );
+            return os_no_operand();
         }
-    } else {
-        if (*value).pointer {
-            os_error(check, &(*expression).loc, "pointer casts cannot erase provenance");
-        }
+    } else if os_operand_pointer(read operand) {
+        os_flow_error(mut check, read location, "pointer casts cannot erase provenance");
+        return os_no_operand();
     }
     // A scalar conversion can map distinct tag values to the same result.
-    if (*target).kind < CRUST_T_UNIT {
-        (*value).place = null(*OsSlot);
-        (*value).known_tag = null(*RsGuard);
-    }
-    (*value).syntax = target;
-    return value;
+    os_cast_result(read expression, mut operand, kind < CRUST_T_UNIT);
+    return operand;
 }
 
-fn os_binary(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *OsValue {
-    if (*expression).op == CRUST_OP_AND || (*expression).op == CRUST_OP_OR {
-        var yes: OsState = *state;
-        var no: OsState = *state;
-        os_condition(check, state, expression, &yes, &no);
-        if !os_failed(check) {
-            os_join(check, state, &yes, &no, &(*expression).loc);
+fn os_eval_binary(check: mut OsCheck, state: mut OsState, expression: read CrustExpr) -> OsOperand {
+    var op: u32 = os_test_op(read expression);
+    if op == CRUST_OP_AND || op == CRUST_OP_OR {
+        var yes: OsState = state;
+        var no: OsState = state;
+        os_decide(mut check, mut state, read expression, mut yes, mut no);
+        if !os_forward_failed(read check) {
+            os_merge_test(mut check, mut state, mut yes, mut no, read expression);
         }
-        return os_value(
-            check,
-            os_syntax(check, CRUST_T_BOOL, &(*expression).loc),
-            null(*OsObject),
-            false
-        );
+        return os_scalar_operand(mut check, read expression, CRUST_T_BOOL);
     }
-    var left: *OsValue = os_expr(check, state, (*expression).left);
-    if left == null(*OsValue) || os_failed(check) {
-        return null(*OsValue);
+    var lhs: read CrustExpr = os_test_left(read expression);
+    var left: OsOperand = os_evaluate(mut check, mut state, read lhs);
+    if !os_test_has_value(read left) || os_forward_failed(read check) {
+        return os_no_operand();
     }
-    var right: *OsValue = os_expr(check, state, (*expression).right);
-    if right == null(*OsValue) || os_failed(check) {
-        return null(*OsValue);
+    var rhs: read CrustExpr = os_test_right(read expression);
+    var right: OsOperand = os_evaluate(mut check, mut state, read rhs);
+    if !os_test_has_value(read right) || os_forward_failed(read check) {
+        return os_no_operand();
     }
-    os_binary_access(check, expression, left, right);
-    os_unused(check, state, left, &(*expression).loc);
-    os_unused(check, state, right, &(*expression).loc);
-    var syntax: *CrustTypeSyntax = (*left).syntax;
-    if (*expression).op >= CRUST_OP_EQ && (*expression).op <= CRUST_OP_OR {
-        syntax = os_syntax(check, CRUST_T_BOOL, &(*expression).loc);
+    os_test_compare(mut check, mut state, read expression, read left, read right);
+    if op >= CRUST_OP_EQ && op <= CRUST_OP_OR {
+        return os_scalar_operand(mut check, read expression, CRUST_T_BOOL);
     }
-    var result: *OsValue = os_value(check, syntax, null(*OsObject), false);
-    return result;
+    return os_binary_result(mut check, read left);
+}
+fn os_test_compare(
+    check: mut OsCheck,
+    state: mut OsState,
+    expression: read CrustExpr,
+    left: read OsOperand,
+    right: read OsOperand
+) -> unit {
+    var op: u32 = os_test_op(read expression);
+    var location: read CrustLoc = os_place_location(read expression);
+    if os_binary_valid(mut check, read expression, read left, read right) && op != CRUST_OP_EQ && op != CRUST_OP_NE {
+        if os_operand_native(read left) || os_operand_native(read right) {
+            os_flow_error(
+                mut check,
+                read location,
+                "owned values permit equality tests, not arithmetic"
+            );
+        }
+        if os_operand_pointer(read left) || os_operand_pointer(read right) {
+            os_flow_error(
+                mut check,
+                read location,
+                "pointer arithmetic has no checked ownership contract"
+            );
+        }
+    }
+    os_unused_operand(mut check, mut state, read left, read location);
+    os_unused_operand(mut check, mut state, read right, read location);
 }
 
-fn os_make(check: *OsCheck, state: *OsState, expression: *CrustExpr) -> *OsValue {
-    if !os_abstract_make(check, expression) {
-        return null(*OsValue);
+fn os_eval_make(check: mut OsCheck, state: mut OsState, expression: read CrustExpr) -> OsOperand {
+    if !os_make_valid(mut check, read expression) {
+        return os_no_operand();
     }
-    if os_opaque(os_record((*check).stage, (*expression).syntax_type)) {
-        os_error(
-            check,
-            &(*expression).loc,
+    if os_make_opaque(read check, read expression) {
+        var location: read CrustLoc = os_place_location(read expression);
+        os_flow_error(
+            mut check,
+            read location,
             "opaque values require their declared constructor"
         );
-        return null(*OsValue);
+        return os_no_operand();
     }
-    var object: *OsObject = os_object(
-        check,
-        state,
-        (*expression).syntax_type,
-        null(*OsObject),
-        (*state).scope,
-        false
-    );
-    if object == null(*OsObject) {
-        return null(*OsValue);
-    }
-    var shape: *RsShape = os_shape(check, object);
-    if shape != null(*RsShape) && !rs_check_initializer(
-        (*(*check).stage).resources,
-        expression,
-        shape
-    ) {
-        return null(*OsValue);
-    }
-    var inline_storage: bool = rs_storage_initializer(
-        (*(*check).stage).resources,
-        expression
-    );
-    var item: *CrustInit = (*expression).inits;
-    while item != null(*CrustInit) && !os_failed(check) {
-        var slot: *OsSlot = os_object_slot(check, state, object, (*item).name);
-        var value: *OsValue = os_expr(check, state, (*item).value);
-        if slot == null(*OsSlot) {
-            os_error(check, &(*item).loc, "schema initializer names no field");
-            return null(*OsValue);
+    domain OsLifetime {
+        edit OsLifetime {
+            var payload: OsPayload = os_record_storage(mut check, mut state, read expression);
+            if !os_has_payload(read payload) || !os_record_shape(
+                mut check,
+                read expression,
+                read payload
+            ) {
+                return os_no_operand();
+            }
+            var inline_storage: bool = os_make_inline(mut check, read expression);
+            var cursor: OsInitializers = os_initializers(read expression);
+            while os_initializer_more(read cursor) && !os_forward_failed(read check) {
+                var slot: OsSlots = os_initializer_slot(
+                    mut check,
+                    mut state,
+                    read payload,
+                    read cursor
+                );
+                var source: read CrustExpr = os_initializer_source(read cursor);
+                var operand: OsOperand = os_evaluate(mut check, mut state, read source);
+                var location: read CrustLoc = os_initializer_location(read cursor);
+                if !os_scan_more(read slot) {
+                    os_flow_error(mut check, read location, "schema initializer names no field");
+                    return os_no_operand();
+                }
+                os_store_operand(
+                    mut check,
+                    mut state,
+                    read slot,
+                    read operand,
+                    read location,
+                    inline_storage
+                );
+                os_initializer_next(mut cursor);
+            }
+            return os_record_result(mut check, mut state, read expression, read payload);
         }
-        os_store(check, state, slot, value, &(*item).loc, inline_storage);
-        item = (*item).next;
-    }
-    os_conditional_make(check, state, object, expression);
-    var result: *OsValue = os_value(check, (*expression).syntax_type, object, false);
-    if result != null(*OsValue) {
-        (*result).owner = os_affine(check, (*expression).syntax_type);
-        (*result).fresh = true;
-    }
-    return result;
-}
-
-fn os_refine_values(
-    check: *OsCheck,
-    state: *OsState,
-    left: *OsValue,
-    right: *OsValue,
-    equal: bool
-) -> unit {
-    if (*left).native != null(*OsFieldBinding) || (*right).native != null(*OsFieldBinding) {
-        return;
-    }
-    if!(*left).pointer ||!(*right).pointer || (*left).object == null(*OsObject) {
-        return;
-    }
-    var object: *OsObject = (*left).object;
-    if (*right).object == null(*OsObject) {
-        var flags: u32 = os_flags(state, object);
-        if equal {
-            flags = (flags & ~OS_NONNULL) | OS_ABSENT;
-        } else {
-            flags = (flags & ~OS_ABSENT) | OS_NONNULL;
-        }
-        os_mark(check, state, object, flags);
-    }
-}
-
-fn os_binary_access(
-    check: *OsCheck,
-    expression: *CrustExpr,
-    left: *OsValue,
-    right: *OsValue
-) -> unit {
-    if !os_abstract_binary(check, expression, left, right) {
-        return;
-    }
-    if (
-        (*left).native != null(*OsFieldBinding) || (*right).native != null(*OsFieldBinding)
-    ) && (*expression).op != CRUST_OP_EQ && (*expression).op != CRUST_OP_NE {
-        os_error(
-            check,
-            &(*expression).loc,
-            "owned values permit equality tests, not arithmetic"
-        );
-    }
-    if ((*left).pointer || (*right).pointer) && (*expression).op != CRUST_OP_EQ && (*expression).op != CRUST_OP_NE {
-        os_error(
-            check,
-            &(*expression).loc,
-            "pointer arithmetic has no checked ownership contract"
-        );
     }
 }

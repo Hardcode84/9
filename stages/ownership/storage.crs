@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn os_state_initialized(check: mut OsCheck, state: read OsState, payload: read OsPayload) -> bool access(
+    read,
+    OsLifetime
+) {
+    if !os_has_payload(read payload) {
+        return true;
+    }
+    var flags: u32 = os_state_flags(read state, read payload);
+    if (flags & OS_DESTROYED) != 0u32 {
+        return false;
+    }
+    if os_ready_by_contract(read check, read payload) {
+        return (flags & OS_READY) != 0u32;
+    }
+    if (flags & OS_SUMMARY) != 0u32 {
+        return true;
+    }
+    if !os_payload_enter(mut check, read payload) {
+        return false;
+    }
+    var valid: bool = true;
+    var fields: OsSlots = os_state_fields(read state, read payload);
+    while os_scan_more(read fields) && valid {
+        valid = os_initialized_field(mut check, read state, read fields);
+        os_scan_advance(mut fields);
+    }
+    os_forward_leave(mut check);
+    return valid;
+}
+fn os_initialized_field(check: mut OsCheck, state: read OsState, slots: read OsSlots) -> bool access(
+    read,
+    OsLifetime
+) {
+    var held: OsHeld = os_state_bound(read state, read slots);
+    if !os_scan_present(read held) {
+        return false;
+    }
+    if os_slot_borrowed(read check, read slots) {
+        var lender: OsLender = os_scan_loan(read held);
+        return os_scan_has_loan(read lender) && (
+            os_state_loan(read state, read lender) & OS_LIVE
+        ) != 0u32;
+    }
+    var payload: OsPayload = os_scan_payload(read held);
+    if !os_has_payload(read payload) {
+        return true;
+    }
+    if os_scan_pointer(read held) && (
+        !os_scan_owns(read slots) || (os_state_flags(read state, read payload) & OS_ABSENT) != 0u32
+    ) {
+        return true;
+    }
+    return os_state_initialized(mut check, read state, read payload);
+}
+
+fn os_permission(
+    check: mut OsCheck,
+    state: read OsState,
+    lender: read OsLender,
+    write: bool,
+    location: read CrustLoc
+) -> bool access(read, OsLifetime) {
+    if !os_scan_has_loan(read lender) {
+        return true;
+    }
+    var via: OsLender = os_scan_via(read lender);
+    if os_scan_has_loan(read via) {
+        if !os_flow_enter(mut check, read location) {
+            return false;
+        }
+        var parent: OsLender = os_scan_parent(read lender);
+        var valid: bool = os_permission(
+            mut check,
+            read state,
+            read parent,
+            write,
+            read location
+        ) && os_permission(mut check, read state, read via, write, read location);
+        os_forward_leave(mut check);
+        return valid;
+    }
+    if (os_state_loan(read state, read lender) & OS_LIVE) == 0u32 {
+        os_flow_error(mut check, read location, "access uses an expired payload loan");
+        return false;
+    }
+    if write && !os_exclusive(read check, read lender) {
+        os_flow_error(mut check, read location, "shared loan cannot grant mutable access");
+        return false;
+    }
+    return true;
+}
+fn os_conflict_free(
+    check: mut OsCheck,
+    state: read OsState,
+    payload: read OsPayload,
+    slots: read OsSlots,
+    through: read OsLender,
+    write: bool,
+    location: read CrustLoc
+) -> bool access(edit, OsLifetime) {
+    var loan: OsLender = os_first_loan(read check);
+    while os_scan_has_loan(read loan) && !os_forward_failed(read check) {
+        if (os_state_loan(read state, read loan) & OS_LIVE) != 0u32 && !os_ancestor(
+            mut check,
+            read loan,
+            read through
+        ) && os_conflict(
+            mut check,
+            read state,
+            read payload,
+            read slots,
+            read loan,
+            write,
+            read location
+        ) {
+            os_flow_error(
+                mut check,
+                read location,
+                "access conflicts with an active payload loan"
+            );
+            return false;
+        }
+        os_next_loan(mut loan);
+    }
+    return !os_forward_failed(read check);
+}
+
+fn os_storage_allowed(
+    check: mut OsCheck,
+    state: read OsState,
+    payload: read OsPayload,
+    lender: read OsLender,
+    write: bool,
+    location: read CrustLoc
+) -> bool access(read, OsLifetime) {
+    if !os_has_payload(read payload) {
+        os_flow_error(mut check, read location, "pointer has no checked storage origin");
+        return false;
+    }
+    var root: OsPayload = os_payload_root(read payload);
+    var flags: u32 = os_state_flags(read state, read root);
+    if (flags & (OS_LIVE | OS_NONNULL | OS_ABSENT | OS_DESTROYED)) != (OS_LIVE | OS_NONNULL) {
+        os_flow_error(mut check, read location, "pointer access requires live non-null storage");
+        return false;
+    }
+    if os_has_domain(read payload) {
+        var effect: u32 = os_state_effect(read state);
+        if !os_brand_matches(read state, read payload) || effect == OS_NO_EFFECT || (
+            write && effect == OS_READ && !os_payload_opaque(read payload)
+        ) {
+            os_flow_error(
+                mut check,
+                read location,
+                "access requires the declared domain authority"
+            );
+            return false;
+        }
+    }
+    return os_permission(mut check, read state, read lender, write, read location);
+}
+fn os_read_place(
+    check: mut OsCheck,
+    state: read OsState,
+    slots: read OsSlots,
+    location: read CrustLoc
+) -> OsOperand access(edit, OsLifetime) {
+    if os_tag_storage(read check, read slots) {
+        os_flow_error(mut check, read location, "conditional storage cannot escape its tag");
+        return os_no_operand();
+    }
+    if !os_slot_borrowed(read check, read slots) && !os_read_allowed(
+        mut check,
+        read state,
+        read slots,
+        read location
+    ) {
+        return os_no_operand();
+    }
+    return os_load_place(mut check, read state, read slots, read location);
+}
+fn os_load_place(
+    check: mut OsCheck,
+    state: read OsState,
+    slots: read OsSlots,
+    location: read CrustLoc
+) -> OsOperand access(read, OsLifetime) {
+    var held: OsHeld = os_state_bound(read state, read slots);
+    if !os_scan_present(read held) {
+        os_flow_error(mut check, read location, "value is uninitialized or has been moved");
+        return os_no_operand();
+    }
+    if os_held_unknown(read held) {
+        os_flow_error(mut check, read location, "raw parameter has no checked storage contract");
+        return os_no_operand();
+    }
+    // Copying or comparing an alias also observes the pointer after retirement.
+    if os_scan_pointer(read held) {
+        var payload: OsPayload = os_scan_payload(read held);
+        if os_has_payload(read payload) {
+            var root: OsPayload = os_payload_root(read payload);
+            if (os_state_flags(read state, read root) & OS_LIVE) == 0u32 {
+                os_flow_error(
+                    mut check,
+                    read location,
+                    "pointer access requires live non-null storage"
+                );
+                return os_no_operand();
+            }
+        }
+    }
+    return os_read_copy(mut check, read state, read slots, read held);
+}

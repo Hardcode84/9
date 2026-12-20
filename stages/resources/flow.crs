@@ -1,13 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// A loop consumes its own break and continue transfers. A missing else
-// contributes one path to the continuation.
-const RS_NEXT: u32 = 1u32;
-const RS_BREAK: u32 = 2u32;
-const RS_CONTINUE: u32 = 4u32;
-const RS_RETURN: u32 = 8u32;
-const RS_TRAP: u32 = 16u32;
-
 record RsTransfer {
     source: *CrustStmt;
     exits: u32;
@@ -33,8 +25,12 @@ fn rs_other(op: *IrOp) -> *IrOp {
     return op -> regions -> next -> first -> first;
 }
 
+fn rs_is_block(stage: *RsStage, kind: u32) -> bool {
+    return rs_flow_is_block(kind, rs_kind(stage, RS_EXIT_BLOCK));
+}
+
 fn rs_falls(op: *IrOp) -> bool {
-    return op == null(*IrOp) || (rs_transfer_info(op) -> exits & RS_NEXT) != 0u32;
+    return op == null(*IrOp) || rs_flow_continues(rs_transfer_info(op) -> exits);
 }
 
 fn rs_flow_region(stage: *RsStage, op: *IrOp) -> *IrBlock {
@@ -54,7 +50,7 @@ fn rs_flow_sequence(stage: *RsStage, op: *IrOp, depth: u32) -> u32 {
     var block: *IrBlock = rs_flow_region(stage, op);
     var child: *CrustStmt = rs_source(op) -> body;
     var paths: u32 = RS_NEXT;
-    while child != null(*CrustStmt) && !stage -> failed && (paths & RS_NEXT) != 0u32 {
+    while child != null(*CrustStmt) && !stage -> failed && rs_flow_continues(paths) {
         paths = rs_flow_then(paths, rs_flow_op(stage, block, child, depth));
         child = child -> next;
     }
@@ -76,13 +72,14 @@ fn rs_check_exit(stage: *RsStage, op: *IrOp) -> unit {
     }
 }
 
-fn rs_flow_nested(stage: *RsStage, op: *IrOp, depth: u32) -> u32 {
+fn rs_flow_nested(stage: *RsStage, op: *IrOp, shape: u32, depth: u32) -> u32 {
     var source: *CrustStmt = rs_source(op);
-    if rs_is_block(stage, source -> kind) {
+    if shape == RS_SEQUENCE {
         return rs_flow_sequence(stage, op, depth);
     }
+    // Regions prepend. Reserve the alternative first to keep the body first.
     var no: *IrBlock = null(*IrBlock);
-    if source -> otherwise != null(*CrustStmt) {
+    if shape == RS_BRANCH && source -> otherwise != null(*CrustStmt) {
         no = rs_flow_region(stage, op);
         if stage -> failed {
             return 0u32;
@@ -96,18 +93,16 @@ fn rs_flow_nested(stage: *RsStage, op: *IrOp, depth: u32) -> u32 {
     if stage -> failed {
         return 0u32;
     }
-    if source -> kind == CRUST_S_IF {
-        if no == null(*IrBlock) {
-            return paths | RS_NEXT;
-        }
-        return paths | rs_flow_op(stage, no, source -> otherwise, depth);
+    var other: u32 = RS_NEXT;
+    if no != null(*IrBlock) {
+        other = rs_flow_op(stage, no, source -> otherwise, depth);
     }
-    if source -> kind == CRUST_S_WHILE {
-        var info: *RsTransfer = rs_transfer_info(op);
-        info -> condition_exit = !rs_loop_forever(source -> expr);
-        return rs_flow_loop(paths, info -> condition_exit);
+    var info: *RsTransfer = rs_transfer_info(op);
+    if shape == RS_LOOP_BODY {
+        var condition: *CrustExpr = rs_ungroup(source -> expr);
+        info -> condition_exit = rs_flow_condition_exit(condition -> kind, condition -> integer);
     }
-    return paths;
+    return rs_flow_paths(shape, paths, other, info -> condition_exit);
 }
 
 fn rs_flow_op(stage: *RsStage, block: *IrBlock, source: *CrustStmt, depth: u32) -> u32 {
@@ -125,11 +120,13 @@ fn rs_flow_op(stage: *RsStage, block: *IrBlock, source: *CrustStmt, depth: u32) 
         return 0u32;
     }
     info -> source = source;
-    if rs_is_block(stage, source -> kind) || source -> kind == CRUST_S_IF || source -> kind == CRUST_S_WHILE || source -> kind == rs_kind(
-        stage,
-        RS_UNSAFE
-    ) {
-        info -> exits = rs_flow_nested(stage, op, depth + 1u32);
+    var shape: u32 = rs_flow_shape(
+        source -> kind,
+        rs_kind(stage, RS_EXIT_BLOCK),
+        rs_kind(stage, RS_UNSAFE)
+    );
+    if shape != RS_LEAF {
+        info -> exits = rs_flow_nested(stage, op, shape, depth + 1u32);
     } else {
         info -> exits = rs_flow_leaf(source -> kind);
     }

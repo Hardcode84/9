@@ -104,13 +104,6 @@ fn rs_loop_state(function: *RsFunction, loop: *RsLoop, location: *CrustLoc) -> u
     rs_restore(function, marker);
 }
 
-fn rs_loop_forever(expression: *CrustExpr) -> bool {
-    while (*expression).kind == CRUST_E_GROUP {
-        expression = (*expression).left;
-    }
-    return (*expression).kind == CRUST_E_BOOL && (*expression).integer != 0u64;
-}
-
 fn rs_loop_break(function: *RsFunction, loop: *RsLoop) -> unit {
     var stage: *RsStage = (*function).stage;
     var exit: *RsLoopExit = rs_alloc(stage, sizeof(RsLoopExit), alignof(RsLoopExit)) as *RsLoopExit;

@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn os_move_allowed(
+    check: *OsCheck,
+    state: *OsState,
+    slot: *OsSlot,
+    value: *OsValue,
+    location: *CrustLoc
+) -> bool {
+    domain OsLifetime {
+        edit OsLifetime {
+            var slots: OsSlots = make OsSlots {
+                scope: null(*OsScope),
+                slot: slot
+            };
+            var operand: OsHeld = make OsHeld {
+                value: value
+            };
+            return os_can_move(
+                mut(*check),
+                mut(*state),
+                read slots,
+                read operand,
+                read(*location)
+            );
+        }
+    }
+}
+
+record OsGlobal {
+    global: *RsGlobal;
+}
+opaque;
+fn os_global_name(check: read OsCheck, expression: read CrustExpr) -> OsGlobal {
+    return make OsGlobal {
+        global: rs_global(check.stage -> resources, expression.name)
+    };
+}
+fn os_has_global(global: read OsGlobal) -> bool {
+    return global.global != null(*RsGlobal);
+}
+fn os_constant_operand(check: mut OsCheck, global: read OsGlobal, location: read CrustLoc) -> OsOperand {
+    return make OsOperand {
+        value: os_constant(&check, global.global, &location)
+    };
+}
+fn os_slot_lender(slots: read OsSlots) -> OsLender access(read, OsLifetime) {
+    return make OsLender {
+        loan: os_scan_slot(read slots) -> loan
+    };
+}
+fn os_slot_tag_write(check: mut OsCheck, slots: read OsSlots, location: read CrustLoc) -> bool access(
+    read,
+    OsLifetime
+) {
+    return os_check_tag_write(&check, os_scan_slot(read slots), &location);
+}
+fn os_slot_conditional(check: mut OsCheck, slots: read OsSlots) -> bool access(read, OsLifetime) {
+    return os_inside_conditional(&check, os_scan_slot(read slots) -> object);
+}
+fn os_affine_root(check: mut OsCheck, payload: read OsPayload) -> bool access(read, OsLifetime) {
+    return os_affine(&check, os_root(os_scan_object(read payload)) -> syntax);
+}
+fn os_pin_payload(check: mut OsCheck, state: mut OsState, payload: read OsPayload) -> unit access(
+    edit,
+    OsLifetime
+) {
+    os_pin(&check, &state, os_scan_object(read payload));
+}
+fn os_address_result(
+    check: mut OsCheck,
+    state: mut OsState,
+    slots: read OsSlots,
+    payload: read OsPayload
+) -> OsOperand access(edit, OsLifetime) {
+    var slot: *OsSlot = os_scan_slot(read slots);
+    var syntax: *CrustTypeSyntax = rs_pointer(check.stage -> resources, slot -> syntax);
+    var result: *OsValue = os_value(&check, syntax, os_scan_object(read payload), true);
+    if result != null(*OsValue) {
+        result -> borrow_scope = os_access_origin(&state, result -> object);
+        result -> loan = slot -> loan;
+    }
+    return make OsOperand {
+        value: result
+    };
+}
+fn os_enclosing(
+    check: mut OsCheck,
+    state: mut OsState,
+    slots: read OsSlots,
+    expression: read CrustExpr
+) -> OsSlots access(edit, OsLifetime) {
+    return make OsSlots {
+        scope: null(*OsScope),
+        slot: os_take_owner(&check, &state, &expression, os_scan_slot(read slots))
+    };
+}
+fn os_extract(
+    check: mut OsCheck,
+    state: mut OsState,
+    slots: read OsSlots,
+    location: read CrustLoc,
+    value: mut OsOperand
+) -> OsOperand access(edit, OsLifetime) {
+    return make OsOperand {
+        value: os_take_payload(
+            &check,
+            &state,
+            os_scan_slot(read slots),
+            value.value,
+            &location
+        )
+    };
+}
+fn os_field_writable(check: mut OsCheck, slots: read OsSlots, location: read CrustLoc) -> bool access(
+    read,
+    OsLifetime
+) {
+    return os_field_write(&check, os_scan_slot(read slots), &location);
+}
+fn os_field_movable(check: mut OsCheck, slots: read OsSlots, location: read CrustLoc) -> bool access(
+    read,
+    OsLifetime
+) {
+    return os_abstract_move_field(&check, os_scan_slot(read slots), &location);
+}
+fn os_payload_aliased(payload: read OsPayload) -> bool access(read, OsLifetime) {
+    return os_scan_object(read payload) -> aliased;
+}
+fn os_move_access(
+    check: mut OsCheck,
+    state: mut OsState,
+    slots: read OsSlots,
+    location: read CrustLoc,
+    payload: read OsPayload
+) -> bool access(edit, OsLifetime) {
+    var slot: *OsSlot = os_scan_slot(read slots);
+    return os_loan_place_access(&check, &state, slot, slot -> loan, true, &location) && (
+        payload.object == null(*OsObject) || os_loan_access(
+            &check,
+            &state,
+            payload.object,
+            slot -> loan,
+            true,
+            &location
+        )
+    );
+}
+fn os_take_place(
+    check: mut OsCheck,
+    state: mut OsState,
+    slots: read OsSlots,
+    operand: mut OsOperand
+) -> unit access(edit, OsLifetime) {
+    os_set(
+        &check,
+        &state,
+        os_original(os_scan_slot(read slots)) as *u8,
+        null(*OsValue),
+        0u32
+    );
+    var value: *OsValue = operand.value;
+    value -> owner = true;
+    value -> place = null(*OsSlot);
+    if value -> pointer && value -> object != null(*OsObject) {
+        os_set_owner(&check, &state, value -> object, null(*OsObject));
+    }
+}
+fn os_held_borrowed(check: read OsCheck, held: read OsHeld) -> bool access(read, OsLifetime) {
+    return os_borrowed(&check, os_scan_value(read held) -> syntax);
+}
+fn os_operand_held(value: read OsOperand) -> OsHeld access(read, OsLifetime) {
+    return make OsHeld {
+        value: value.value
+    };
+}
+fn os_argument_count(expression: read CrustExpr) -> usize {
+    return expression.arg_count;
+}
+fn os_argument_expr(expression: read CrustExpr, index: usize) -> read CrustExpr from expression {
+    if index >= expression.arg_count {
+        trap;
+    }
+    return read(*expression.args[index]);
+}
+fn os_array_valid(check: mut OsCheck, expression: read CrustExpr) -> bool {
+    return (
+        !os_abstract_active(&check) || os_abstract_type(
+            &check,
+            expression.syntax_type,
+            false
+        )
+    ) && os_array_validate(&check, expression.syntax_type);
+}
+fn os_element_valid(
+    check: mut OsCheck,
+    state: mut OsState,
+    expression: read CrustExpr,
+    value: read OsOperand,
+    location: read CrustLoc
+) -> bool {
+    return os_transferable(&check, &state, value.value, &location) && os_abstract_same(
+        &check,
+        expression.syntax_type -> base,
+        value.value -> syntax,
+        &location
+    );
+}
+fn os_array_complete(check: read OsCheck, expression: read CrustExpr, count: usize) -> bool {
+    return !os_abstract_active(&check) || count as u64 == expression.syntax_type -> count;
+}
+fn os_array_result(check: mut OsCheck, state: mut OsState, expression: read CrustExpr) -> OsOperand {
+    var syntax: *CrustTypeSyntax = expression.syntax_type;
+    var object: *OsObject = os_object(
+        &check,
+        &state,
+        syntax,
+        null(*OsObject),
+        state.scope,
+        true
+    );
+    var result: *OsValue = os_value(&check, syntax, object, false);
+    if result != null(*OsValue) {
+        result -> fresh = true;
+    }
+    return make OsOperand {
+        value: result
+    };
+}

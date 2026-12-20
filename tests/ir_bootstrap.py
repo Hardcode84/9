@@ -242,6 +242,17 @@ fn escape_regions(storage:read IrStorage)->IrRegions access(reclaim,IrGraph){
     emit("downgrade", diagnostic=b"conflicting stage source options")
 
     # A proof failure in any checked analysis must stop the rebuild.
+    # The seed also reads the transfer rules. Use syntax that the seed accepts.
+    source = work / "stages/resources/transfers.crs"
+    original = source.read_text()
+    source.write_text(original + "fn bad_load(p:*i32)->i32{return *p;}\n")
+    emit(
+        "broken-transfers",
+        bootstrap / "checked.crs",
+        b"raw parameter has no checked storage contract",
+    )
+    source.write_text(original)
+
     for name in (
         "live_checked",
         "live_end",
@@ -253,6 +264,12 @@ fn escape_regions(storage:read IrStorage)->IrRegions access(reclaim,IrGraph){
         "loop",
         "widen",
         "backedges",
+        "invoke",
+        "operands",
+        "cleanup",
+        "control",
+        "storage",
+        "expressions",
     ):
         source = work / f"stages/ownership/{name}.crs"
         original = source.read_text()
@@ -261,8 +278,9 @@ fn escape_regions(storage:read IrStorage)->IrRegions access(reclaim,IrGraph){
         source.write_text(original)
 
     source = work / "stages/ownership/flow.crs"
+    original = source.read_text()
     source.write_text(
-        source.read_text()
+        original
         + """
 fn publish_twice(check:mut OsCheck,target:mut OsState,slots:read OsSlots,draft:OsDraft)
     ->unit access(edit,OsLifetime) {
@@ -272,3 +290,17 @@ fn publish_twice(check:mut OsCheck,target:mut OsState,slots:read OsSlots,draft:O
 """
     )
     emit("republish", bootstrap / "checked.crs", b"has been moved")
+    source.write_text(original)
+
+    source = work / "stages/ownership/invoke.crs"
+    original = source.read_text()
+    source.write_text(
+        original
+        + """
+fn finish_twice(draft:OsCallDraft)->unit access(edit,OsLifetime){
+    var first:OsInvocation=os_finish_call(move draft);
+    var second:OsInvocation=os_finish_call(move draft);
+}
+"""
+    )
+    emit("reuse-arguments", bootstrap / "checked.crs", b"has been moved")

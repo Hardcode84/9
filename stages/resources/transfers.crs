@@ -1,5 +1,57 @@
 // SPDX-License-Identifier: Apache-2.0
 
+// A loop consumes its own break and continue transfers. A missing else
+// contributes one path to the continuation.
+const RS_NEXT: u32 = 1u32;
+const RS_BREAK: u32 = 2u32;
+const RS_CONTINUE: u32 = 4u32;
+const RS_RETURN: u32 = 8u32;
+const RS_TRAP: u32 = 16u32;
+
+const RS_SEQUENCE: u32 = 1u32;
+const RS_BRANCH: u32 = 2u32;
+const RS_LOOP_BODY: u32 = 3u32;
+const RS_SINGLE_BODY: u32 = 4u32;
+const RS_LEAF: u32 = 5u32;
+
+fn rs_flow_is_block(kind: u32, exit_block: u32) -> bool {
+    return kind == CRUST_S_BLOCK || kind == exit_block;
+}
+fn rs_flow_condition_exit(kind: u32, bits: u64) -> bool {
+    return kind != CRUST_E_BOOL || bits == 0u64;
+}
+
+// A statement has either a sequence, one or two child operations, or no region.
+fn rs_flow_shape(kind: u32, exit_block: u32, unsafe_kind: u32) -> u32 {
+    if rs_flow_is_block(kind, exit_block) {
+        return RS_SEQUENCE;
+    }
+    if kind == CRUST_S_IF {
+        return RS_BRANCH;
+    }
+    if kind == CRUST_S_WHILE {
+        return RS_LOOP_BODY;
+    }
+    if kind == unsafe_kind {
+        return RS_SINGLE_BODY;
+    }
+    return RS_LEAF;
+}
+
+fn rs_flow_paths(shape: u32, body: u32, other: u32, condition_exit: bool) -> u32 {
+    if shape == RS_BRANCH {
+        return body | other;
+    }
+    if shape == RS_LOOP_BODY {
+        return rs_flow_loop(body, condition_exit);
+    }
+    return body;
+}
+
+fn rs_flow_continues(paths: u32) -> bool {
+    return (paths & RS_NEXT) != 0u32;
+}
+
 fn rs_flow_leaf(kind: u32) -> u32 {
     if kind == CRUST_S_BREAK {
         return RS_BREAK;

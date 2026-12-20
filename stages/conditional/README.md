@@ -250,12 +250,12 @@ Generation 0 uses the [raw IR library](../../lib/ir/README.md) to lower
 moves, drops, and deferred calls. It can build the checked interface
 without using that interface itself. It skips ownership proofs.
 Use it only for trusted bootstrap inputs. It cannot issue a verified
-receipt. An attempt to check liveness, statements, conditions, or state
-joins in generation 0 traps.
+receipt. An attempt to enter the body checker or its analysis routines in
+generation 0 traps.
 A check failure in a later generation stops the build.
 
 The [analysis manifest](../ownership/analysis.crs) selects full checking
-for the [transfer rules](../resources/transfers.crs),
+for the [graph shape and transfer rules](../resources/transfers.crs),
 [backward liveness pass](../ownership/live_checked.crs),
 [loan expiration](../ownership/live_end.crs),
 [forward branch walk](../ownership/branches.crs),
@@ -266,14 +266,34 @@ for the [transfer rules](../resources/transfers.crs),
 It also checks [loop control](../ownership/loop.crs),
 [entry facts](../ownership/widen.crs), and [backedges](../ownership/backedges.crs).
 
+The [statement checks](../ownership/control.crs) use the
+[expression evaluator](../ownership/expressions.crs) for conditions,
+assignments, initializers, and return values. The
+[operand checks](../ownership/operands.crs) and
+[storage checks](../ownership/storage.crs) require a live origin and
+sufficient authority for each access. A move checks the source loan
+and the address stability of the value before it clears the binding.
+
+[Calls](../ownership/invoke.crs) and [cleanup](../ownership/cleanup.crs)
+share the argument and authority checks. A call takes its arguments in
+source order. The checker consumes the argument list once when it completes
+the call description. A deferred call keeps the arguments until scope exit.
+An explicit return and a path that reaches the end of the body use the
+same checks for borrowed parameters, destructors, and local cleanup.
+
 The manifest trusts the [graph handles](../../lib/ir/handles.crs),
 [liveness table accessors](../ownership/live_handles.crs),
 [loan and slot accessors](../ownership/live_state.crs),
 [statement adapters](../ownership/branch_handles.crs),
 [condition adapters](../ownership/condition_handles.crs),
 [join adapters](../ownership/join_handles.crs),
-[object accessors](../ownership/object_handles.crs), and
-[loop adapters](../ownership/loop_handles.crs).
+[object accessors](../ownership/object_handles.crs),
+[loop adapters](../ownership/loop_handles.crs),
+[expression adapters](../ownership/expression_handles.crs),
+[operand adapters](../ownership/operand_handles.crs),
+[storage accessors](../ownership/storage_handles.crs),
+[call adapters](../ownership/call_handles.crs), and
+[cleanup adapters](../ownership/cleanup_handles.crs).
 The adapters supply source operands, loan markers, and binding identities.
 The join reads two input states and writes facts to the output state.
 It uses the same scoped handles for loans, locals, and fields as loan
@@ -284,15 +304,25 @@ condition and the body. The condition releases its mutable loan of the exit
 before the body can execute a `break`. The adapter restores the enclosing
 loop on success and on failure.
 
-Graph construction, general expression evaluation, storage queries, and
-cleanup operations use raw Crust.
+The [graph builder](../resources/flow.crs) walks the source tree and
+links the nodes in raw Crust. The seed can pass only scalar arguments
+and results. Generation 0 and the resource stage use the same scalar
+rules for region selection, reachability, and loop exits as later
+generations. The graph stays private until construction succeeds.
+
+The adapters use raw operations to access arena storage, resolve places,
+compare loan regions, apply field and callee contracts, and check native
+interfaces. The resource stage emits cleanup. These operations remain
+part of the trusted implementation.
 Each client package selects its own source options.
 
 Run `make check-ownership-generics`. The [bootstrap test](../../tests/ir_bootstrap.py)
 starts with an empty dependency cache for each generation. It compares
 the generated C and symbol maps. It also checks last use, cleanup order,
-handle lifetimes, rejection of a second publication, and rejection of a
-loan conflict in each forward and backward analysis.
+handle lifetimes, and rejection of a second publication of a join or
+a call. It inserts an invalid pointer access into the transfer rules
+and a loan conflict into each checked ownership source. Each error must
+stop the rebuild before it writes output.
 It verifies that a repeated source cannot change the selected check policy.
 
 ## Checks

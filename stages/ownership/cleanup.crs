@@ -1,0 +1,536 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn os_unused_operand(
+    check: mut OsCheck,
+    state: mut OsState,
+    operand: read OsOperand,
+    location: read CrustLoc
+) -> unit {
+    if !os_test_has_value(read operand) || !os_operand_owner(read operand) || os_forward_failed(
+        read check
+    ) {
+        return;
+    }
+    if os_operand_native(read operand) {
+        os_flow_error(
+            mut check,
+            read location,
+            "unused resource must be consumed or assigned an owner"
+        );
+        return;
+    }
+    if os_operand_pointer(read operand) {
+        os_flow_error(
+            mut check,
+            read location,
+            "unused allocation must be released or assigned an owner"
+        );
+        return;
+    }
+    domain OsLifetime {
+        edit OsLifetime {
+            var payload: OsPayload = os_operand_payload(read operand);
+            if os_has_payload(read payload) {
+                os_destroy(mut check, mut state, read payload, read location);
+            }
+        }
+    }
+}
+fn os_finish_scope(check: mut OsCheck, state: mut OsState, location: read CrustLoc) -> unit {
+    domain OsLifetime {
+        edit OsLifetime {
+            var locals: OsSlots = os_current_locals(read state);
+            while os_scan_more(read locals) && !os_forward_failed(read check) {
+                var held: OsHeld = os_state_bound(read state, read locals);
+                if os_deferred_slot(read locals) {
+                    os_run_deferred(mut check, mut state, read locals);
+                }
+                if os_scan_present(read held) {
+                    os_end_local(mut check, mut state, read locals, read held, read location);
+                }
+                os_clear_local(mut check, mut state, read locals);
+                os_scan_advance(mut locals);
+            }
+        }
+    }
+    os_pop_scope(mut state);
+}
+fn os_end_local(
+    check: mut OsCheck,
+    state: mut OsState,
+    slots: read OsSlots,
+    held: read OsHeld,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    if os_slot_borrowed(read check, read slots) {
+        os_end_held_loan(mut check, mut state, read held);
+        return;
+    }
+    if os_held_native(read held) {
+        if os_held_presence(read held) != OS_ABSENT {
+            os_flow_error(
+                mut check,
+                read location,
+                "owned value must be consumed or moved before its scope ends"
+            );
+        }
+        return;
+    }
+    var payload: OsPayload = os_scan_payload(read held);
+    if !os_has_payload(read payload) {
+        return;
+    }
+    if os_scan_pointer(read held) {
+        if os_scan_owns(read slots) && (os_state_flags(read state, read payload) & OS_ABSENT) == 0u32 {
+            os_flow_error(
+                mut check,
+                read location,
+                "owned pointer must be released or moved before its scope ends"
+            );
+        }
+        return;
+    }
+    if os_scan_owns(read slots) {
+        os_destroy(mut check, mut state, read payload, read location);
+    }
+    var flags: u32 = os_state_flags(read state, read payload);
+    os_write_flags(mut check, mut state, read payload, flags & ~OS_LIVE);
+}
+fn os_destroy(
+    check: mut OsCheck,
+    state: mut OsState,
+    payload: read OsPayload,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    if !os_flow_enter(mut check, read location) {
+        return;
+    }
+    if !os_state_initialized(mut check, read state, read payload) {
+        os_flow_error(
+            mut check,
+            read location,
+            "resource destruction requires initialized owner fields"
+        );
+    }
+    if !os_forward_failed(read check) && os_payload_exclusive(
+        mut check,
+        mut state,
+        read payload,
+        read location
+    ) {
+        os_unfold_payload(mut check, mut state, read payload);
+        var destructor: OsDestructor = os_destructor(read check, read payload);
+        if os_has_destructor(read destructor) {
+            var callee: OsCallee = os_destructor_function(read check, read destructor);
+            os_drop_callback(mut check, mut state, read payload, read location, read callee);
+        } else {
+            os_drop_fields(mut check, mut state, read payload, read location);
+        }
+        if !os_forward_failed(read check) {
+            os_expire_payload(mut check, mut state, read payload, read location);
+        }
+    }
+    os_forward_leave(mut check);
+}
+fn os_drop_callback(
+    check: mut OsCheck,
+    state: mut OsState,
+    payload: read OsPayload,
+    location: read CrustLoc,
+    callee: read OsCallee
+) -> unit access(edit, OsLifetime) {
+    if !os_callee_present(read callee) || (
+        os_requires_reclaim(read payload) && os_callee_effect(read callee) != OS_RECLAIM
+    ) {
+        os_flow_error(
+            mut check,
+            read location,
+            "resource destructor requires a reclamation contract"
+        );
+        return;
+    }
+    if !os_drop_brand(mut check, mut state, read payload, read location) || !os_effect_allowed(
+        mut check,
+        mut state,
+        read callee,
+        read location
+    ) {
+        return;
+    }
+    os_check_published(mut check, mut state, read payload, read location);
+    os_frame(mut check, read callee, read location);
+}
+fn os_drop_fields(
+    check: mut OsCheck,
+    state: mut OsState,
+    payload: read OsPayload,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    var fields: OsSlots = os_state_fields(read state, read payload);
+    while os_scan_more(read fields) && !os_forward_failed(read check) {
+        if os_scan_owns(read fields) {
+            var held: OsHeld = os_state_bound(read state, read fields);
+            if os_scan_present(read held) && !os_scan_pointer(read held) {
+                var child: OsPayload = os_scan_payload(read held);
+                if os_has_payload(read child) {
+                    os_destroy(mut check, mut state, read child, read location);
+                }
+            }
+        }
+        os_scan_advance(mut fields);
+    }
+}
+fn os_check_release(
+    check: mut OsCheck,
+    state: mut OsState,
+    payload: read OsPayload,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    if (os_state_flags(read state, read payload) & OS_DESTROYED) == 0u32 && os_payload_resource(
+        mut check,
+        read payload
+    ) {
+        os_flow_error(
+            mut check,
+            read location,
+            "release requires destruction of the stored resource value"
+        );
+    }
+}
+fn os_expire_payload(
+    check: mut OsCheck,
+    state: mut OsState,
+    payload: read OsPayload,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    if !os_flow_enter(mut check, read location) {
+        return;
+    }
+    var fields: OsSlots = os_state_fields(read state, read payload);
+    while os_scan_more(read fields) && !os_forward_failed(read check) {
+        var held: OsHeld = os_state_bound(read state, read fields);
+        if os_scan_present(read held) {
+            if os_slot_borrowed(read check, read fields) {
+                os_end_held_loan(mut check, mut state, read held);
+            } else if os_scan_owns(read fields) || !os_scan_pointer(read held) {
+                var child: OsPayload = os_scan_payload(read held);
+                if os_has_payload(read child) {
+                    os_expire_payload(mut check, mut state, read child, read location);
+                }
+            }
+        }
+        os_clear_local(mut check, mut state, read fields);
+        os_scan_advance(mut fields);
+    }
+    var flags: u32 = os_state_flags(read state, read payload);
+    os_write_flags(
+        mut check,
+        mut state,
+        read payload,
+        (flags & ~(OS_LIVE | OS_SUMMARY)) | OS_DESTROYED
+    );
+    os_forward_leave(mut check);
+}
+fn os_finish_destructor(
+    check: mut OsCheck,
+    state: mut OsState,
+    payload: read OsPayload,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    var fields: OsSlots = os_state_fields(read state, read payload);
+    while os_scan_more(read fields) && !os_forward_failed(read check) {
+        var held: OsHeld = os_state_bound(read state, read fields);
+        var native: bool = os_scan_present(read held) && os_held_native(read held);
+        var present: bool = os_scan_present(read held) && (
+            !native || os_held_presence(read held) != OS_ABSENT
+        );
+        if os_scan_owns(read fields) && present && (
+            os_slot_kind(read fields) == CRUST_T_POINTER || native
+        ) {
+            os_flow_error(mut check, read location, "destructor must consume each owned field");
+            return;
+        }
+        if os_slot_resource(mut check, read fields) {
+            var initialized: bool = false;
+            if present {
+                var child: OsPayload = os_scan_payload(read held);
+                initialized = os_state_initialized(mut check, read state, read child);
+            }
+            if !initialized {
+                os_flow_error(
+                    mut check,
+                    read location,
+                    "destructor must leave embedded resources initialized for field cleanup"
+                );
+                return;
+            }
+        }
+        os_scan_advance(mut fields);
+    }
+    os_drop_fields(mut check, mut state, read payload, read location);
+}
+
+fn os_drop_statement(
+    check: mut OsCheck,
+    state: mut OsState,
+    source: read CrustExpr,
+    location: read CrustLoc
+) -> unit {
+    var expression: read CrustExpr = os_assignment_place(read source);
+    var kind: u32 = os_test_kind(read expression);
+    domain OsLifetime {
+        edit OsLifetime {
+            if kind == CRUST_E_UNARY && os_test_op(read expression) == CRUST_OP_DEREF {
+                os_drop_pointer(mut check, mut state, read expression);
+                return;
+            }
+            if kind != CRUST_E_NAME {
+                os_flow_error(
+                    mut check,
+                    read location,
+                    "drop requires a whole owner or an owned allocation"
+                );
+                return;
+            }
+            var binding: OsSlots = os_named_slot(read state, read expression);
+            if os_scan_more(read binding) && os_slot_borrowed(read check, read binding) {
+                os_drop_borrow(mut check, mut state, read binding, read location);
+                return;
+            }
+            var slot: OsSlots = os_resolve_place(mut check, mut state, read expression);
+            if os_scan_more(read slot) && !os_forward_failed(read check) {
+                os_drop_binding(mut check, mut state, read slot, read location);
+            }
+        }
+    }
+}
+fn os_drop_pointer(check: mut OsCheck, state: mut OsState, expression: read CrustExpr) -> unit access(
+    edit,
+    OsLifetime
+) {
+    var child: read CrustExpr = os_test_left(read expression);
+    var value: OsOperand = os_evaluate(mut check, mut state, read child);
+    if !os_test_has_value(read value) || os_forward_failed(read check) {
+        return;
+    }
+    var location: read CrustLoc = os_place_location(read expression);
+    var payload: OsPayload = os_operand_payload(read value);
+    if !os_allocation_owner(read value, read payload, false) {
+        os_flow_error(
+            mut check,
+            read location,
+            "drop through a pointer requires the unique allocation owner"
+        );
+        return;
+    }
+    if !os_drop_access(mut check, mut state, read payload, read location) || !os_reclaim(
+        mut check,
+        mut state,
+        read payload,
+        read location
+    ) {
+        return;
+    }
+    if !os_payload_resource(mut check, read payload) {
+        os_flow_error(
+            mut check,
+            read location,
+            "drop requires a resource or a schema with resource fields"
+        );
+        return;
+    }
+    os_destroy(mut check, mut state, read payload, read location);
+    if !os_forward_failed(read check) {
+        var flags: u32 = os_state_flags(read state, read payload);
+        os_write_flags(mut check, mut state, read payload, flags | OS_LIVE);
+    }
+}
+fn os_allocation_owner(value: read OsOperand, payload: read OsPayload, allow_temporary: bool) -> bool access(
+    read,
+    OsLifetime
+) {
+    if !os_operand_pointer(read value) || !os_has_payload(read payload) || !os_payload_heap(
+        read payload
+    ) {
+        return false;
+    }
+    var parent: OsPayload = os_payload_parent(read payload);
+    return !os_has_payload(read parent) && (
+        (allow_temporary && os_operand_owner(read value)) || (
+            os_operand_place(read value) && os_owns_place(read value)
+        )
+    );
+}
+fn os_drop_binding(
+    check: mut OsCheck,
+    state: mut OsState,
+    slots: read OsSlots,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    var value: OsOperand = os_read_place(mut check, read state, read slots, read location);
+    if !os_test_has_value(read value) || os_forward_failed(read check) || !os_operand_plain(
+        mut check,
+        read value,
+        read location
+    ) {
+        return;
+    }
+    if os_slot_kind(read slots) < CRUST_T_UNIT {
+        if os_drop_scalar_allowed(mut check, mut state, read slots, read location) {
+            os_clear_local(mut check, mut state, read slots);
+        }
+        return;
+    }
+    if !os_scan_owns(read slots) || os_operand_pointer(read value) || os_slot_borrowed(
+        read check,
+        read slots
+    ) {
+        os_flow_error(
+            mut check,
+            read location,
+            "drop requires a whole owner or an owned allocation"
+        );
+        return;
+    }
+    var payload: OsPayload = os_operand_payload(read value);
+    os_destroy(mut check, mut state, read payload, read location);
+    os_clear_local(mut check, mut state, read slots);
+}
+fn os_drop_borrow(
+    check: mut OsCheck,
+    state: mut OsState,
+    slots: read OsSlots,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    if os_scan_arg(read slots) {
+        os_flow_error(mut check, read location, "cannot drop a borrowed value");
+        return;
+    }
+    var value: OsOperand = os_load_place(mut check, read state, read slots, read location);
+    if !os_test_has_value(read value) || os_forward_failed(read check) {
+        return;
+    }
+    var lender: OsLender = os_operand_lender(read value);
+    var child: OsLender = os_first_loan(read check);
+    while os_scan_has_loan(read child) && !os_forward_failed(read check) {
+        if !os_same_lender(read lender, read child) && (
+            os_state_loan(read state, read child) & OS_LIVE
+        ) != 0u32 && os_ancestor(mut check, read lender, read child) {
+            os_flow_error(mut check, read location, "cannot end a borrow with live child loans");
+            return;
+        }
+        os_next_loan(mut child);
+    }
+    os_end_operand_loan(mut check, mut state, read value);
+    os_clear_local(mut check, mut state, read slots);
+}
+
+fn os_defer(check: mut OsCheck, state: mut OsState, source: read CrustExpr) -> unit {
+    var expression: read CrustExpr = os_assignment_place(read source);
+    var location: read CrustLoc = os_place_location(read expression);
+    if os_test_kind(read expression) != CRUST_E_CALL {
+        os_flow_error(mut check, read location, "defer requires a function call");
+        return;
+    }
+    var left: read CrustExpr = os_test_left(read expression);
+    var name: read CrustExpr = os_assignment_place(read left);
+    if os_test_kind(read name) != CRUST_E_NAME {
+        os_flow_error(mut check, read location, "deferred call requires a declared interface");
+        return;
+    }
+    var callee: OsCallee = os_lookup_callee(read check, read name);
+    if !os_callee_present(read callee) || os_foreign_mode(read callee) != 0u32 {
+        os_flow_error(
+            mut check,
+            read location,
+            "deferred foreign call requires a checked unit wrapper"
+        );
+        return;
+    }
+    if !os_defer_valid(mut check, read expression, read callee) || !os_explicit_call(
+        mut check,
+        read callee,
+        read location
+    ) {
+        return;
+    }
+    if os_constructs(read callee) {
+        os_flow_error(mut check, read location, "in-place construction cannot be deferred");
+        return;
+    }
+    var invocation: OsInvocation = os_prepare_call(
+        mut check,
+        mut state,
+        read expression,
+        read callee
+    );
+    if os_forward_failed(read check) {
+        return;
+    }
+    var index: usize = 0usize;
+    while index < os_call_size(read invocation) && !os_forward_failed(read check) {
+        os_reserve_argument(mut check, mut state, read invocation, index);
+        index = index + 1usize;
+    }
+    if !os_forward_failed(read check) {
+        os_capture_call(mut check, mut state, read invocation);
+    }
+}
+fn os_run_deferred(check: mut OsCheck, state: mut OsState, slots: read OsSlots) -> unit access(
+    edit,
+    OsLifetime
+) {
+    var invocation: OsInvocation = os_deferred_call(read slots);
+    if !os_allowed_call(mut check, mut state, read invocation) {
+        return;
+    }
+    os_apply_arguments(mut check, mut state, read invocation);
+    os_end_arguments(mut check, mut state, read invocation);
+}
+
+fn os_finish_function(check: mut OsCheck, state: mut OsState, location: read CrustLoc) -> unit {
+    domain OsLifetime {
+        edit OsLifetime {
+            var slots: OsSlots = os_parameter_slots(read check);
+            while os_scan_more(read slots) && !os_forward_failed(read check) {
+                if os_scan_arg(read slots) {
+                    os_finish_argument(mut check, mut state, read slots, read location);
+                }
+                os_scan_advance(mut slots);
+            }
+        }
+    }
+    while os_has_scope(read state) && !os_forward_failed(read check) {
+        os_finish_scope(mut check, mut state, read location);
+    }
+    os_exit_contract(mut check, mut state, read location);
+}
+
+fn os_finish_argument(
+    check: mut OsCheck,
+    state: mut OsState,
+    slots: read OsSlots,
+    location: read CrustLoc
+) -> unit access(edit, OsLifetime) {
+    var held: OsHeld = os_state_bound(read state, read slots);
+    if !os_scan_present(read held) {
+        return;
+    }
+    var payload: OsPayload = os_scan_payload(read held);
+    if !os_has_payload(read payload) {
+        return;
+    }
+    if os_slot_authority(read slots) {
+        os_finish_destructor(mut check, mut state, read payload, read location);
+    } else if os_slot_borrowed(read check, read slots) && !os_state_initialized(
+        mut check,
+        read state,
+        read payload
+    ) {
+        os_flow_error(
+            mut check,
+            read location,
+            "borrowed parameter must be initialized on return"
+        );
+    }
+}

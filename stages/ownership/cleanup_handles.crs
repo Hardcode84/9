@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn os_expire_owned(
+    check: *OsCheck,
+    state: *OsState,
+    object: *OsObject,
+    location: *CrustLoc
+) -> unit {
+    domain OsLifetime {
+        edit OsLifetime {
+            var payload: OsPayload = make OsPayload {
+                object: object
+            };
+            os_expire_payload(
+                mut(*check),
+                mut(*state),
+                read payload,
+                read(*location)
+            );
+        }
+    }
+}
+
+fn os_pop_scope(state: mut OsState) -> unit {
+    var scope: *OsScope = state.scope;
+    state.scope = scope -> parent;
+    state.domain = scope -> domain;
+    state.brand = scope -> brand;
+    state.effect = scope -> effect;
+}
+record OsDestructor {
+    resource: *RsResource;
+}
+opaque;
+fn os_current_locals(state: read OsState) -> OsSlots access(read, OsLifetime) {
+    return make OsSlots {
+        scope: null(*OsScope),
+        slot: state.scope -> locals
+    };
+}
+fn os_clear_local(check: mut OsCheck, state: mut OsState, slots: read OsSlots) -> unit access(
+    edit,
+    OsLifetime
+) {
+    os_set(&check, &state, os_scan_slot(read slots) as *u8, null(*OsValue), 0u32);
+}
+fn os_end_held_loan(check: mut OsCheck, state: mut OsState, held: read OsHeld) -> unit access(
+    edit,
+    OsLifetime
+) {
+    os_loan_end(&check, &state, os_scan_value(read held));
+}
+fn os_deferred_slot(slots: read OsSlots) -> bool access(read, OsLifetime) {
+    return os_scan_slot(read slots) -> deferred != null(*OsDeferred);
+}
+fn os_slot_resource(check: mut OsCheck, slots: read OsSlots) -> bool access(read, OsLifetime) {
+    return rs_owns(check.stage -> resources, os_scan_slot(read slots) -> syntax);
+}
+fn os_payload_resource(check: mut OsCheck, payload: read OsPayload) -> bool access(
+    read,
+    OsLifetime
+) {
+    return rs_owns(check.stage -> resources, os_scan_object(read payload) -> syntax);
+}
+fn os_payload_exclusive(
+    check: mut OsCheck,
+    state: mut OsState,
+    payload: read OsPayload,
+    location: read CrustLoc
+) -> bool access(edit, OsLifetime) {
+    return os_loan_access(
+        &check,
+        &state,
+        os_scan_object(read payload),
+        null(*OsLoan),
+        true,
+        &location
+    );
+}
+fn os_unfold_payload(check: mut OsCheck, state: mut OsState, payload: read OsPayload) -> unit access(
+    edit,
+    OsLifetime
+) {
+    os_unfold(&check, &state, os_scan_object(read payload));
+}
+fn os_destructor(check: read OsCheck, payload: read OsPayload) -> OsDestructor access(
+    read,
+    OsLifetime
+) {
+    var global: *RsGlobal = rs_global(
+        check.stage -> resources,
+        os_scan_object(read payload) -> syntax -> name
+    );
+    if global == null(*RsGlobal) {
+        return make OsDestructor {
+            resource: null(*RsResource)
+        };
+    }
+    return make OsDestructor {
+        resource: global -> resource
+    };
+}
+fn os_has_destructor(destructor: read OsDestructor) -> bool access(read, OsLifetime) {
+    return destructor.resource != null(*RsResource);
+}
+fn os_destructor_function(check: read OsCheck, destructor: read OsDestructor) -> OsCallee access(
+    read,
+    OsLifetime
+) {
+    return make OsCallee {
+        contract: os_function(check.stage, destructor.resource -> drop_name)
+    };
+}
+fn os_requires_reclaim(payload: read OsPayload) -> bool access(read, OsLifetime) {
+    return os_scan_object(read payload) -> contract -> domain != null(*CrustName);
+}
+fn os_drop_brand(
+    check: mut OsCheck,
+    state: mut OsState,
+    payload: read OsPayload,
+    location: read CrustLoc
+) -> bool access(edit, OsLifetime) {
+    return os_brand_access(&check, &state, os_scan_object(read payload), &location);
+}
+
+fn os_frame(check: mut OsCheck, callee: read OsCallee, location: read CrustLoc) -> unit {
+    os_call_frame(&check, callee.contract, &location);
+}
+fn os_payload_heap(payload: read OsPayload) -> bool access(read, OsLifetime) {
+    return os_scan_object(read payload) -> heap;
+}
+fn os_owns_place(operand: read OsOperand) -> bool access(read, OsLifetime) {
+    return operand.value -> place -> owns;
+}
+fn os_drop_scalar_allowed(
+    check: mut OsCheck,
+    state: mut OsState,
+    slots: read OsSlots,
+    location: read CrustLoc
+) -> bool access(edit, OsLifetime) {
+    return os_loan_place_access(
+        &check,
+        &state,
+        os_scan_slot(read slots),
+        null(*OsLoan),
+        true,
+        &location
+    );
+}
+fn os_same_lender(lender: read OsLender, other: read OsLender) -> bool access(read, OsLifetime) {
+    return lender.loan == other.loan;
+}
+fn os_operand_lender(operand: read OsOperand) -> OsLender access(read, OsLifetime) {
+    return make OsLender {
+        loan: operand.value -> loan
+    };
+}
+fn os_resolve_place(check: mut OsCheck, state: mut OsState, expression: read CrustExpr) -> OsSlots access(
+    edit,
+    OsLifetime
+) {
+    return make OsSlots {
+        scope: null(*OsScope),
+        slot: os_place(&check, &state, &expression)
+    };
+}
+fn os_end_operand_loan(check: mut OsCheck, state: mut OsState, operand: read OsOperand) -> unit {
+    os_loan_end(&check, &state, operand.value);
+}
+
+fn os_constructs(callee: read OsCallee) -> bool {
+    return callee.contract -> initializes != null(*OsField);
+}
+
+fn os_parameter_slots(check: read OsCheck) -> OsSlots access(read, OsLifetime) {
+    return make OsSlots {
+        scope: null(*OsScope),
+        slot: check.origin -> locals
+    };
+}
+fn os_slot_authority(slots: read OsSlots) -> bool access(read, OsLifetime) {
+    return os_scan_slot(read slots) -> authority;
+}

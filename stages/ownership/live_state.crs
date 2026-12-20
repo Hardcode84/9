@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The arena keeps loans, slots, and values live during expiration and joins.
-domain OsLifetime(OsScan, OsSlots, OsHeld, OsLender, OsPayload, OsAlternatives, OsDraft);
+domain OsLifetime(
+    OsScan,
+    OsSlots,
+    OsHeld,
+    OsLender,
+    OsPayload,
+    OsAlternatives,
+    OsDraft,
+    OsCallDraft
+);
 record OsScan {
     check: *OsCheck;
     state: *OsState;

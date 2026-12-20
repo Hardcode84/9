@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn os_eval_load(check: mut OsCheck, state: mut OsState, expression: read CrustExpr) -> OsOperand {
+    var location: read CrustLoc = os_place_location(read expression);
+    // The lowerer rejects local and global name collisions before this pass.
+    if os_test_kind(read expression) == CRUST_E_NAME {
+        var global: OsGlobal = os_global_name(read check, read expression);
+        if os_has_global(read global) {
+            return os_constant_operand(mut check, read global, read location);
+        }
+    }
+    domain OsLifetime {
+        edit OsLifetime {
+            var slot: OsSlots = os_resolve_place(mut check, mut state, read expression);
+            if !os_scan_more(read slot) || os_forward_failed(read check) {
+                return os_no_operand();
+            }
+            return os_read_place(mut check, read state, read slot, read location);
+        }
+    }
+}
+fn os_eval_address(check: mut OsCheck, state: mut OsState, expression: read CrustExpr) -> OsOperand {
+    var child: read CrustExpr = os_test_left(read expression);
+    var location: read CrustLoc = os_place_location(read expression);
+    domain OsLifetime {
+        edit OsLifetime {
+            var slot: OsSlots = os_resolve_place(mut check, mut state, read child);
+            if !os_scan_more(read slot) || os_forward_failed(read check) || !os_slot_tag_write(
+                mut check,
+                read slot,
+                read location
+            ) {
+                return os_no_operand();
+            }
+            if os_slot_conditional(mut check, read slot) {
+                os_flow_error(
+                    mut check,
+                    read location,
+                    "a conditional field cannot supply a raw address"
+                );
+                return os_no_operand();
+            }
+            var held: OsHeld = os_state_bound(read state, read slot);
+            if !os_scan_present(read held) || os_scan_pointer(read held) {
+                os_flow_error(
+                    mut check,
+                    read location,
+                    "address requires stable schema storage"
+                );
+                return os_no_operand();
+            }
+            var payload: OsPayload = os_scan_payload(read held);
+            if !os_has_payload(read payload) {
+                os_flow_error(
+                    mut check,
+                    read location,
+                    "address requires stable schema storage"
+                );
+                return os_no_operand();
+            }
+            var lender: OsLender = os_slot_lender(read slot);
+            if !os_scan_has_loan(read lender) && os_affine_root(mut check, read payload) {
+                os_pin_payload(mut check, mut state, read payload);
+            }
+            return os_address_result(mut check, mut state, read slot, read payload);
+        }
+    }
+}
+fn os_eval_move(check: mut OsCheck, state: mut OsState, expression: read CrustExpr) -> OsOperand {
+    var child: read CrustExpr = os_test_left(read expression);
+    var location: read CrustLoc = os_place_location(read expression);
+    domain OsLifetime {
+        edit OsLifetime {
+            var slot: OsSlots = os_resolve_place(mut check, mut state, read child);
+            if !os_scan_more(read slot) || os_forward_failed(read check) {
+                return os_no_operand();
+            }
+            var lender: OsLender = os_slot_lender(read slot);
+            var parent: OsPayload = os_slot_payload(read slot);
+            if os_scan_has_loan(read lender) && !os_has_payload(read parent) {
+                os_flow_error(mut check, read location, "cannot move out of a borrowed value");
+                return os_no_operand();
+            }
+            var value: OsOperand = os_read_place(
+                mut check,
+                read state,
+                read slot,
+                read location
+            );
+            if !os_test_has_value(read value) {
+                return os_no_operand();
+            }
+            var enclosing: OsSlots = os_enclosing(mut check, mut state, read slot, read child);
+            if os_forward_failed(read check) {
+                return os_no_operand();
+            }
+            if os_scan_more(read enclosing) {
+                return os_extract(
+                    mut check,
+                    mut state,
+                    read enclosing,
+                    read location,
+                    mut value
+                );
+            }
+            var held: OsHeld = os_operand_held(read value);
+            if !os_can_move(mut check, mut state, read slot, read held, read location) || !os_field_writable(
+                mut check,
+                read slot,
+                read location
+            ) || os_forward_failed(read check) {
+                return os_no_operand();
+            }
+            os_take_place(mut check, mut state, read slot, mut value);
+            return value;
+        }
+    }
+}
+fn os_can_move(
+    check: mut OsCheck,
+    state: mut OsState,
+    slots: read OsSlots,
+    value: read OsHeld,
+    location: read CrustLoc
+) -> bool access(edit, OsLifetime) {
+    if !os_scan_owns(read slots) && (
+        os_slot_kind(read slots) != CRUST_T_NAME || os_held_borrowed(read check, read value)
+    ) {
+        os_flow_error(mut check, read location, "move requires an owner place");
+        return false;
+    }
+    if !os_field_movable(mut check, read slots, read location) {
+        return false;
+    }
+    var object: OsPayload = os_slot_payload(read slots);
+    if os_has_payload(read object) {
+        var root: OsPayload = os_payload_root(read object);
+        if os_payload_aliased(read root) {
+            os_flow_error(
+                mut check,
+                read location,
+                "owner transfer requires an ownership origin, not a retained reference"
+            );
+            return false;
+        }
+        var lender: OsLender = os_slot_lender(read slots);
+        if !os_storage_allowed(
+            mut check,
+            read state,
+            read object,
+            read lender,
+            true,
+            read location
+        ) {
+            return false;
+        }
+    }
+    var payload: OsPayload = os_scan_payload(read value);
+    if !os_move_access(mut check, mut state, read slots, read location, read payload) {
+        return false;
+    }
+    if !os_scan_pointer(read value) && os_has_payload(read payload) && (
+        os_state_flags(read state, read payload) & OS_PINNED
+    ) != 0u32 {
+        os_flow_error(mut check, read location, "address-stable storage cannot move");
+        return false;
+    }
+    return true;
+}
+
+fn os_eval_array_make(check: mut OsCheck, state: mut OsState, expression: read CrustExpr) -> OsOperand {
+    if !os_array_valid(mut check, read expression) {
+        return os_no_operand();
+    }
+    var count: usize = 0usize;
+    while count < os_argument_count(read expression) && !os_forward_failed(read check) {
+        var item: read CrustExpr = os_argument_expr(read expression, count);
+        var value: OsOperand = os_evaluate(mut check, mut state, read item);
+        var location: read CrustLoc = os_place_location(read item);
+        if !os_test_has_value(read value) || !os_operand_plain(
+            mut check,
+            read value,
+            read location
+        ) || !os_element_valid(
+            mut check,
+            mut state,
+            read expression,
+            read value,
+            read location
+        ) {
+            return os_no_operand();
+        }
+        count = count + 1usize;
+    }
+    if !os_array_complete(read check, read expression, count) {
+        var location: read CrustLoc = os_place_location(read expression);
+        os_flow_error(
+            mut check,
+            read location,
+            "array construction must initialize every element"
+        );
+        return os_no_operand();
+    }
+    return os_array_result(mut check, mut state, read expression);
+}

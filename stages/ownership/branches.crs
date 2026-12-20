@@ -1,5 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
+fn os_forward_body(
+    check: mut OsCheck,
+    state: mut OsState,
+    node: read IrNode,
+    location: read CrustLoc
+) -> unit access(read, IrGraph) {
+    os_forward(mut check, mut state, read node);
+    if os_forward_failed(read check) || !os_continues(read node) {
+        return;
+    }
+    if os_requires_return(read check) {
+        os_flow_error(
+            mut check,
+            read location,
+            "non-unit function must return a value on every continuing path"
+        );
+        return;
+    }
+    os_finish_function(mut check, mut state, read location);
+}
+
 fn os_forward(check: mut OsCheck, state: mut OsState, node: read IrNode) -> unit access(
     read,
     IrGraph
@@ -39,7 +60,7 @@ fn os_forward_dispatch(
         os_loop_jump(mut check, mut state, read node);
         return;
     }
-    os_forward_nonbranch(mut check, mut state, read node);
+    os_forward_nonbranch(mut check, mut state, read node, kind);
 }
 
 fn os_forward_block(check: mut OsCheck, state: mut OsState, node: read IrNode) -> unit access(

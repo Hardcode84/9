@@ -7,13 +7,13 @@ opaque;
 
 // Forward operations require a present statement in the body under analysis.
 // The graph and the source tree stay live until the walk returns.
-fn os_statement(check: *OsCheck, state: *OsState, op: *IrOp) -> unit {
+fn os_check_body(check: *OsCheck, state: *OsState, op: *IrOp, location: *CrustLoc) -> unit {
     domain IrGraph {
         read IrGraph {
             var node: IrNode = make IrNode {
                 op: op
             };
-            os_forward(mut(*check), mut(*state), read node);
+            os_forward_body(mut(*check), mut(*state), read node, read(*location));
         }
     }
 }
@@ -63,34 +63,45 @@ fn os_node_kind(check: read OsCheck, node: read IrNode) -> u32 access(read, IrGr
 fn os_continues(node: read IrNode) -> bool access(read, IrGraph) {
     return rs_falls(node.op);
 }
-fn os_forward_nonbranch(check: mut OsCheck, state: mut OsState, node: read IrNode) -> unit access(
-    read,
-    IrGraph
-) {
-    os_nonbranch(&check, &state, node.op);
+
+record OsAuthority {
+    rule: *OsAccess;
 }
-fn os_open_block(check: mut OsCheck, state: mut OsState, node: read IrNode) -> unit access(
-    read,
-    IrGraph
-) {
+opaque;
+fn os_open_scope(check: mut OsCheck, state: mut OsState) -> unit {
     os_scope(&check, &state);
-    if os_failed(&check) {
-        return;
+}
+fn os_authority(check: read OsCheck, node: read IrNode) -> OsAuthority access(read, IrGraph) {
+    return make OsAuthority {
+        rule: crust_map_get(&check.stage -> blocks, rs_source(node.op) as usize) as *OsAccess
+    };
+}
+fn os_has_rule(rule: read OsAuthority) -> bool {
+    return rule.rule != null(*OsAccess);
+}
+fn os_fresh_domain(rule: read OsAuthority) -> bool {
+    return rule.rule -> fresh;
+}
+fn os_known_domain(check: read OsCheck, rule: read OsAuthority) -> bool {
+    return crust_map_get(&check.stage -> domains, rule.rule -> domain as usize) != null(*u8);
+}
+fn os_same_domain(state: read OsState, rule: read OsAuthority) -> bool {
+    return state.domain == rule.rule -> domain;
+}
+fn os_rule_effect(rule: read OsAuthority) -> u32 {
+    return rule.rule -> effect;
+}
+fn os_enter_rule(state: mut OsState, rule: read OsAuthority) -> unit {
+    if rule.rule -> fresh {
+        state.domain = rule.rule -> domain;
+        state.brand = state.scope;
+    } else {
+        state.scope -> access = true;
     }
-    var statement: *CrustStmt = rs_source(node.op);
-    var access: *OsAccess = crust_map_get(&check.stage -> blocks, statement as usize) as *OsAccess;
-    if access != null(*OsAccess) {
-        os_access_scope(&check, &state, access, &statement -> loc);
-    }
+    state.effect = rule.rule -> effect;
 }
 fn os_verify_exit(check: mut OsCheck, node: read IrNode) -> unit access(read, IrGraph) {
     rs_check_exit(check.stage -> resources, node.op);
-}
-fn os_close_block(check: mut OsCheck, state: mut OsState, node: read IrNode) -> unit access(
-    read,
-    IrGraph
-) {
-    os_scope_end(&check, &state, &rs_source(node.op) -> loc);
 }
 fn os_node_expression(node: read IrNode) -> read CrustExpr access(read, IrGraph) from node {
     return read(*rs_source(node.op) -> expr);
@@ -103,4 +114,119 @@ fn os_merge_arms(
     node: read IrNode
 ) -> unit access(read, IrGraph) {
     os_join(&check, &target, &left, &right, &rs_source(node.op) -> loc);
+}
+
+fn os_node_value(node: read IrNode) -> read CrustExpr access(read, IrGraph) from node {
+    return read(*rs_source(node.op) -> value);
+}
+fn os_has_expression(node: read IrNode) -> bool access(read, IrGraph) {
+    return rs_source(node.op) -> expr != null(*CrustExpr);
+}
+fn os_local_valid(check: mut OsCheck, state: mut OsState, node: read IrNode) -> bool access(
+    read,
+    IrGraph
+) {
+    var statement: *CrustStmt = rs_source(node.op);
+    return os_abstract_local(&check, &state, statement -> name, &statement -> loc) && (
+        !os_abstract_active(&check) || os_abstract_type(
+            &check,
+            statement -> syntax_type,
+            false
+        )
+    );
+}
+fn os_local_empty(node: read IrNode) -> bool access(read, IrGraph) {
+    return rs_source(node.op) -> uninitialized;
+}
+fn os_bind_empty(check: mut OsCheck, state: mut OsState, node: read IrNode) -> unit access(
+    read,
+    IrGraph
+) {
+    os_bind_uninitialized(&check, &state, rs_source(node.op));
+}
+fn os_bind_operand(
+    check: mut OsCheck,
+    state: mut OsState,
+    node: read IrNode,
+    operand: read OsOperand
+) -> unit access(read, IrGraph) {
+    var statement: *CrustStmt = rs_source(node.op);
+    os_bind(
+        &check,
+        &state,
+        statement -> name,
+        statement -> syntax_type,
+        operand.value,
+        &statement -> loc
+    );
+}
+fn os_assignable(
+    check: mut OsCheck,
+    state: mut OsState,
+    slots: read OsSlots,
+    expression: read CrustExpr
+) -> bool access(edit, OsLifetime) {
+    return os_assignment_target(&check, &state, os_scan_slot(read slots), &expression);
+}
+fn os_has_scope(state: read OsState) -> bool {
+    return state.scope != null(*OsScope);
+}
+fn os_exit_contract(check: mut OsCheck, state: mut OsState, location: read CrustLoc) -> unit {
+    os_contract_end(&check, &state, &location);
+}
+fn os_empty_result(check: mut OsCheck, location: read CrustLoc) -> unit {
+    os_abstract_empty_return(&check, &location);
+}
+fn os_same_result(check: mut OsCheck, operand: read OsOperand, location: read CrustLoc) -> bool {
+    return os_abstract_same(
+        &check,
+        check.function -> declaration -> syntax_type,
+        operand.value -> syntax,
+        &location
+    );
+}
+fn os_transfer_result(
+    check: mut OsCheck,
+    state: mut OsState,
+    operand: read OsOperand,
+    location: read CrustLoc
+) -> bool {
+    return os_transferable(&check, &state, operand.value, &location) && os_brand_return(
+        &check,
+        &state,
+        operand.value,
+        &location
+    );
+}
+fn os_operand_scoped(check: read OsCheck, operand: read OsOperand) -> bool {
+    return os_scoped(&check, operand.value -> syntax);
+}
+fn os_function_effect(check: read OsCheck) -> u32 {
+    return check.function -> effect;
+}
+fn os_operand_view(check: mut OsCheck, operand: read OsOperand) -> bool {
+    return os_view_mode(&check, operand.value -> syntax) >= rs_kind(
+        check.stage -> resources,
+        RS_READ
+    );
+}
+fn os_return_record(
+    check: mut OsCheck,
+    state: mut OsState,
+    operand: read OsOperand,
+    location: read CrustLoc
+) -> unit {
+    os_return_view_record(&check, &state, operand.value -> object, &location);
+}
+fn os_return_loan(
+    check: mut OsCheck,
+    state: mut OsState,
+    operand: read OsOperand,
+    location: read CrustLoc
+) -> unit {
+    os_return_view(&check, &state, operand.value, &location);
+}
+
+fn os_requires_return(check: read OsCheck) -> bool {
+    return os_abstract_active(&check) && check.function -> declaration -> syntax_type -> kind != CRUST_T_UNIT;
 }

@@ -53,12 +53,6 @@ fn os_state_has(state: read OsState, payload: read OsPayload) -> bool access(rea
 fn os_state_flags(state: read OsState, payload: read OsPayload) -> u32 access(read, OsLifetime) {
     return os_flags(&state, os_scan_object(read payload));
 }
-fn os_state_initialized(check: mut OsCheck, state: read OsState, payload: read OsPayload) -> bool access(
-    read,
-    OsLifetime
-) {
-    return os_initialized(&check, &state, payload.object);
-}
 fn os_same_fields(left: read OsState, right: read OsState, payload: read OsPayload) -> bool access(
     read,
     OsLifetime

@@ -157,29 +157,6 @@ fn os_check_published(
 ) -> unit access(edit, OsLifetime) {
     os_publish_value(&check, &state, os_scan_object(read object), &location);
 }
-fn os_can_move(
-    check: mut OsCheck,
-    state: mut OsState,
-    slots: read OsSlots,
-    held: read OsHeld,
-    location: read CrustLoc
-) -> bool access(edit, OsLifetime) {
-    return os_move_allowed(
-        &check,
-        &state,
-        os_scan_slot(read slots),
-        os_scan_value(read held),
-        &location
-    );
-}
-fn os_expire_payload(
-    check: mut OsCheck,
-    state: mut OsState,
-    object: read OsPayload,
-    location: read CrustLoc
-) -> unit access(edit, OsLifetime) {
-    os_expire_owned(&check, &state, os_scan_object(read object), &location);
-}
 fn os_abstract_payload(check: mut OsCheck, state: mut OsState, object: read OsPayload) -> unit access(
     edit,
     OsLifetime

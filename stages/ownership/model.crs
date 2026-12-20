@@ -29,11 +29,15 @@ record OsStage {
     read_reference: fn(*CrustReader, *u8, u32) -> *CrustName;
 }
 
-record OsField {
-    name: *CrustName;
-    record_name: *CrustName;
+record OsFieldBinding {
     field: *CrustField;
     invalid: *CrustExpr;
+}
+
+record OsField {
+    binding: OsFieldBinding;
+    name: *CrustName;
+    record_name: *CrustName;
     next: *OsField;
     storage: bool;
 }
@@ -59,10 +63,10 @@ record OsRecord {
 }
 
 record OsNative {
+    binding: OsFieldBinding;
     parameter: *CrustName;
     schema: *CrustName;
     field: *CrustName;
-    owner: *OsField;
     next: *OsNative;
     mode: u32;
 }
@@ -150,7 +154,7 @@ record OsValue {
     object: *OsObject;
     place: *OsSlot;
     allocation_type: *CrustTypeSyntax;
-    native: *OsField;
+    native: *OsFieldBinding;
     borrow_scope: *OsScope;
     loan: *OsLoan;
     presence: u32;

@@ -168,7 +168,15 @@ The destructor checks the invalid value before it consumes the handle. This
 example traps if closing fails. That is the wrapper's explicit error policy.
 The native close contract consumes the handle even if it reports an error.
 
-A native operation can borrow a handle and acquire another in the same call:
+If the wrapper must always contain a valid handle, use `owns(fd)`.
+Put the failure value on the acquisition with
+`foreign(acquire File.fd invalid -1i32)`. Check the result before you
+construct the wrapper. The destructor can then consume the handle directly.
+The [owned result example](../examples/owned-result/README.md) returns a
+file on success and an error code on failure.
+
+For the wrapper that permits an empty field, a native operation can borrow
+a handle and acquire another in the same call.
 
 ```crust
 extern fn duplicate(fd: i32) -> i32

@@ -412,7 +412,7 @@ fn os_refine_values(
     right: *OsValue,
     equal: bool
 ) -> unit {
-    if (*left).native != null(*OsField) || (*right).native != null(*OsField) {
+    if (*left).native != null(*OsFieldBinding) || (*right).native != null(*OsFieldBinding) {
         return;
     }
     if!(*left).pointer ||!(*right).pointer || (*left).object == null(*OsObject) {
@@ -439,9 +439,9 @@ fn os_binary_access(
     if !os_abstract_binary(check, expression, left, right) {
         return;
     }
-    if ((*left).native != null(*OsField) || (*right).native != null(*OsField)) && (*expression).op != CRUST_OP_EQ && (
-        *expression
-    ).op != CRUST_OP_NE {
+    if (
+        (*left).native != null(*OsFieldBinding) || (*right).native != null(*OsFieldBinding)
+    ) && (*expression).op != CRUST_OP_EQ && (*expression).op != CRUST_OP_NE {
         os_error(
             check,
             &(*expression).loc,

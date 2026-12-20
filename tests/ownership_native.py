@@ -194,6 +194,180 @@ def rejects(provider):
     return cases
 
 
+REQUIRED = """
+resource File { handle:i32; } owns(handle) drop finish;
+extern fn acquire(fd:i32)->i32 foreign(acquire File.handle invalid -1i32)="dup";
+extern fn clone(fd:i32)->i32 foreign(read fd:File.handle, acquire File.handle invalid -1i32)="dup";
+extern fn query(fd:i32)->i32 foreign(read fd:File.handle)="isatty";
+extern fn release(fd:i32)->i32 foreign(move fd:File.handle)="close";
+extern fn emit(c:i32)->i32 foreign(scalar)="putchar";
+fn finish(f:mut File)->unit {if release(move f.handle)!=0i32 {trap;}emit(70i32);}
+fn open()->File {
+    var fd:i32=acquire(1i32);
+    if -1i32==fd {trap;}
+    return make File{handle:move fd};
+}
+fn refresh(f:mut File)->unit {
+    var fd:i32=clone(f.handle);
+    if fd==-1i32 {return;}
+    if release(move f.handle)!=0i32 {trap;}
+    f.handle=move fd;
+}
+resource Stream { handle:*u8; } owns(handle) drop destroy;
+extern fn create()->*u8 foreign(acquire Stream.handle invalid null(*u8))="tmpfile";
+extern fn close(p:*u8)->i32 foreign(move p:Stream.handle)="fclose";
+fn destroy(s:mut Stream)->unit {if close(move s.handle)!=0i32 {trap;}emit(83i32);}
+"""
+
+REQUIRED_CLIENT = """
+fn main(argc:i32,argv:**u8)->i32 {
+    var bad:i32=acquire(-1i32);
+    if bad!=-1i32 {trap;}
+    var file:File=open();
+    var i:i32=0i32;
+    while i<2i32 {refresh(mut file);query(file.handle);i=i+1i32;}
+    query(file.handle);
+    var raw:*u8=create();
+    if raw==null(*u8) {return 1i32;}
+    var stream:Stream=make Stream{handle:move raw};
+    var fd:i32=clone(file.handle);
+    var moved:i32=move fd;
+    if moved==-1i32 {return 2i32;}
+    var copy:File=make File{handle:move moved};
+    query(copy.handle);
+    return 0i32;
+}
+"""
+
+
+def required_rejections():
+    proof = "owned field requires a successful acquisition check"
+    raw = "var fd:i32=acquire(1i32);"
+    store = "var f:File=make File{handle:move fd};"
+    other = 'extern fn other()->i32 foreign(acquire File.handle invalid 0i32)="other";'
+    cases = {
+        "unchecked-store": (raw + store, proof),
+        "direct-store": ("var f:File=make File{handle:acquire(1i32)};", proof),
+        "failed-store": (raw + "if fd!=-1i32 {trap;}" + store, proof),
+        "wrong-test": (raw + "if fd==0i32 {trap;}" + store, proof),
+        "lost-proof": (raw + "if fd!=-1i32 {query(fd);}" + store, proof),
+        "replace-unchecked": (
+            "var f:File=open();release(move f.handle);" + raw + "f.handle=move fd;",
+            proof,
+        ),
+        "empty-stream": (
+            "var p:*u8=create();if p!=null(*u8) {trap;}var s:Stream=make Stream{handle:move p};",
+            proof,
+        ),
+        "raw-query": (raw + "query(fd);", "successful acquisition"),
+        "raw-release": (raw + "release(move fd);", "successful acquisition"),
+        "raw-leak": (raw, "before its scope ends"),
+    }
+    result = {
+        name: (REQUIRED + "fn bad()->unit {" + text + "}", msg)
+        for name, (text, msg) in cases.items()
+    }
+    for name, literal in (
+        ("range", "2147483648i32"),
+        ("sign", "-1u32"),
+        ("type", "0i64"),
+        ("computed", "1i32+2i32"),
+        ("pointer", "null(*u8)"),
+    ):
+        result["acquire-" + name] = (
+            REQUIRED.replace("invalid -1i32", "invalid " + literal, 1),
+            "representable integer",
+        )
+    result["wrong-null"] = (REQUIRED.replace("null(*u8)", "null(*i32)"), "field type")
+    result["misplaced-invalid"] = (
+        REQUIRED.replace("move fd:File.handle", "move fd:File.handle invalid -1i32"),
+        "invalid requires an acquisition",
+    )
+    result["two-invalid"] = (
+        REQUIRED.replace("owns(handle)", "owns(handle=-1i32)", 1),
+        "already declares",
+    )
+    result["mixed-acquisitions"] = (
+        REQUIRED
+        + other
+        + "fn bad(flag:bool)->unit {var fd:i32=acquire(1i32);if flag {if fd!=-1i32 {release(move fd);}fd=other();}if fd==-1i32{return;}"
+        + store
+        + "}",
+        "acquisition failure value",
+    )
+    result["unchecked-loop-replacement"] = (
+        REQUIRED
+        + "fn bad(flag:bool)->unit {var f:File=open();while flag {release(move f.handle);"
+        + raw
+        + "f.handle=move fd;}}",
+        proof,
+    )
+    return result
+
+
+def required_handles(build, directory, environment, sanitize):
+    source = directory / "required.crs"
+    source.write_text(REQUIRED + REQUIRED_CLIENT)
+    native(build, directory, source, b"FSF", sanitize, environment)
+    alternatives = directory / "alternatives.crs"
+    alternatives.write_text(
+        REQUIRED
+        + """
+extern fn other()->i32 foreign(acquire File.handle invalid 0i32)="other";
+fn choose(flag:bool)->unit {
+    var f:File=open();
+    if flag {
+        var fd:i32=other();
+        if fd==0i32 {return;}
+        release(move f.handle);
+        f.handle=move fd;
+    }
+    query(f.handle);
+}
+fn equivalent(flag:bool)->unit {
+    var f:File=open();
+    var fd:i32=acquire(1i32);
+    if flag {
+        if fd!=-1i32 {release(move fd);}
+        fd=clone(f.handle);
+    }
+    if fd==-1i32 {return;}
+    var copy:File=make File{handle:move fd};
+}
+"""
+    )
+    import_command(
+        [build / "crust-ownership-test", "--library", "--check", alternatives], env=environment
+    )
+    opaque = directory / "opaque-provider.crs"
+    opaque.write_text(REQUIRED.replace("owns(handle)", "opaque owns(handle)", 1))
+    consumer = directory / "opaque-client.crs"
+    consumer.write_text(
+        "fn use()->unit {var raw:i32=acquire(1i32);if raw!=-1i32 {release(move raw);}}"
+    )
+    check = [build / "crust-ownership-test", "trusted", opaque, "--library", "--check", consumer]
+    import_command(check, env=environment)
+    consumer.write_text("fn use()->unit {var raw:i32=acquire(1i32);release(move raw);}")
+    invalid = import_command(check, env=environment, success=False)
+    assert "successful acquisition" in invalid.stderr, invalid.stderr
+    source.write_text(REQUIRED)
+    driver = build / "crust-ownership-import-test"
+    cache = directory / "required-cache"
+    cache.mkdir()
+    result = import_command([driver, "publish", cache, source], env=environment)
+    artifact, digest = result.stdout.splitlines()
+    source.unlink()
+    client = directory / "required-client.crs"
+    output = directory / "required-import"
+    client.write_text(REQUIRED_CLIENT)
+    args = import_arguments(driver, cache, (Path(artifact), digest), client, output)
+    import_command(args, env=environment)
+    assert command([output]).stdout == b"FSF"
+    client.write_text(REQUIRED_CLIENT.replace("if moved==-1i32 {return 2i32;}", ""))
+    rejected_client = import_command(args, env=environment, success=False)
+    assert "successful acquisition" in rejected_client.stderr, rejected_client.stderr
+
+
 def native(build, directory, source, output, sanitize, environment):
     generated, symbols = source.with_suffix(".c"), source.with_suffix(".rsp")
     import_command(
@@ -274,7 +448,9 @@ def run(build, directory, sanitize):
     )
     native(build, directory, embedded, b"F", sanitize, environment)
     scalar_contracts(build, directory, environment)
+    required_handles(build, directory, environment, sanitize)
     cases = rejects(provider)
+    cases.update(required_rejections())
     rejected(build / "crust-ownership-test", directory, cases)
     print(f"native resources: O0/O2, erasure, bodyless import, no solver, {len(cases)} rejections")
 

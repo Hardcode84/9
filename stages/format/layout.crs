@@ -50,6 +50,13 @@ fn fm_prefix(layout: *FmLayout, index: usize) -> bool {
     if kind != 42u32 && kind != 38u32 && kind != 45u32 && kind != 43u32 {
         return false;
     }
+    if kind == 45u32 && index >= layout -> first + 3usize && fm_word(
+        layout,
+        index - 1usize,
+        "invalid"
+    ) && fm_kind(layout, index - 2usize) == RR_NAME && fm_kind(layout, index - 3usize) == 46u32 {
+        return true;
+    }
     return layout -> previous == layout -> end || !fm_value_end(layout, layout -> previous);
 }
 fn fm_join_hazard(layout: *FmLayout, index: usize) -> bool {

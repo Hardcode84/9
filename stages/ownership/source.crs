@@ -10,6 +10,33 @@ fn os_source_fields(query: *CsQuery, text: *CsText, fields: *OsField) -> unit {
     cs_number((*query).context, text, 0u64);
 }
 
+fn os_source_invalid(query: *CsQuery, text: *CsText, invalid: *CrustExpr) -> unit {
+    var context: *CrustContext = (*query).context;
+    if invalid == null(*CrustExpr) {
+        cs_number(context, text, 0u64);
+        return;
+    }
+    invalid = rs_ungroup(invalid);
+    var negative: bool = (*invalid).kind == CRUST_E_UNARY && (*invalid).op == CRUST_OP_NEG;
+    if negative {
+        invalid = rs_ungroup((*invalid).left);
+    }
+    if !negative && (*invalid).kind == CRUST_E_NULL {
+        cs_number(context, text, 1u64);
+        (*query).type_key(query, (*invalid).syntax_type, text, 0usize);
+    } else if (*invalid).kind == CRUST_E_INTEGER {
+        cs_number(context, text, 2u64 + negative as u64);
+        cs_number(context, text, (*invalid).literal_type as u64);
+        cs_number(context, text, (*invalid).integer);
+    } else {
+        cs_error(
+            context,
+            &(*invalid).loc,
+            "invalid acquisition value requires an integer or null literal"
+        );
+    }
+}
+
 fn os_source_native(
     query: *CsQuery,
     text: *CsText,
@@ -34,6 +61,9 @@ fn os_source_native(
         );
         cs_name((*query).context, text, (*effect).schema);
         cs_name((*query).context, text, (*effect).field);
+        if (*effect).mode == OS_ACQUIRE {
+            os_source_invalid(query, text, (*effect).binding.invalid);
+        }
         effect = (*effect).next;
     }
     cs_number((*query).context, text, 0u64);

@@ -32,6 +32,7 @@ def rejections():
     yield "initializes-contract", common + "fn init(p:mut Plain)->unit initializes(p);fn init(p:mut Plain)->unit{}" + main + "return 0i32;}", "different contracts"
     yield "modifies-contract", common + "domain D(Plain);fn edit(p:mut Plain)->unit access(edit,D) modifies(Plain.value);fn edit(p:mut Plain)->unit access(edit,D) modifies(){}" + main + "return 0i32;}", "different contracts"
     yield "native-contract", common + 'extern fn consume(v:isize)->unit foreign(scalar)="consume";extern fn consume(v:isize)->unit foreign(move v:Handle.id)="consume";' + main + "return 0i32;}", "different contracts"
+    yield "acquisition-contract", common + 'extern fn get()->i32 foreign(acquire Handle.id invalid -1i32)="get";extern fn get()->i32 foreign(acquire Handle.id invalid 0i32)="get";' + main + "return 0i32;}", "different contracts"
 
 
 def main():
@@ -72,7 +73,7 @@ def main():
             result = run([compiler, source, generated, symbols], expected=1)
             assert diagnostic.encode() in result.stderr, (name, result.stderr)
             assert not generated.exists(), name
-    print("Composition: 4 sanitized runtime cases and 9 rejections passed")
+    print("Composition: 4 sanitized runtime cases and 10 rejections passed")
 
 
 if __name__ == "__main__":

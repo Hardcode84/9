@@ -22,6 +22,7 @@ fn os_validate_record(check: *OsCheck, global: *RsGlobal) -> unit {
         );
         return;
     }
+    os_validate_owners(check, global, contract);
     if (*contract).opaque {
         os_validate_opaque(check, global, contract);
         return;
@@ -43,7 +44,6 @@ fn os_validate_record(check: *OsCheck, global: *RsGlobal) -> unit {
         return;
     }
     os_validate_view_record(check, global, contract);
-    os_validate_names(check, global, (*contract).owns);
     var field: *CrustField = (*declaration).fields;
     while field != null(*CrustField) && !os_failed(check) {
         os_validate_field(check, contract, field);
@@ -51,9 +51,14 @@ fn os_validate_record(check: *OsCheck, global: *RsGlobal) -> unit {
     }
 }
 
-fn os_validate_names(check: *OsCheck, global: *RsGlobal, fields: *OsField) -> unit {
-    while fields != null(*OsField) && !os_failed(check) {
-        if crust_map_get(&(*global).fields, (*fields).name as usize) == null(*u8) {
+fn os_validate_owners(check: *OsCheck, global: *RsGlobal, contract: *OsRecord) -> unit {
+    var owner: *OsField = (*contract).owns;
+    while owner != null(*OsField) && !os_failed(check) {
+        var field: *CrustField = crust_map_get(
+            &(*global).fields,
+            (*owner).name as usize
+        ) as *CrustField;
+        if field == null(*CrustField) {
             os_error(
                 check,
                 &(*(*global).source).loc,
@@ -61,14 +66,14 @@ fn os_validate_names(check: *OsCheck, global: *RsGlobal, fields: *OsField) -> un
             );
             return;
         }
-        fields = (*fields).next;
+        (*owner).binding.field = field;
+        os_validate_owner(check, contract, owner);
+        owner = (*owner).next;
     }
 }
 
 fn os_validate_field(check: *OsCheck, contract: *OsRecord, field: *CrustField) -> unit {
-    var owner: *OsField = os_field((*contract).owns, (*field).name);
-    if owner != null(*OsField) {
-        os_validate_owner(check, contract, field);
+    if os_field((*contract).owns, (*field).name) != null(*OsField) {
         return;
     }
     if os_borrowed(check, (*field).syntax_type) {
@@ -92,10 +97,9 @@ fn os_validate_field(check: *OsCheck, contract: *OsRecord, field: *CrustField) -
     }
 }
 
-fn os_validate_owner(check: *OsCheck, contract: *OsRecord, field: *CrustField) -> unit {
+fn os_validate_owner(check: *OsCheck, contract: *OsRecord, owner: *OsField) -> unit {
+    var field: *CrustField = (*owner).binding.field;
     var syntax: *CrustTypeSyntax = (*field).syntax_type;
-    var owner: *OsField = os_field((*contract).owns, (*field).name);
-    (*owner).field = field;
     if!(*owner).storage {
         if (*syntax).kind == CRUST_T_UNIT || (*syntax).kind > CRUST_T_POINTER {
             os_error(
@@ -105,7 +109,12 @@ fn os_validate_owner(check: *OsCheck, contract: *OsRecord, field: *CrustField) -
             );
             return;
         }
-        os_validate_sentinel(check, owner, syntax, &(*field).loc);
+        os_validate_sentinel(
+            check,
+            (*owner).binding.invalid,
+            syntax,
+            &(*field).loc
+        );
         return;
     }
     if (*syntax).kind != CRUST_T_POINTER {

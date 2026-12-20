@@ -14,7 +14,7 @@ fn os_unused(check: *OsCheck, state: *OsState, value: *OsValue, location: *Crust
     if value == null(*OsValue) ||!(*value).owner || os_failed(check) {
         return;
     }
-    if (*value).native != null(*OsField) {
+    if (*value).native != null(*OsFieldBinding) {
         os_error(check, location, "unused resource must be consumed or assigned an owner");
         return;
     }
@@ -51,7 +51,7 @@ fn os_bind(
         return slot;
     }
     if value != null(*OsValue) && (*value).owner && (
-        (*value).pointer || (*value).native != null(*OsField)
+        (*value).pointer || (*value).native != null(*OsFieldBinding)
     ) {
         (*slot).owns = true;
     }
@@ -128,7 +128,7 @@ fn os_end_local(
         os_loan_end(check, state, value);
         return;
     }
-    if (*value).native != null(*OsField) {
+    if (*value).native != null(*OsFieldBinding) {
         if (*value).presence != OS_ABSENT {
             os_error(
                 check,
@@ -243,11 +243,11 @@ fn os_destructor_end(
     var slot: *OsSlot = os_fields(state, object);
     while slot != null(*OsSlot) && !os_failed(check) {
         var value: *OsValue = os_bound(state, slot);
-        if value != null(*OsValue) && (*value).native != null(*OsField) && (*value).presence == OS_ABSENT {
+        if value != null(*OsValue) && (*value).native != null(*OsFieldBinding) && (*value).presence == OS_ABSENT {
             value = null(*OsValue);
         }
         if (*slot).owns && value != null(*OsValue) && (
-            (*(*slot).syntax).kind == CRUST_T_POINTER || (*value).native != null(*OsField)
+            (*(*slot).syntax).kind == CRUST_T_POINTER || (*value).native != null(*OsFieldBinding)
         ) {
             os_error(check, location, "destructor must consume each owned field");
             return;

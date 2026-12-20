@@ -541,7 +541,9 @@ fn os_mutable_field(
         }
         return;
     }
-    if (*slot).owns && ((*value).pointer || (*value).native != null(*OsField)) {
+    if (*slot).owns && (
+        (*value).pointer || (*value).native != null(*OsFieldBinding)
+    ) {
         if!(*contract).has_modifies || os_writes(contract, (*slot).field) {
             os_mutable_owner(check, state, slot, value);
         }

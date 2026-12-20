@@ -90,7 +90,11 @@ fn og_clone_fields(clone: *GsClone, source: *OsField) -> *OsField {
             (*source).record_name,
             CRUST_D_RECORD
         );
-        (*field).invalid = gs_clone_expression(clone, (*source).invalid, 0u32);
+        (*field).binding.invalid = gs_clone_expression(
+            clone,
+            (*source).binding.invalid,
+            0u32
+        );
         (*field).storage = (*source).storage;
         *tail = field;
         tail = &(*field).next;
@@ -114,6 +118,11 @@ fn og_clone_native(clone: *GsClone, source: *OsNative) -> *OsNative {
         (*effect).parameter = gs_name((*clone).context, (*source).parameter);
         (*effect).schema = og_clone_reference(clone, (*source).schema, CRUST_D_RECORD);
         (*effect).field = gs_name((*clone).context, (*source).field);
+        (*effect).binding.invalid = gs_clone_expression(
+            clone,
+            (*source).binding.invalid,
+            0u32
+        );
         (*effect).mode = (*source).mode;
         if (*source).mode != OS_ACQUIRE {
             (*effect).mode = og_clone_kind(clone, (*source).mode);

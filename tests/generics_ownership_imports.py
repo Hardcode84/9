@@ -130,6 +130,25 @@ def check_checked_library(suite, driver, sanitize):
     return args, receipt
 
 
+def check_native_acquisition(suite, driver, sanitize):
+    from ownership_native import REQUIRED, REQUIRED_CLIENT
+
+    provider = suite.write("native/provider.crs", REQUIRED + HELPERS)
+    cache, receipt = publish(suite, driver, "native", [provider])
+    provider.unlink()
+    program = REQUIRED_CLIENT.replace(
+        "query(copy.handle);",
+        "var forwarded:File=transfer!(File)(move copy);query(forwarded.handle);",
+    )
+    client = suite.write("native/client.crs", program)
+    compile_client(suite, driver, "native/valid", cache, receipt, [client], b"FSF", sanitize)
+    client.write_text(program.replace("if raw==null(*u8) {return 1i32;}", ""))
+    result = suite.command(
+        import_args(suite, driver, "native/unchecked", cache, receipt, [client]), expected=1
+    )
+    assert b"successful acquisition" in result.stderr, result.stderr
+
+
 def check_transfer_contracts(suite, driver):
     from ownership_transfers import PROVIDER, VALID
 
@@ -281,6 +300,7 @@ def main():
     suite.work.mkdir(exist_ok=True)
     driver = build_driver(suite)
     args, receipt = check_checked_library(suite, driver, arguments.sanitize)
+    check_native_acquisition(suite, driver, arguments.sanitize)
     check_transfer_contracts(suite, driver)
     check_trusted_container(suite, driver, arguments.sanitize)
     check_ranged_provider(suite, driver, arguments.sanitize)

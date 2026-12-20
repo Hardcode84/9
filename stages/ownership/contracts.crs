@@ -77,7 +77,7 @@ fn os_resolve_field(
 fn os_resolve_modifies(check: *OsCheck, contract: *OsFunction) -> unit {
     var item: *OsField = (*contract).modifies;
     while item != null(*OsField) && !os_failed(check) {
-        (*item).field = os_resolve_field(
+        (*item).binding.field = os_resolve_field(
             check,
             (*item).record_name,
             (*item).name,
@@ -107,7 +107,7 @@ fn os_resolve_modifies(check: *OsCheck, contract: *OsFunction) -> unit {
 fn os_writes(contract: *OsFunction, field: *CrustField) -> bool {
     var item: *OsField = (*contract).modifies;
     while item != null(*OsField) {
-        if (*item).field == field {
+        if (*item).binding.field == field {
             return true;
         }
         item = (*item).next;

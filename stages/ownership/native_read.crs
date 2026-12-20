@@ -19,7 +19,7 @@ fn os_read_owners(reader: *CrustReader, fields: **OsField) -> unit {
         } else {
             if (*reader).token.kind == 61u32 {
                 rr_next(reader);
-                (*field).invalid = rr_expression(reader);
+                (*field).binding.invalid = rr_expression(reader);
             }
         }
         if (*reader).token.kind != 44u32 {
@@ -67,6 +67,18 @@ fn os_read_native(reader: *CrustReader, stage: *OsStage, function: *OsFunction) 
         (*effect).schema = os_read_reference(reader, stage, CRUST_D_RECORD);
         rr_expect(reader, 46u32, "expected '.' before owned field name");
         (*effect).field = rr_name(reader);
+        if rr_is_name(reader, "invalid") {
+            if (*effect).mode != OS_ACQUIRE {
+                rr_error(
+                    reader,
+                    (*reader).token.offset,
+                    "invalid requires an acquisition effect"
+                );
+                return;
+            }
+            rr_next(reader);
+            (*effect).binding.invalid = rr_expression(reader);
+        }
         (*effect).next = (*function).native;
         (*function).native = effect;
         if (*reader).token.kind != 44u32 {
@@ -100,10 +112,11 @@ fn os_native_resolve(check: *OsCheck, contract: *OsFunction, effect: *OsNative) 
             (*global).source as usize
         ) as *OsRecord;
     }
+    var owner: *OsField = null(*OsField);
     if schema != null(*OsRecord) {
-        (*effect).owner = os_field((*schema).owns, (*effect).field);
+        owner = os_field((*schema).owns, (*effect).field);
     }
-    if (*effect).owner == null(*OsField) || (*(*effect).owner).storage {
+    if owner == null(*OsField) || (*owner).storage {
         os_error(
             check,
             &(*(*contract).declaration).loc,
@@ -111,7 +124,8 @@ fn os_native_resolve(check: *OsCheck, contract: *OsFunction, effect: *OsNative) 
         );
         return;
     }
-    var field: *CrustField = (*(*effect).owner).field;
+    var field: *CrustField = (*owner).binding.field;
+    (*effect).binding.field = field;
     var syntax: *CrustTypeSyntax = (*(*contract).declaration).syntax_type;
     if (*effect).mode != OS_ACQUIRE {
         var parameter: *CrustParam = (*(*contract).declaration).params;
@@ -134,6 +148,21 @@ fn os_native_resolve(check: *OsCheck, contract: *OsFunction, effect: *OsNative) 
             &(*(*contract).declaration).loc,
             "native effect must preserve the owned field representation"
         );
+        return;
+    }
+    if (*effect).mode == OS_ACQUIRE {
+        var invalid: *CrustExpr = (*effect).binding.invalid;
+        if invalid == null(*CrustExpr) {
+            (*effect).binding.invalid = (*owner).binding.invalid;
+        } else if (*owner).binding.invalid != null(*CrustExpr) {
+            os_error(
+                check,
+                &(*invalid).loc,
+                "owned field already declares an invalid value"
+            );
+        } else {
+            os_validate_sentinel(check, invalid, syntax, &(*invalid).loc);
+        }
     }
 }
 

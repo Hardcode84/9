@@ -212,7 +212,7 @@ fn os_field_value(check: *OsCheck, state: *OsState, slot: *OsSlot) -> *OsValue {
     }
     var owner: *OsField = os_owned_field(slot);
     if owner != null(*OsField) &&!(*owner).storage {
-        return os_native_value(check, owner);
+        return os_native_value(check, &(*owner).binding);
     }
     var target: *OsObject = null(*OsObject);
     if (*syntax).kind == CRUST_T_POINTER && (*slot).owns {

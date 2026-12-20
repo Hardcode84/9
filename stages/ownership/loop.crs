@@ -249,7 +249,7 @@ fn os_loop_fixed_value(
         );
         return;
     }
-    if (*before).native != (*after).native || (*before).object != (*after).object || (*before).loan != (
+    if !os_native_compatible(before, after) || (*before).object != (*after).object || (*before).loan != (
         *after
     ).loan || (*before).borrow_scope != (*after).borrow_scope {
         os_error(

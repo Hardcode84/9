@@ -3,19 +3,18 @@
 resource File {
     handle: i32;
 }
-owns(handle = -1i32) drop file_drop;
-extern fn acquire_fd(fd: i32) -> i32 foreign(acquire File.handle) = "dup";
+owns(handle) drop file_drop;
+extern fn acquire_fd(fd: i32) -> i32 foreign(acquire File.handle invalid -1i32) = "dup";
 extern fn close_fd(fd: i32) -> i32 foreign(move fd: File.handle) = "close";
+extern fn query_fd(fd: i32) -> i32 foreign(read fd: File.handle) = "isatty";
 extern fn put(c: i32) -> i32 foreign(scalar) = "putchar";
 
 fn file_drop(file: mut File) -> unit {
-    if file.handle != -1i32 {
-        var status: i32 = close_fd(move file.handle);
-        if status != 0i32 {
-            trap;
-        }
-        put(70i32);
+    var status: i32 = close_fd(move file.handle);
+    if status != 0i32 {
+        trap;
     }
+    put(70i32);
 }
 union Storage!(A, B) {
     value: A;
@@ -43,20 +42,18 @@ fn err!(T, E)(e: E) -> Result!(T, E) {
 }
 fn open_file(fd: i32) -> Result!(File, i32) {
     var raw: i32 = acquire_fd(fd);
+    if raw == -1i32 {
+        return err!(File, i32)(1i32);
+    }
     var file: File = make File {
         handle: move raw
     };
-    if file.handle == -1i32 {
-        return err!(File, i32)(1i32);
-    }
     return ok!(File, i32)(move file);
 }
 fn use_file(r: Result!(File, i32)) -> i32 {
     if r.ok {
         var file: File = move r.data.value;
-        if file.handle == -1i32 {
-            trap;
-        }
+        query_fd(file.handle);
         return 0i32;
     }
     return move r.data.error;

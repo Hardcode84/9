@@ -311,6 +311,18 @@ def main():
             execute(generated, symbols, directory, name, True, output)
         union_cases = rejection_cases(True)
         record_cases = rejection_cases(False)
+        unchecked = (
+            example[: example.index("    if raw == -1i32")]
+            + example[example.index("    var file: File = make File") :]
+        )
+        for cases, text in (
+            (union_cases, unchecked),
+            (record_cases, unchecked.replace("union Storage", "record Storage")),
+        ):
+            cases["unchecked-result"] = (
+                text,
+                "owned field requires a successful acquisition check",
+            )
         rejected(combined, directory, union_cases)
         record_cases["no-layout-reader"] = ("union Data!(T){a:T;}", "expected a declaration")
         rejected(records, directory, record_cases)

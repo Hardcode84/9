@@ -208,7 +208,7 @@ fn og_library_fields(scope: *OgLibraryScope, field: *OsField, globals: bool) -> 
         }
         if !og_library_reference(scope, (*field).record_name, loc) || !og_library_expression(
             scope,
-            (*field).invalid,
+            (*field).binding.invalid,
             0u32
         ) {
             return false;
@@ -258,7 +258,11 @@ fn og_library_contracts(scope: *OgLibraryScope) -> bool {
     }
     var native: *OsNative = (*function).native;
     while native != null(*OsNative) {
-        if !og_library_reference(scope, (*native).schema, loc) {
+        if !og_library_reference(scope, (*native).schema, loc) || !og_library_expression(
+            scope,
+            (*native).binding.invalid,
+            0u32
+        ) {
             return false;
         }
         native = (*native).next;

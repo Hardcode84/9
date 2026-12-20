@@ -11,7 +11,7 @@ fn os_owned_field(slot: *OsSlot) -> *OsField {
     return os_field((*schema).owns, (*slot).name);
 }
 
-fn os_native_value(check: *OsCheck, owner: *OsField) -> *OsValue {
+fn os_native_value(check: *OsCheck, owner: *OsFieldBinding) -> *OsValue {
     var syntax: *CrustTypeSyntax = (*(*owner).field).syntax_type;
     var value: *OsValue = os_value(
         check,
@@ -30,7 +30,7 @@ fn os_native_value(check: *OsCheck, owner: *OsField) -> *OsValue {
 }
 
 fn os_plain(check: *OsCheck, value: *OsValue, location: *CrustLoc) -> bool {
-    if value != null(*OsValue) && (*value).native != null(*OsField) {
+    if value != null(*OsValue) && (*value).native != null(*OsFieldBinding) {
         os_error(check, location, "owned value requires a declared resource effect");
         return false;
     }
@@ -47,23 +47,28 @@ fn os_native_store(
     if owner != null(*OsField) && (*owner).storage {
         owner = null(*OsField);
     }
-    if owner != null(*OsField) && (*value).native != owner {
-        os_error(
-            check,
-            location,
-            "owned field requires acquisition of its declared resource kind"
-        );
-        return false;
-    }
-    if (*value).native == null(*OsField) {
-        return true;
-    }
-    if!(*slot).owns ||!(*value).owner {
-        os_error(check, location, "owned value transfer requires an explicit move");
-        return false;
-    }
-    if (*slot).object != null(*OsObject) && owner != (*value).native {
+    var native: *OsFieldBinding = (*value).native;
+    if owner != null(*OsField) {
+        if native == null(*OsFieldBinding) || (*native).field != (*owner).binding.field {
+            os_error(
+                check,
+                location,
+                "owned field requires acquisition of its declared resource kind"
+            );
+            return false;
+        }
+        if (*owner).binding.invalid == null(*CrustExpr) && (*value).presence != OS_PRESENT {
+            os_error(check, location, "owned field requires a successful acquisition check");
+            return false;
+        }
+        // Once stored, the handle has the field contract across moves and calls.
+        (*value).native = &(*owner).binding;
+    } else if native != null(*OsFieldBinding) && (*slot).object != null(*OsObject) {
         os_error(check, location, "owned value cannot change resource kind");
+        return false;
+    }
+    if native != null(*OsFieldBinding) && (!(*slot).owns ||!(*value).owner) {
+        os_error(check, location, "owned value transfer requires an explicit move");
         return false;
     }
     return true;
@@ -85,7 +90,7 @@ fn os_native_argument(
         }
         return;
     }
-    if (*value).native != (*effect).owner {
+    if (*value).native == null(*OsFieldBinding) || (*(*value).native).field != (*effect).binding.field {
         os_error(check, location, "native argument has the wrong resource kind");
         return;
     }
@@ -148,7 +153,7 @@ fn os_native_call(
     os_end_expression(check, state, before);
     var result: *OsNative = os_native_effect(contract, null(*CrustName));
     if result != null(*OsNative) {
-        return os_native_value(check, (*result).owner);
+        return os_native_value(check, &(*result).binding);
     }
     return os_value(
         check,
@@ -180,6 +185,27 @@ fn os_sentinel_same(a: *CrustExpr, b: *CrustExpr) -> bool {
     return (*a).literal_type == (*b).literal_type && (*a).integer == (*b).integer;
 }
 
+// A later failure test must be valid on every incoming path.
+fn os_native_compatible(a: *OsValue, b: *OsValue) -> bool {
+    var left: *OsFieldBinding = (*a).native;
+    var right: *OsFieldBinding = (*b).native;
+    if left == right {
+        return true;
+    }
+    if left == null(*OsFieldBinding) || right == null(*OsFieldBinding) || (*left).field != (
+        *right
+    ).field {
+        return false;
+    }
+    if (*left).invalid == (*right).invalid {
+        return true;
+    }
+    return (*left).invalid != null(*CrustExpr) && (*right).invalid != null(*CrustExpr) && os_sentinel_same(
+        (*left).invalid,
+        (*right).invalid
+    );
+}
+
 fn os_native_refine(
     check: *OsCheck,
     state: *OsState,
@@ -187,7 +213,7 @@ fn os_native_refine(
     other: *CrustExpr,
     equal: bool
 ) -> unit {
-    if (*value).native == null(*OsField) || (*value).place == null(*OsSlot) {
+    if (*value).native == null(*OsFieldBinding) || (*value).place == null(*OsSlot) {
         return;
     }
     var invalid: *CrustExpr = (*(*value).native).invalid;
@@ -207,11 +233,10 @@ fn os_native_refine(
 
 fn os_validate_sentinel(
     check: *OsCheck,
-    owner: *OsField,
+    expression: *CrustExpr,
     syntax: *CrustTypeSyntax,
     location: *CrustLoc
 ) -> unit {
-    var expression: *CrustExpr = (*owner).invalid;
     if expression == null(*CrustExpr) {
         return;
     }

@@ -14,7 +14,7 @@ fn os_call_frame(check: *OsCheck, contract: *OsFunction, location: *CrustLoc) ->
     }
     var field: *OsField = (*contract).modifies;
     while field != null(*OsField) {
-        if !os_writes((*check).function, (*field).field) {
+        if !os_writes((*check).function, (*field).binding.field) {
             os_error(check, location, "callee writes outside the caller modifies contract");
             return false;
         }

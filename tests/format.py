@@ -64,6 +64,14 @@ class Suite:
                 b"fn f() -> unit {\n\n    var x: u32 = 1u32;\n\n    return;\n}\n",
             ),
             (
+                b'extern fn get()->i32 foreign(acquire F.fd invalid - 1i32)="get";',
+                b'extern fn get() -> i32 foreign(acquire F.fd invalid -1i32) = "get";\n',
+            ),
+            (
+                b"fn diff(invalid:i32)->i32{return invalid-1i32;}",
+                b"fn diff(invalid: i32) -> i32 {\n    return invalid - 1i32;\n}\n",
+            ),
+            (
                 b"fn identity!(Type)(x:Type)->Type{return x;}",
                 b"fn identity!(Type)(x: Type) -> Type {\n    return x;\n}\n",
             ),

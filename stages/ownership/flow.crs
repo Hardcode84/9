@@ -18,8 +18,12 @@ fn os_join_value(
     if value == null(*OsValue) {
         return;
     }
-    if (*a).native != (*b).native {
-        os_error(check, location, "continuing paths must agree on resource kind");
+    if !os_native_compatible(a, b) {
+        os_error(
+            check,
+            location,
+            "continuing paths must agree on resource kind and acquisition failure value"
+        );
         return;
     }
     if (*a).known_tag != (*b).known_tag {

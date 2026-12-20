@@ -20,12 +20,21 @@ field selects one member of `Storage!(T, E)`. Both members start at the
 same address. The program checks that `Storage!(File, i32)` occupies four
 bytes and that the full result occupies eight bytes.
 
-1. `open_file` calls `dup` and moves the returned descriptor into a `File`.
-   For input `-1`, it returns error code 1. The empty file needs no close.
-2. For input `1`, the function moves the file into `data.value` and sets
-   `ok` to `true`. The first `drop result` closes the file.
+The declaration `owns(handle)` requires a valid descriptor in each `File`.
+The effect `acquire File.handle invalid -1i32` specifies how `dup` reports
+failure. The `when` conditions select the initialized member of `Storage`.
+
+1. `open_file` calls `dup` and tests the returned descriptor. For input
+   `-1`, it returns error code 1. This path creates no file.
+2. For input `1`, the function moves the valid descriptor into a `File`.
+   It moves the file into `data.value` and sets `ok` to `true`.
+   The first `drop result` closes the file.
 3. The program reuses `result`. The next call to `use_file` tests `r.ok`
-   and moves the active file into a local. The return closes that file.
+   and moves the active file into a local. It passes the descriptor to
+   `isatty` directly. The return closes the file.
+
+Remove the failure branch in `open_file`. The checker rejects the field
+initializer with `owned field requires a successful acquisition check`.
 
 Remove `drop result` to check the replacement rule. Compilation stops at the
 next assignment with `assignment would overwrite a live owner`.

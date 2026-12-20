@@ -157,15 +157,28 @@ extern fn close_fd(fd: i32) -> i32 foreign(move fd: File.fd) = "close";
 
 The field declaration identifies a resource kind. Two fields with the same
 integer type do not describe the same resource kind. Nest an existing resource
-type to reuse its kind and cleanup. The optional `= VALUE` clause gives the
-invalid representation. It must be a representable integer literal or a typed
-null literal. Without this clause, acquisition promises a valid resource.
+type to reuse its kind and cleanup. Select the field contract according to
+the states that the wrapper can hold.
+
+- `owns(fd)` requires a valid handle each time code initializes or replaces
+  the field. An acquisition can declare its failure value with
+  `foreign(acquire File.fd invalid -1i32)`. Check the result before you
+  move it into the field. Without `invalid`, the function promises success.
+- `owns(fd = -1i32)` permits an empty field. Each acquisition for this field
+  uses the declared empty value for failure. A second failure value declaration
+  on the acquisition is an error.
+
+Use a representable integer literal or a typed null literal of the field
+type. Only the `acquire` effect accepts `invalid`. The checker resolves
+explicit field contracts on trusted opaque records. Their bodies remain
+the responsibility of the provider.
 
 A foreign resource contract has independent argument and result effects:
 
 | Effect | Contract |
 | --- | --- |
-| `acquire Type.field` | Return a new owner, or the declared invalid value |
+| `acquire Type.field` | Return a new owner or the empty value if the field permits one |
+| `acquire Type.field invalid VALUE` | Return a new owner on success or `VALUE` on failure |
 | `read arg: Type.field` | Use the resource during the call without changing it or retaining access |
 | `mut arg: Type.field` | Use the resource exclusively during the call without consuming it or retaining access |
 | `move arg: Type.field` | Consume an explicitly moved owner, on every return path |
@@ -183,12 +196,17 @@ ownership even when the native call reports an error. An API that retains a
 resource on error needs a different contract; this unconditional effect cannot
 describe that API.
 
-An acquisition result is affine even before the failure test. Compare it with
-its declared invalid literal using `==` or `!=` before borrowed use or
-consumption. The success branch permits those actions. The failure branch has
-no cleanup duty. Moving the result into its declared owned field preserves
-these facts. A destructor can test the field and consume it on success.
-Neither branch needs a runtime ownership flag.
+An acquisition result is affine even before the failure test. If the
+acquisition can fail, compare the result with its declared invalid literal
+using `==` or `!=` before borrowed use or consumption. The failure branch
+has no cleanup duty. A move between locals preserves the failure value.
+At a control flow join, raw results must agree on the resource kind and
+failure value. For functions with different failure values, check each
+result and construct the wrapper on its own path.
+
+A destructor can consume a required handle directly. For a field that
+permits an empty value, test the field before consumption. Both forms use
+the native handle representation.
 
 The checker rejects raw-value fabrication, duplicate owners, arithmetic or
 casts that remove ownership, unannotated calls with owned arguments, use after
@@ -201,9 +219,10 @@ Owned native fields and exclusive allocation trees need no storage domain.
 Use a domain for a closed boundary with persistent internal aliases. A resource
 without a domain can be embedded in a record that has a domain. Function
 bodies use the field and function declarations. Imported bodyless interfaces
-retain the same contracts. An ordinary mutable call can replace an owned field;
-the caller must check its invalid value again. Loop backedges must preserve
-initialized owners and any validity required at loop entry.
+retain the same contracts. After a mutable call that can replace an owned
+field, test the field again if it permits an empty value. A required field
+retains its validity. Loop backedges must preserve initialized owners and
+any validity required at loop entry.
 
 The [native resource example](../examples/ownership-basics/handles.crs) uses
 POSIX descriptors and opaque C streams. Native arguments retain their integer

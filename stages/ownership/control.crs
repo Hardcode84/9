@@ -411,7 +411,7 @@ fn os_join_absent(
         live = b;
         branch = right;
     }
-    if live != null(*OsValue) && (*live).native != null(*OsField) && (*live).presence == OS_ABSENT {
+    if live != null(*OsValue) && (*live).native != null(*OsFieldBinding) && (*live).presence == OS_ABSENT {
         os_set(check, target, slot as *u8, null(*OsValue), 0u32);
         return;
     }

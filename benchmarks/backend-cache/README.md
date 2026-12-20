@@ -43,6 +43,51 @@ other cases measure cache and backend costs; they do not establish the full
 language performance gate. Keep miss, hit, and prepared application results
 separate.
 
+## Measure warm compilation on Linux x86-64
+
+Run these commands from the repository root. Select an available CPU and
+a new output directory.
+
+```sh
+make all test-tools
+python3 benchmarks/backend-cache/warm.py --cpu 4 --rounds 30 --output build/warm-run
+```
+
+The [measurement program](warm.py) prepares a private stage cache before
+timing starts. Each sample starts a new process. Timing stops after C and
+symbol emission and process exit. Target compilation and linking are outside
+the measurement. Each round runs the commands in random order.
+
+- `driver` uses the prepared C compiler on the [raw list](../../examples/intrusive/raw.crs).
+- `root` runs the [compilation program](../../examples/intrusive/raw-main.crs)
+  on the same input. Use `root_minus_driver` for the extra time per invocation.
+- `root_checked` runs the [ownership example](../../examples/intrusive/main.crs).
+  This program has a different implementation and additional stages.
+  Compare it only with the same example in a second checkout.
+
+To compare two implementations, build the second checkout with `make all`.
+Add `--candidate DIR` to the measurement command. Use the same build flags
+and tools. The program copies both sets of stages to paths of equal length
+and uses the same example sources. The report gives the paired median time
+saved for each example and a 95% bootstrap interval. Each pair must emit
+identical C and symbol maps. The program checks the cached files after each
+round. Run `make check-cache` separately to test invalidation and failures.
+
+The program adds clocks to a separate copy of the raw compilation program.
+It checks for a miss during preparation and a hit during each sample.
+`capture_and_tools` includes the four tool digest processes.
+`lookup_verify_cleanup` includes the manifest and artifact digest processes.
+`digest_processes` is the sum of these six intervals. Do not add it to the
+other phases. After the cache hit, the same process runs the digest tool
+six times on an empty input. `empty_processes` includes process creation,
+tool initialization, output redirection and exit. `digest_minus_empty`
+estimates the extra cost of file access and hashing. The empty input
+control runs after the real checks and before the target interval.
+
+Keep `report.json` with the input hashes, commands and samples. Use the
+same output path length for separate runs. The interpreter processes some
+paths one byte at a time.
+
 ## Reuse the ownership compiler across roots
 
 On Linux, use the same seed and tools for both sets of stage sources.

@@ -97,6 +97,34 @@ def package_helpers(work, seed):
     assert b"unknown name 'package_helper'" in run([seed, root], expected=1).stderr
 
 
+def ownership_reuse(work, seed):
+    examples = work / "examples"
+    cache = work / "build/stage-cache"
+    basics = examples / "ownership-basics/main.crs"
+    index = examples / "ownership-index/main.crs"
+    run([seed, basics], cwd="/")
+    assert run([work / "build/ownership-basics"]).stdout == b"BC\n"
+    entries = set(cache.iterdir())
+    run([seed, index], cwd="/")
+    assert run([work / "build/ownership-index"]).stdout == b"OK\n"
+    assert set(cache.iterdir()) == entries
+
+    # A changed preparation helper must run even when all package sources match.
+    helper = work / "stages/build/c.crs"
+    original = helper.read_bytes()
+    stat = helper.stat()
+    marker = b'"c_backend_build"'
+    assert original.count(marker) == 1
+    try:
+        helper.write_bytes(original.replace(marker, b'"x_backend_build"'))
+        os.utime(helper, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        rejected = run([seed, index], expected=1, cwd="/")
+        assert b"bootstrap package lacks c_backend_build" in rejected.stderr, rejected.stderr
+        assert set(cache.iterdir()) == entries
+    finally:
+        helper.write_bytes(original)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, default=Path("build"))
@@ -119,6 +147,7 @@ def main():
     assert run([work / "build/hello"]).stdout == b"Hello, world!\n"
     assert not list((work / "build").glob("*.so"))
     assert not [path for path in (work / "build").glob("*.a") if path.name != "crust.exe.a"]
+    ownership_reuse(work, seed)
 
     package = work / "custom package"
     package.mkdir()

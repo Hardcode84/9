@@ -175,7 +175,9 @@ input list. It must set `object` to `fn(*StageObject) -> bool`. It can set `user
 to context-owned configuration storage. Keep these values live through the build.
 
 The factory adds selected tool executables, target settings, pass options, and
-other explicit configuration values to `inputs`. Use `cache_tools` to capture
+other explicit configuration values to `inputs`. If a toolchain uses a
+preparation source path from the root context to select its output, the
+factory must also capture that path in `inputs`. Use `cache_tools` to capture
 named executables. Use `cache_read` and `cache_add` for additional declared
 inputs. Compile from those captured values. Keep the installation fixed while
 reusing the cache. The [ASM factory](../asm/compiler.crs) shows this contract.
@@ -209,12 +211,19 @@ and link this output with its selected test flags.
 
 A session captures the seed executable, preparation sources, and shared link
 tools. Its default C toolchain captures the selected compiler executables.
-It does not inspect libraries, preprocess headers for identity, or scan
-installations. A library key includes these inputs, all included package files, captured declaration units, selected exports, and
-the compiled backend used to emit it. A selected compiler adds its native
-image and entry name to the key. A selected toolchain adds its factory name and
-captured inputs. Source options are also key inputs. Changes to transitive
-sources invalidate the library even when file modification times stay the same.
+Library discovery, header preprocessing for identity, and installation
+scans are outside this capture.
+The session uses the bytes of each loaded preparation source in load order.
+The path used to load a helper can differ between roots. The session resolves
+the cache directory once so both roots can refer to the same compiler image.
+The runner keeps the original source paths for diagnostics.
+
+The key retains the paths and bytes of package files, declaration units,
+and compiled dependencies. It includes exports, source options, the selected
+compiler entry, and the toolchain factory and its inputs. Separate bootstrap
+generations keep separate artifact paths even when their images are identical.
+Changes to transitive sources invalidate the library even when file
+modification times stay the same.
 
 The build callback reads the captured declaration bytes. A source file change
 after capture affects the next selection. It cannot replace bytes in a build

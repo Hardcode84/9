@@ -39,7 +39,7 @@ fn stage_artifact(
         build.toolchain -> inputs.count
     };
     var recipe: CrustSource = make CrustSource {
-        path: "crust-stage-build-v3",
+        path: "crust-stage-build-v4",
         bytes: &counts[0usize] as *u8,
         size: sizeof([usize; 6]),
         identity: 0u64
@@ -80,6 +80,30 @@ fn stage_artifact(
     return cache_artifact(context, session -> directory, &request, result);
 }
 
+// The stage compiler receives the package sources. Only the ordered code
+// snapshots of the preparation helpers affect the standard build.
+fn stage_preparation_inputs(root: *CrustRun, inputs: *CacheInputs) -> bool {
+    var index: usize = inputs -> count;
+    if !cache_loaded_sources(root, inputs) {
+        return false;
+    }
+    while index < inputs -> count {
+        var snapshot: *CrustSource = crust_try_alloc(
+            root -> context,
+            sizeof(CrustSource),
+            alignof(CrustSource)
+        ) as *CrustSource;
+        if snapshot == null(*CrustSource) {
+            return false;
+        }
+        * snapshot = *inputs -> items[index];
+        snapshot -> path = "stage-preparation";
+        inputs -> items[index] = snapshot;
+        index = index + 1usize;
+    }
+    return true;
+}
+
 // Capture the toolchain once and bootstrap the C provider. Keep the root and
 // caller-owned cache directory live through all uses of this session.
 fn stage_open(root: *CrustRun, base: *u8, directory: *u8) -> *StageSession {
@@ -95,20 +119,21 @@ fn stage_open(root: *CrustRun, base: *u8, directory: *u8) -> *StageSession {
     session -> root = root;
     session -> depth = 0usize;
     session -> base = base;
-    session -> directory = host_path(root, directory);
+    var path: *u8 = host_path(root, directory);
+    if path == null(*u8) || !cache_directory(context, path) {
+        return null(*StageSession);
+    }
+    // Compiler and backend artifact paths are inputs to dependent builds.
+    session -> directory = stage_resolve(context, path);
     session -> inputs = make CacheInputs {
         items: null(**CrustSource),
         count: 0usize,
         capacity: 0usize
     };
-    if session -> directory == null(*u8) || !cache_directory(context, session -> directory) || !cache_loaded_sources(
-        root,
-        &session -> inputs
-    ) || !cache_host_input(context, &session -> inputs) || !stage_link_inputs(
+    if session -> directory == null(*u8) || !stage_preparation_inputs(root, &session -> inputs) || !cache_host_input(
         context,
-        &session -> inputs,
-        session -> directory
-    ) {
+        &session -> inputs
+    ) || !stage_link_inputs(context, &session -> inputs, session -> directory) {
         return null(*StageSession);
     }
     session -> toolchain = make StageToolchain {

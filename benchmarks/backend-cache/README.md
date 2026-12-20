@@ -42,3 +42,27 @@ The intrusive case also records GCC syntax checking of its C reference. The
 other cases measure cache and backend costs; they do not establish the full
 language performance gate. Keep miss, hit, and prepared application results
 separate.
+
+## Reuse the ownership compiler across roots
+
+On Linux, use the same seed and tools for both sets of stage sources.
+Select an available CPU. Use a new directory for the report.
+
+```sh
+make all
+mkdir -p build/roots-before
+git archive 761da33 -- api stages lib examples | tar -x -C build/roots-before
+taskset -c 0 python3 benchmarks/backend-cache/roots.py --before build/roots-before --output build/roots-report
+```
+
+Each checkout starts with an empty stage cache. The first root emits the
+last-use tutorial. The second emits the ownership index with the same cache.
+Each row gives the checkout, application, number of new artifacts, first
+elapsed time, and median time for ten more runs. Times are in nanoseconds.
+Each run starts a new process. The interval ends after C and symbol emission.
+It includes native tool invocations to build stages. Target compilation and
+linking are outside the interval.
+
+Compare the output hashes and the new artifacts in `report.json`.
+The second root must reuse the prepared stages. Run `make check-cache` to
+check the two executables and invalidation after a preparation source edit.

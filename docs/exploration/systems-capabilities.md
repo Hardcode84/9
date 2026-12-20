@@ -290,8 +290,11 @@ replacement allocations while the lists remain live. The native test now forces
 exact-address reuse and checks allocation failures. The owning tree and one-way
 index test the same generic client rules. The
 [GCC PHI experiment](../../benchmarks/ownership/ssa/README.md) tests the
-stack marker and operand relocation with a direct C control. The Linux
-and LLVM cases require separate synchronization and callback tests.
+stack marker and operand relocation with a direct C control. The
+[LLVM replacement experiment](../../benchmarks/ownership/observers/README.md)
+tests checked callbacks that remove their own registration. The trusted
+provider disconnects cycles before release. The Linux waiter requires a
+separate test with concurrent removal under the queue lock.
 
 | Case | Required visible result and failure tests |
 |---|---|

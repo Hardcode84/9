@@ -1,13 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check PHI relocation, mutable use traversal and the lifetime of saved operands."""
 
-from host import WINDOWS, sanitizer_compiler
-from ownership_runtime import check_runtime, execute_allocations
+from ownership_runtime import check_native_pair
 from ownership_support import ROOT, command, execute
 
-SSA = ROOT / "benchmarks/ownership/ssa"
-PROVIDER = SSA / "provider.crs"
-CLIENT = SSA / "client.crs"
+FOLDER = ROOT / "benchmarks/ownership/ssa"
 PARTIAL = b"A1x3x5xB2x4x\nA1x5xB2x4x\n[5!A1x50B2x4x\n"
 TRACE = PARTIAL + b"[6][1][42]A1050B2040C60\n"
 
@@ -41,44 +38,9 @@ def rejections():
 
 def check_ssa(build, directory, sanitize):
     work = directory / "ssa"
-    work.mkdir()
-    cc = sanitizer_compiler() if sanitize else "gcc"
-    flags = ["-std=c99", "-pedantic-errors", "-Wall", "-Wextra", "-Werror"]
-    if sanitize:
-        flags += ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
-        if not WINDOWS:
-            flags.append("-no-pie")
-    control = work / "control"
-    for level in ("-O0", "-O2"):
-        command([cc, *flags, level, SSA / "control.c", "-o", control])
-        assert command([control]).stdout == TRACE
     outputs = (TRACE, b"", b"", b"", PARTIAL)
-    instrumented = work / "control.c"
-    instrumented.write_text(
-        "#include <stdlib.h>\n"
-        "void *ownership_test_allocate(size_t);\n"
-        "void ownership_test_release(void *);\n"
-        "#define malloc ownership_test_allocate\n"
-        "#define free ownership_test_release\n" + (SSA / "control.c").read_text()
-    )
-    renames = work / "control.rsp"
-    renames.write_text("")
-    execute_allocations(instrumented, renames, ROOT, sanitize, outputs)
-    compiler = [build / "crust-ownership-test", "trusted", PROVIDER]
-    generated, symbols = work / "ssa.c", work / "ssa.rsp"
-    command([*compiler, "--emit", "-o", generated, "--symbols", symbols, CLIENT])
-    command([build / "crust-ownership-erasure", "trusted", PROVIDER, CLIENT])
-    execute(generated, symbols, work, "ssa", sanitize, TRACE)
-    check_runtime(
-        build,
-        work,
-        ROOT,
-        sanitize,
-        source_path=PROVIDER,
-        client_path=CLIENT,
-        outputs=outputs,
-    )
-    client = CLIENT.read_text()
+    compiler, generated, symbols = check_native_pair(build, work, sanitize, FOLDER, outputs)
+    client = (FOLDER / "client.crs").read_text()
     helpers = client.split("fn main(")[0]
     setup = """
     domain SSA {

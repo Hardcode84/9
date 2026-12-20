@@ -1,0 +1,417 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn allocate(bytes: usize) -> *u8 foreign(allocate) = "malloc";
+extern fn release(p: *u8) -> unit foreign(release) = "free";
+extern fn emit(code: i32) -> i32 foreign(scalar) = "putchar";
+
+const OPEN: i32 = 40i32;
+const CLOSE: i32 = 41i32;
+const SEPARATOR: i32 = 124i32;
+const ABSENT: i32 = 0i32;
+
+domain IR(Body, Block, Value, Use, Observer, Hook);
+record Position {
+    block: usize;
+    index: usize;
+}
+record Block {
+    first: *Value;
+}
+opaque;
+record Value {
+    next: *Value;
+    prev: **Value;
+    parent: *Block;
+    users: *Use;
+    ops: *Use;
+    hooks: *Hook;
+    count: usize;
+    name: i32;
+}
+opaque;
+record Use {
+    value: *Value;
+    next: *Use;
+    prev: **Use;
+    parent: *Value;
+}
+opaque;
+resource Body {
+    blocks: [Block; 2];
+    print: bool;
+}
+opaque stable drop destroy;
+record Hook {
+    next: *Hook;
+    prev: **Hook;
+    subject: *Value;
+    callback: fn(mut Notice, bool) -> unit;
+}
+opaque;
+resource Observer {
+    hook: Hook;
+}
+opaque stable drop unwatch;
+
+// Only the current callback can borrow this notice.
+resource Notice {
+    hook: *Hook;
+    old: *Value;
+    replacement: *Value;
+}
+opaque stable drop finish_notice;
+
+fn unlink_hook(h: *Hook) -> unit {
+    if h -> prev == null(**Hook) {
+        return;
+    }
+    * h -> prev = h -> next;
+    if h -> next != null(*Hook) {
+        h -> next -> prev = h -> prev;
+    }
+    h -> next = null(*Hook);
+    h -> prev = null(**Hook);
+    h -> subject = null(*Value);
+}
+fn link_hook(slot: **Hook, h: *Hook, v: *Value) -> unit {
+    h -> next = *slot;
+    if h -> next != null(*Hook) {
+        h -> next -> prev = &h -> next;
+    }
+    h -> prev = slot;
+    *slot = h;
+    h -> subject = v;
+}
+fn observer_init(o: *Observer, callback: fn(mut Notice, bool) -> unit) -> unit access(
+    reclaim,
+    IR
+) initializes(o) {
+    o -> hook = make Hook {
+        next: null(*Hook),
+        prev: null(**Hook),
+        subject: null(*Value),
+        callback: callback
+    };
+}
+fn unwatch(o: mut Observer) -> unit access(reclaim, IR) {
+    unlink_hook(&o.hook);
+}
+fn subject(o: read Observer) -> i32 access(read, IR) {
+    if o.hook.subject == null(*Value) {
+        return ABSENT;
+    }
+    return o.hook.subject -> name;
+}
+fn open_notice(n: *Notice, h: *Hook, old: *Value, replacement: *Value) -> unit initializes(n) {
+    n -> hook = h;
+    n -> old = old;
+    n -> replacement = replacement;
+}
+fn finish_notice(n: mut Notice) -> unit {
+    if n.replacement == null(*Value) && n.hook -> subject != null(*Value) {
+        trap;
+    }
+}
+fn original(n: read Notice) -> i32 {
+    return n.old -> name;
+}
+fn replacing(n: read Notice) -> bool {
+    return n.replacement != null(*Value);
+}
+fn destination(n: read Notice) -> i32 {
+    if n.replacement == null(*Value) {
+        return ABSENT;
+    }
+    return n.replacement -> name;
+}
+fn current(n: read Notice) -> i32 {
+    if n.hook -> subject == null(*Value) {
+        return ABSENT;
+    }
+    return n.hook -> subject -> name;
+}
+fn uses(v: *Value) -> usize {
+    var count: usize = 0usize;
+    var u: *Use = v -> users;
+    while u != null(*Use) {
+        count = count + 1usize;
+        u = u -> next;
+    }
+    return count;
+}
+fn original_uses(n: read Notice) -> usize {
+    return uses(n.old);
+}
+fn cancel(n: mut Notice) -> unit {
+    unlink_hook(n.hook);
+}
+fn follow_replacement(n: mut Notice) -> unit {
+    if n.replacement == null(*Value) {
+        trap;
+    }
+    unlink_hook(n.hook);
+    link_hook(&n.replacement -> hooks, n.hook, n.replacement);
+}
+fn notify(old: *Value, replacement: *Value, print: bool) -> unit {
+    var h: *Hook = old -> hooks;
+    if h == null(*Hook) {
+        return;
+    }
+    var marker: Hook = make Hook {
+        next: null(*Hook),
+        prev: null(**Hook),
+        subject: null(*Value),
+        callback: h -> callback
+    };
+    while h != null(*Hook) {
+        unlink_hook(&marker);
+        link_hook(&h -> next, &marker, old);
+        {
+            var n: Notice = uninit;
+            open_notice(&n, h, old, replacement);
+            h -> callback(mut n, print);
+        }
+        h = marker.next;
+    }
+    unlink_hook(&marker);
+}
+
+fn body_init(body: *Body, print: bool) -> unit access(reclaim, IR) initializes(body) {
+    body -> blocks[0usize].first = null(*Value);
+    body -> blocks[1usize].first = null(*Value);
+    body -> print = print;
+}
+
+fn at(body: read Body, pos: read Position) -> *Value access(read, IR) {
+    var v: *Value = body.blocks[pos.block].first;
+    var i: usize = 0usize;
+    while v != null(*Value) && i < pos.index {
+        v = v -> next;
+        i = i + 1usize;
+    }
+    if v == null(*Value) {
+        trap;
+    }
+    return v;
+}
+fn watch(body: mut Body, pos: read Position, o: mut Observer) -> unit access(edit, IR) {
+    var v: *Value = at(read body, read pos);
+    unlink_hook(&o.hook);
+    link_hook(&v -> hooks, &o.hook, v);
+}
+fn bind(u: *Use, v: *Value) -> unit {
+    u -> value = v;
+    u -> next = v -> users;
+    if u -> next != null(*Use) {
+        u -> next -> prev = &u -> next;
+    }
+    u -> prev = &v -> users;
+    v -> users = u;
+}
+fn detach(u: *Use) -> unit {
+    *u -> prev = u -> next;
+    if u -> next != null(*Use) {
+        u -> next -> prev = u -> prev;
+    }
+    u -> value = null(*Value);
+    u -> next = null(*Use);
+    u -> prev = null(**Use);
+}
+
+fn append(body: mut Body, owner: read Position, target: read Position) -> bool access(
+    reclaim,
+    IR
+) {
+    var user: *Value = at(read body, read owner);
+    var v: *Value = at(read body, read target);
+    var n: usize = user -> count;
+    if n >= (0usize - 1usize) / sizeof(Use) {
+        return false;
+    }
+    var ops: *Use = allocate((n + 1usize) * sizeof(Use)) as *Use;
+    if ops == null(*Use) {
+        return false;
+    }
+    var i: usize = 0usize;
+    while i < n {
+        var u: *Use = &ops[i];
+        *u = user -> ops[i];
+        *u -> prev = u;
+        if u -> next != null(*Use) {
+            u -> next -> prev = &u -> next;
+        }
+        i = i + 1usize;
+    }
+    if user -> ops != null(*Use) {
+        release(user -> ops as *u8);
+    }
+    user -> ops = ops;
+    user -> count = n + 1usize;
+    ops[n].parent = user;
+    bind(&ops[n], v);
+    return true;
+}
+fn operand(body: read Body, pos: read Position, i: usize) -> read Use access(read, IR) from body {
+    var v: *Value = at(read body, read pos);
+    if i >= v -> count {
+        trap;
+    }
+    return read v -> ops[i];
+}
+fn operand_name(u: read Use) -> i32 access(read, IR) {
+    return u.value -> name;
+}
+fn use_count(body: read Body, pos: read Position) -> usize access(read, IR) {
+    return uses(at(read body, read pos));
+}
+fn use_at(body: read Body, pos: read Position, index: usize) -> read Use access(read, IR) from body {
+    var u: *Use = at(read body, read pos) -> users;
+    var i: usize = 0usize;
+    while u != null(*Use) && i < index {
+        u = u -> next;
+        i = i + 1usize;
+    }
+    if u == null(*Use) {
+        trap;
+    }
+    return read * u;
+}
+fn same_operand(a: read Use, b: read Use) -> bool access(read, IR) {
+    return &a == &b;
+}
+
+fn push(block: *Block, v: *Value) -> unit {
+    v -> parent = block;
+    v -> next = block -> first;
+    if v -> next != null(*Value) {
+        v -> next -> prev = &v -> next;
+    }
+    v -> prev = &block -> first;
+    block -> first = v;
+}
+fn unlink_value(v: *Value) -> unit {
+    *v -> prev = v -> next;
+    if v -> next != null(*Value) {
+        v -> next -> prev = v -> prev;
+    }
+}
+fn insert(body: mut Body, block: usize, name: i32) -> bool access(reclaim, IR) {
+    var v: *Value = allocate(sizeof(Value)) as *Value;
+    if v == null(*Value) {
+        return false;
+    }
+    v -> name = name;
+    v -> count = 0usize;
+    v -> ops = null(*Use);
+    v -> users = null(*Use);
+    v -> hooks = null(*Hook);
+    push(&body.blocks[block], v);
+    return true;
+}
+fn transfer(body: mut Body, pos: read Position, block: usize) -> unit access(edit, IR) {
+    var v: *Value = at(read body, read pos);
+    unlink_value(v);
+    push(&body.blocks[block], v);
+}
+fn disconnect(v: *Value) -> unit {
+    var i: usize = 0usize;
+    while i < v -> count {
+        detach(&v -> ops[i]);
+        i = i + 1usize;
+    }
+    v -> count = 0usize;
+}
+fn erase(v: *Value, print: bool) -> unit {
+    if v -> users != null(*Use) {
+        trap;
+    }
+    unlink_value(v);
+    disconnect(v);
+    notify(v, null(*Value), print);
+    if v -> hooks != null(*Hook) {
+        trap;
+    }
+    if v -> ops != null(*Use) {
+        release(v -> ops as *u8);
+    }
+    release(v as *u8);
+}
+fn destroy(body: mut Body) -> unit access(reclaim, IR) {
+    var b: usize = 0usize;
+    while b < 2usize {
+        var v: *Value = body.blocks[b].first;
+        while v != null(*Value) {
+            disconnect(v);
+            v = v -> next;
+        }
+        b = b + 1usize;
+    }
+    b = 0usize;
+    while b < 2usize {
+        while body.blocks[b].first != null(*Value) {
+            erase(body.blocks[b].first, body.print);
+        }
+        b = b + 1usize;
+    }
+}
+fn replace(body: mut Body, from_pos: read Position, to_pos: read Position) -> unit access(
+    reclaim,
+    IR
+) {
+    var old: *Value = at(read body, read from_pos);
+    var replacement: *Value = at(read body, read to_pos);
+    if old == replacement {
+        trap;
+    }
+    notify(old, replacement, body.print);
+    while old -> users != null(*Use) {
+        var u: *Use = old -> users;
+        detach(u);
+        bind(u, replacement);
+    }
+    erase(old, body.print);
+    if *replacement -> prev != replacement {
+        trap;
+    }
+}
+fn dump_value(v: *Value, print: bool) -> unit {
+    if *v -> prev != v {
+        trap;
+    }
+    if print {
+        emit(v -> name);
+        emit(OPEN);
+    }
+    var i: usize = 0usize;
+    while i < v -> count {
+        var u: *Use = &v -> ops[i];
+        if u -> parent != v || *u -> prev != u {
+            trap;
+        }
+        if print {
+            emit(u -> value -> name);
+        }
+        i = i + 1usize;
+    }
+    if print {
+        emit(CLOSE);
+    }
+}
+fn dump(body: read Body) -> unit access(read, IR) {
+    var b: usize = 0usize;
+    while b < 2usize {
+        var block: *Block = &body.blocks[b];
+        if body.print && b != 0usize {
+            emit(SEPARATOR);
+        }
+        var v: *Value = block -> first;
+        while v != null(*Value) {
+            if v -> parent != block {
+                trap;
+            }
+            dump_value(v, body.print);
+            v = v -> next;
+        }
+        b = b + 1usize;
+    }
+}

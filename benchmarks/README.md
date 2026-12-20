@@ -54,10 +54,10 @@ checks; C does not supply an equivalent borrow-rejection contract.
 
 The [SSA experiment](ownership/ssa/README.md) measures mutable traversal
 and PHI relocation separately. It checks reuse after an operand loan ends.
-The Linux waiter and LLVM replacement protocols in the
+The [LLVM replacement experiment](ownership/observers/README.md) tests
+callback order, observer removal and cyclic cleanup. The Linux waiter in the
 [source study](../docs/exploration/systems-capabilities.md#acceptance-experiments)
-require executable providers and clients that keep the original
-synchronization and observer rules. A sequential list or
-index cannot substitute for them. The C frontend extension and LLVM adapter
+requires a separate test with concurrent removal of a stack waiter.
+The C frontend extension and LLVM adapter
 also require their own consumers and measurements. Do not treat this matrix as
 full language conformance.

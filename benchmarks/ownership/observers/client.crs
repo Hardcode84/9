@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const A: i32 = 65i32;
+const B: i32 = 66i32;
+const C: i32 = 67i32;
+const D: i32 = 68i32;
+const FOLLOW: i32 = 70i32;
+const UNSUBSCRIBE: i32 = 85i32;
+const STAY: i32 = 83i32;
+const DELETED: i32 = 68i32;
+const TEARDOWN: i32 = 84i32;
+const NEWLINE: i32 = 10i32;
+
+fn check_event(e: read Notice) -> unit {
+    if current(read e) != original(read e) {
+        trap;
+    }
+    if replacing(read e) {
+        if original(read e) != A || destination(read e) != C || original_uses(read e) != 2usize {
+            trap;
+        }
+    } else if original_uses(read e) != 0usize {
+        trap;
+    }
+}
+fn once(e: mut Notice, print: bool) -> unit {
+    check_event(read e);
+    cancel(mut e);
+    if print {
+        emit(UNSUBSCRIBE);
+    }
+}
+fn follow(e: mut Notice, print: bool) -> unit {
+    check_event(read e);
+    if replacing(read e) {
+        follow_replacement(mut e);
+        if print {
+            emit(FOLLOW);
+        }
+    } else {
+        if original(read e) != C {
+            trap;
+        }
+        cancel(mut e);
+        if print {
+            emit(TEARDOWN);
+        }
+    }
+}
+fn stay(e: mut Notice, print: bool) -> unit {
+    check_event(read e);
+    if replacing(read e) {
+        if print {
+            emit(STAY);
+        }
+    } else {
+        if original(read e) != A {
+            trap;
+        }
+        cancel(mut e);
+        if print {
+            emit(DELETED);
+        }
+    }
+}
+
+fn verify_growth(body: read Body, old: read Position, user: read Position) -> unit access(
+    read,
+    IR
+) {
+    var first: read Use = operand(read body, read user, 0usize);
+    var second: read Use = operand(read body, read user, 1usize);
+    var head: read Use = use_at(read body, read old, 0usize);
+    var next: read Use = use_at(read body, read old, 1usize);
+    if operand_name(read first) != A || !same_operand(read head, read second) || !same_operand(
+        read next,
+        read first
+    ) {
+        trap;
+    }
+}
+fn run(print: bool) -> i32 {
+    domain IR {
+        var retained: Observer = uninit;
+        var single: Observer = uninit;
+        var tracking: Observer = uninit;
+        observer_init(&retained, stay);
+        observer_init(&single, once);
+        observer_init(&tracking, follow);
+        {
+            var body: Body = uninit;
+            body_init(&body, print);
+            var left: Position = make Position {
+                block: 0usize,
+                index: 0usize
+            };
+            var right: Position = make Position {
+                block: 1usize,
+                index: 0usize
+            };
+            var second: Position = make Position {
+                block: 0usize,
+                index: 1usize
+            };
+            if !insert(mut body, 0usize, A) || !insert(mut body, 1usize, B) || !append(
+                mut body,
+                read right,
+                read left
+            ) {
+                return 1i32;
+            }
+            if !insert(mut body, 0usize, C) || !append(mut body, read left, read right) || !append(
+                mut body,
+                read right,
+                read second
+            ) || !append(mut body, read right, read left) {
+                return 1i32;
+            }
+            verify_growth(read body, read second, read right);
+            watch(mut body, read second, mut retained);
+            watch(mut body, read second, mut single);
+            watch(mut body, read second, mut tracking);
+            replace(mut body, read second, read left);
+            if subject(read retained) != ABSENT || subject(read single) != ABSENT || subject(
+                read tracking
+            ) != C {
+                trap;
+            }
+            transfer(mut body, read right, 0usize);
+            if !insert(mut body, 1usize, D) {
+                return 1i32;
+            }
+            if use_count(read body, read second) != 3usize || use_count(read body, read left) != 1usize {
+                trap;
+            }
+            dump(read body);
+        }
+        if subject(read retained) != ABSENT || subject(read single) != ABSENT || subject(
+            read tracking
+        ) != ABSENT {
+            trap;
+        }
+    }
+    if print {
+        emit(NEWLINE);
+    }
+    return 0i32;
+}
+
+fn main(argc: i32, argv: **u8) -> i32 {
+    var count: usize = 1usize;
+    if argc > 1i32 {
+        count = 100000usize;
+    }
+    var i: usize = 0usize;
+    while i < count {
+        if run(argc == 1i32) != 0i32 {
+            return 1i32;
+        }
+        i = i + 1usize;
+    }
+    return 0i32;
+}

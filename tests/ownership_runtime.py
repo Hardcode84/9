@@ -5,7 +5,7 @@
 import os
 
 from host import WINDOWS, run, sanitizer_compiler, sanitizer_flags
-from ownership_support import command
+from ownership_support import ROOT, command, execute
 
 
 def instrument_allocator(source):
@@ -82,3 +82,45 @@ def execute_allocations(
                 raise RuntimeError(
                     f"allocation {failure}: {result.returncode}, {result.stdout!r}, {result.stderr!r}"
                 )
+
+
+def check_native_pair(build, work, sanitize, folder, outputs):
+    """Check the direct C and checked Crust clients against the same traces."""
+    provider, client = folder / "provider.crs", folder / "client.crs"
+    work.mkdir()
+    cc = sanitizer_compiler() if sanitize else "gcc"
+    flags = ["-std=c99", "-pedantic-errors", "-Wall", "-Wextra", "-Werror"]
+    if sanitize:
+        flags += ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+        if not WINDOWS:
+            flags.append("-no-pie")
+    control = work / "control"
+    for level in ("-O0", "-O2"):
+        command([cc, *flags, level, folder / "control.c", "-o", control])
+        assert command([control]).stdout == outputs[0]
+    instrumented = work / "control.c"
+    instrumented.write_text(
+        "#include <stdlib.h>\n"
+        "void *ownership_test_allocate(size_t);\n"
+        "void ownership_test_release(void *);\n"
+        "#define malloc ownership_test_allocate\n"
+        "#define free ownership_test_release\n" + (folder / "control.c").read_text()
+    )
+    renames = work / "control.rsp"
+    renames.write_text("")
+    execute_allocations(instrumented, renames, ROOT, sanitize, outputs)
+    compiler = [build / "crust-ownership-test", "trusted", provider]
+    generated, symbols = work / "client.c", work / "client.rsp"
+    command([*compiler, "--emit", "-o", generated, "--symbols", symbols, client])
+    command([build / "crust-ownership-erasure", "trusted", provider, client])
+    execute(generated, symbols, work, folder.name, sanitize, outputs[0])
+    check_runtime(
+        build,
+        work,
+        ROOT,
+        sanitize,
+        source_path=provider,
+        client_path=client,
+        outputs=outputs,
+    )
+    return compiler, generated, symbols

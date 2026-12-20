@@ -74,6 +74,10 @@ The [PHI relocation experiment](ssa/README.md) compares a checked client
 and a direct C program. It measures mutable traversal, changes to operand
 storage, and the cost of ownership verification on the same input.
 
+The [replacement experiment](observers/README.md) uses the same driver
+with `--case observers`. It checks callbacks that change their own
+registration, transfer between blocks and cleanup of a cycle.
+
 ## Separate graph construction from lowering
 
 Run `build/ownership-cost flow examples/ownership-basics/last-use.crs`.

@@ -107,7 +107,10 @@ def main():
     for name, cmd in commands.items():
         usage = work / f"{name}.usage"
         sample(name, ["/usr/bin/time", "-o", usage, "-f", "%M", *cmd])
-        memory[name] = int(usage.read_text())
+        peak = int(usage.read_text())
+        memory[name] = peak or None
+        if not peak:
+            print(f"{name} peak RSS unavailable (/usr/bin/time returned zero)")
     if "define " not in ir.read_text() or "@main(" not in ir.read_text():
         raise RuntimeError("Missing C control in LLVM output")
     inputs = [

@@ -89,7 +89,10 @@ python3 benchmarks/ownership/ssa.py --cpu 4 --rounds 30 \
 ```
 
 The report records randomized pairs, commands, hashes, phase times and
-95% bootstrap intervals. Each root loads compiled stages in a fresh process.
+95% bootstrap intervals. It gives the total CPU time for the timed runs
+and the peak resident memory for a separate warm-up run. A zero reading
+from `/usr/bin/time` gives `null` in the report. The peak is unavailable
+in this case. Each root loads compiled stages in a fresh process.
 Compare checking with the faster C syntax check. Compare complete C and
 symbol output with Clang LLVM text output with LLVM passes disabled.
 The C input includes its standard headers. Preparation of the stage libraries,

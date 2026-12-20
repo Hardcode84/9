@@ -260,6 +260,26 @@ def check_output_permissions(command, compiler, backend, work, tool_flags):
     assert not list(work.glob(".crust-*")), "driver left temporary files"
 
 
+def check_c_reproducibility(command, compiler, work, build, link_options):
+    source = ROOT / "examples/intrusive/raw.crs"
+    directory = work / "repeat builds"
+    directory.mkdir(exist_ok=True)
+    link = ["--ldflag", build / "libcrust0_host.a", *link_options]
+    for flags in ([], ["--cflag=-g"]):
+        for name, options in (("program.o", ["--object"]), ("program", link)):
+            output = directory / name
+            other = directory / ("parallel-" + name)
+            args = [compiler, *flags, *options, source, "-o"]
+            command([*args, output])
+            reference = output.read_bytes()
+            # Repeat the same build while another invocation shares its directory.
+            parallel_checks(checked_command, [[*args, output], [*args, other]], 2)
+            assert reference == output.read_bytes() == other.read_bytes(), (name, flags)
+            if name == "program":
+                assert command([output]).stdout == b"intrusive: ok\n"
+    assert not list(directory.glob(".crust-*")), "concurrent builds left temporary files"
+
+
 def check_c_runtime(command, compiler, work, cc):
     source = work / "runtime-copy.crs"
     source.write_text(
@@ -1214,6 +1234,7 @@ fn main(argc:i32,argv:**u8)->i32 {
             work.glob(".crust-*")
         ), "driver left temporary files after a completed command"
 
+        check_c_reproducibility(command, compiler, work, build, c_link_options)
         check_c_runtime(command, compiler, work, cc)
         library_source, library_object = work / "library.crs", work / "library.o"
         library_source.write_text("fn answer()->i32{return 42i32;}")

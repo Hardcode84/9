@@ -16,13 +16,23 @@ fn c_driver_object(driver: *CDriver, source: *u8, output: *u8, mode: u32) -> boo
         count = count + 1usize;
         index = index + 1usize;
     }
-    arguments[count] = "-c";
-    arguments[count + 1usize] = "-x";
-    arguments[count + 2usize] = "c";
-    arguments[count + 3usize] = source;
-    arguments[count + 4usize] = "-o";
-    arguments[count + 5usize] = output;
-    return c_driver_run(driver, count + 6usize, mode);
+    // GCC records the source name in the object even with -g0.
+    var mapping: CBuffer = uninit;
+    c_driver_buffer(&driver -> stage -> status, &mapping);
+    c_buffer_text(&mapping, "-ffile-prefix-map=");
+    c_buffer_text(&mapping, c_driver_tool_path(source));
+    c_buffer_text(&mapping, "=crust.c");
+    arguments[count] = c_buffer_end(&mapping);
+    if arguments[count] == null(*u8) {
+        return false;
+    }
+    arguments[count + 1usize] = "-c";
+    arguments[count + 2usize] = "-x";
+    arguments[count + 3usize] = "c";
+    arguments[count + 4usize] = source;
+    arguments[count + 5usize] = "-o";
+    arguments[count + 6usize] = output;
+    return c_driver_run(driver, count + 7usize, mode);
 }
 
 fn c_driver_compile(driver: *CDriver, compile: fn(*CDriver, *u8, *u8, u32) -> bool) -> bool {

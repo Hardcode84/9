@@ -85,6 +85,11 @@ their length. Failure to obtain random bytes fails the output operation.
 The driver checks process status and file operations and
 removes temporary files.
 
+The driver maps the temporary C source path to `crust.c` with the GCC
+option `-ffile-prefix-map`. This keeps the random name out of the ELF
+file symbol and debug information. For repeated builds, use the same
+inputs, working directory, toolchain, and options.
+
 C text and symbol text are separate output files. For new outputs, the driver
 creates both temporary files with mode `0666` and the caller's umask. New object
 files use the same mode. The linker adds execute permission for new executables,

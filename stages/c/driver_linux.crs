@@ -263,6 +263,10 @@ const C_WAIT_EXIT_SHIFT: i32 = 8i32;
 const C_WAIT_EXIT_MASK: i32 = 255i32;
 const C_SIGNAL_STATUS_BASE: i32 = 128i32;
 
+fn c_driver_tool_path(path: *u8) -> *u8 {
+    return path;
+}
+
 fn c_driver_run(driver: *CDriver, count: usize, mode: u32) -> bool {
     (*driver).command[count] = null(*u8);
     var pid: i32 = c_driver_fork();

@@ -118,6 +118,10 @@ fn c_driver_publish(driver: *CDriver, temporary: *u8, output: *u8) -> bool {
         win_publish(driver -> stage -> status.context, temporary, output)
     );
 }
+fn c_driver_tool_path(path: *u8) -> *u8 {
+    return win_basename(path);
+}
+
 fn c_driver_run(driver: *CDriver, count: usize, mode: u32) -> bool {
     driver -> command[count] = null(*u8);
     var status: u32 = 1u32;
@@ -254,7 +258,7 @@ fn c_driver_relative(driver: *CDriver, count: usize) -> unit {
         var item: *CDriverTemp = driver -> temporary;
         while item != null(*CDriverTemp) {
             if c_equal(argument, item -> path) {
-                var base: *u8 = win_basename(argument);
+                var base: *u8 = c_driver_tool_path(argument);
                 if prefix {
                     base = c_driver_join(&driver -> stage -> status, "@", base);
                 }

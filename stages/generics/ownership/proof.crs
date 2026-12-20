@@ -102,6 +102,7 @@ fn og_proof_prepare(proof: *OgProgram, original: *OgProgram) -> bool {
     (*proof).generics.syntax.units = (*original).generics.syntax.units;
     (*proof).generics.syntax.last_unit = (*original).generics.syntax.last_unit;
     (*proof).generics.parameters = (*original).generics.parameters;
+    proof -> generics.captured_types = original -> generics.captured_types;
     (*proof).generics.clone_body = og_proof_body;
     (*proof).parsed_resources = (*original).parsed_resources;
     (*proof).parsed_resources.context = &(*proof).generics.syntax;

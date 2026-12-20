@@ -190,7 +190,7 @@ fn os_live_statement(
 ) -> *u64 {
     var source: *CrustStmt = (*point).source;
     var kind: u32 = (*source).kind;
-    if kind == CRUST_S_BLOCK {
+    if rs_is_block(check -> stage -> resources, kind) {
         return os_live_sequence(check, (*point).body, after, loop);
     }
     if kind == CRUST_S_WHILE {

@@ -27,10 +27,12 @@ fn og_library_type(scope: *OgLibraryScope, syntax: *CrustTypeSyntax, depth: u32)
     if !gs_depth(context, &(*syntax).loc, depth) {
         return false;
     }
-    if (*syntax).kind == CRUST_T_NAME && crust_map_get(
-        &(*scope).parameters,
-        (*syntax).name as usize
-    ) == null(*u8) && !og_library_global(scope, (*syntax).name, &(*syntax).loc) {
+    if (*syntax).kind == CRUST_T_NAME && (
+        crust_map_get(&(*scope).parameters, (*syntax).name as usize) == null(*u8) || gp_captured_type(
+            &scope -> program -> generics,
+            syntax
+        )
+    ) && !og_library_global(scope, (*syntax).name, &(*syntax).loc) {
         return false;
     }
     if !og_library_type(scope, (*syntax).base, depth + 1u32) {

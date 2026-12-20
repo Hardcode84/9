@@ -223,6 +223,10 @@ fn rs_lower_block(function: *RsFunction, source: *CrustStmt, output: *RsStatemen
     if (*stage).failed {
         return false;
     }
+    if falls && source -> kind == rs_kind(stage, RS_EXIT_BLOCK) {
+        rs_error(stage, &source -> loc, "else block must exit without falling through");
+        return false;
+    }
     var block: *CrustStmt = rs_block(stage, &body, &(*source).loc);
     if block == null(*CrustStmt) {
         return false;
@@ -242,7 +246,7 @@ fn rs_lower_statement(function: *RsFunction, source: *CrustStmt, output: *RsStat
     }
     var kind: u32 = (*source).kind;
     var location: *CrustLoc = &(*source).loc;
-    if kind == CRUST_S_BLOCK {
+    if rs_is_block(stage, kind) {
         return rs_lower_block(function, source, output);
     }
     if kind == rs_kind(stage, RS_UNSAFE) {

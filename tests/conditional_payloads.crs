@@ -127,7 +127,45 @@ fn get(m: Message!(u8, u64)) -> u64 {
     }
     trap;
 }
+record Size {
+    small: bool;
+    body: Data!(u64 when !small, u8 when small);
+}
+fn size(small: bool) -> Size {
+    if small {
+        return make Size {
+            small: true,
+            body: make Data!(u64, u8) {
+                tiny: 3u8
+            }
+        };
+    }
+    return make Size {
+        small: false,
+        body: make Data!(u64, u8) {
+            large: 300u64
+        }
+    };
+}
+fn combine_sizes(left: bool, right: bool) -> u64 {
+    let tiny(a) = size(left) else large(b) {
+        let large(c) = size(right) else tiny(d) {
+            return b * 2u64 + d as u64;
+        }
+        return b * 2u64 + c;
+    }
+    let tiny(e) = size(right) else large(f) {
+        return a as u64 * 2u64 + f;
+    }
+    return a as u64 * 2u64 + e as u64;
+}
 fn check_messages() -> unit {
+    if combine_sizes(true, true) != 9u64 || combine_sizes(true, false) != 306u64 || combine_sizes(
+        false,
+        true
+    ) != 603u64 || combine_sizes(false, false) != 900u64 {
+        trap;
+    }
     var m: Message!(u8, u64) = make Message!(u8, u64) {
         kind: MESSAGE_TINY,
         body: make Data!(u64, u8) {

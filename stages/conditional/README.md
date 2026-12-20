@@ -39,7 +39,7 @@ Keep both structures alive until `og_destroy`.
 
 The provider must declare each named tag value that its fields use.
 The client can specialize the imported types and functions with its own
-resources. The same `when` and `match` rules apply to both storage layouts.
+resources. The same `when`, `match`, and `let` rules apply to both storage layouts.
 See the [publication and import driver](../../tests/generics_ownership_import_driver.crs).
 
 ## Single fields
@@ -160,9 +160,14 @@ A move from a direct conditional field or an active storage member consumes
 the enclosing local. The checker must exclude all other live owners in
 that local. For a nested value, move the outer payload to a local first.
 
-For a record with one boolean tag and two conditional storage members, you
-can use a consuming match. The match evaluates the input once. Write each
-member exactly once, in either order.
+## Bind the active member
+
+Use `match` or `let … else` when one boolean tag selects between two
+storage members. Write each member once, in either order. The statement
+evaluates the input once and moves the active payload. For a local
+record, write `move` before its name.
+
+Use `match` when each arm needs its own scope.
 
 ```crust
 match Result!(File, i32)(move result) {
@@ -175,6 +180,37 @@ Each binding belongs to its arm. An omitted binding discards the selected
 payload at arm exit. Ordinary scope cleanup applies on early returns.
 Dropping the whole record tests the explicit tag before each conditional
 owner cleanup. Extraction transfers that obligation to the new local.
+
+Use `let` to keep one payload in the enclosing block. Give both members
+a binding. Write the record type before the first member name.
+
+```crust
+let Result!(File, i32).value(file) = move result else error(status) {
+    return status;
+}
+drop file;
+```
+
+Only the `else` block can use `status`. Every path through that block must
+prevent control from reaching `drop file`. For example, use `return` or
+`trap`. Inside a loop, you can also use `break` or `continue` to exit
+the current iteration. The checker applies the same rule to a generic
+function before a client calls it.
+
+For a direct call to a named function, you can omit the record type.
+The stage uses the declared return type and the type arguments of the
+call. For other expressions, supply the record type.
+
+```crust
+let value(owner) = cell_new(65i64) else error(code) {
+    return code;
+}
+```
+
+Both statements substitute type arguments in nested payloads. For
+example, if the member type is `Box!(T)` and `T` is `File`, the binding
+has type `Box!(File)`. A caller parameter with the name `Box` cannot
+change the definition of `Box` in the provider.
 
 The reader resolves the conditions after it reads all inputs. The ownership
 stage checks definitions and clients. The resource stage emits field access

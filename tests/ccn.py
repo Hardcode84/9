@@ -280,9 +280,16 @@ record Outcome!(T){ok:bool;data:Storage!(T when ok,i32 when !ok);}
 fn inspect!(T)(x:Outcome!(T))->unit{
     match Outcome!(T)(move x){Ok(t){drop t;} Bad(n){if n>0i32 || n<0i32{trap;}}}
 }
+fn unwrap!(T)(x:Outcome!(T))->T{
+    let Outcome!(T).Ok(t)=move x else Bad(n){if n>0i32{trap;}trap;}
+    return move t;
+}
 """,
     )
-    assert counts(suite.command([*commands[-1], match_source]).stdout) == {"inspect": 4}
+    assert counts(suite.command([*commands[-1], match_source]).stdout) == {
+        "inspect": 4,
+        "unwrap": 3,
+    }
     check_inputs(suite, commands)
     wide = check_large(suite, commands)
     check_tutorial(suite)

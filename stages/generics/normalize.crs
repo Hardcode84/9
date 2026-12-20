@@ -80,6 +80,80 @@ fn gp_record_name(program: *GsProgram, source: *CrustTypeSyntax) -> *CrustName {
     return name;
 }
 
+fn gp_captured_type(program: *GsProgram, syntax: *CrustTypeSyntax) -> bool {
+    return program -> captured_types.count != 0usize && crust_map_get(
+        &program -> captured_types,
+        syntax as usize
+    ) != null(*u8);
+}
+
+fn gp_type_parameter(env: *GpEnvironment, source: *CrustTypeSyntax) -> *GsParameter {
+    var param: *GsParameter = crust_map_get(
+        &env -> definition -> bindings,
+        source -> name as usize
+    ) as *GsParameter;
+    if param != null(*GsParameter) && gp_captured_type(env -> program, source) {
+        return null(*GsParameter);
+    }
+    return param;
+}
+
+fn gp_substitute_type(clone: *GsClone, source: *CrustTypeSyntax, depth: u32) -> *CrustTypeSyntax {
+    var env: *GpEnvironment = clone -> user as *GpEnvironment;
+    if source -> kind != CRUST_T_NAME {
+        return gs_clone_standard_type(clone, source, depth);
+    }
+    var param: *GsParameter = gp_type_parameter(env, source);
+    if param != null(*GsParameter) {
+        if source -> param_count != 0usize {
+            gs_error(
+                clone -> context,
+                &source -> loc,
+                "a type parameter cannot take generic arguments"
+            );
+            return null(*CrustTypeSyntax);
+        }
+        // The argument already belongs to the caller's scope.
+        return env -> arguments[param -> index];
+    }
+    var result: *CrustTypeSyntax = gs_clone_standard_type(clone, source, depth);
+    if result == null(*CrustTypeSyntax) || !crust_try_map_set(
+        clone -> context,
+        &env -> program -> captured_types,
+        result as usize,
+        source as *u8
+    ) {
+        return null(*CrustTypeSyntax);
+    }
+    return result;
+}
+
+// Substitute the definition's parameters in a type for use in another scope.
+// Supply one argument per parameter. Keep free type names bound to the provider.
+fn gp_substitute(
+    program: *GsProgram,
+    definition: *GpDefinition,
+    arguments: **CrustTypeSyntax,
+    source: *CrustTypeSyntax
+) -> *CrustTypeSyntax {
+    var env: GpEnvironment = make GpEnvironment {
+        program: program,
+        definition: definition,
+        arguments: arguments,
+        generation: 0u32
+    };
+    var clone: GsClone = make GsClone {
+        context: &program -> syntax,
+        user: &env as *u8,
+        type_syntax: gp_substitute_type,
+        expression: null(fn(*GsClone, *CrustExpr, u32) -> *CrustExpr),
+        statement: null(fn(*GsClone, *CrustStmt, *CrustStmt) -> unit),
+        kind: null(fn(*GsClone, u32) -> u32),
+        body: null(fn(*GsClone, *CrustDecl, u32) -> *CrustStmt)
+    };
+    return gs_clone_type(&clone, source, 0u32);
+}
+
 fn gp_application_definition(
     environment: *GpEnvironment,
     source: *CrustTypeSyntax,
@@ -87,10 +161,7 @@ fn gp_application_definition(
 ) -> *GpDefinition {
     var program: *GsProgram = (*environment).program;
     var context: *CrustContext = &(*program).context;
-    if crust_map_get(
-        &(*(*environment).definition).bindings,
-        (*source).name as usize
-    ) != null(*u8) {
+    if gp_type_parameter(environment, source) != null(*GsParameter) {
         gs_error(
             context,
             &(*source).loc,
@@ -303,10 +374,7 @@ fn gp_clone_type(clone: *GsClone, source: *CrustTypeSyntax, depth: u32) -> *Crus
         }
         return gp_named_type((*clone).context, source, (*declaration).name);
     }
-    var parameter: *GsParameter = crust_map_get(
-        &(*(*environment).definition).bindings,
-        (*source).name as usize
-    ) as *GsParameter;
+    var parameter: *GsParameter = gp_type_parameter(environment, source);
     if parameter != null(*GsParameter) {
         return (*environment).arguments[(*parameter).index];
     }

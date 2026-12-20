@@ -145,6 +145,14 @@ rejects extraction through a loan or with another possible live owner.
 Cleanup of the intact record uses the explicit tag to select each live
 owner. The stage erases all proof state.
 
+If one boolean tag selects between two storage members, you can use
+[`match` or `let … else`](../stages/conditional/README.md#bind-the-active-member).
+Each statement evaluates its input once and moves the active payload.
+Each `match` arm has its own scope. With `let`, the first binding is
+available after the statement in the same block. The second binding
+is available only in the `else` block. The checker must prove that
+control cannot reach the next statement from that block.
+
 ## Native resources
 
 Ownership and representation are separate. An owned integer is not copyable

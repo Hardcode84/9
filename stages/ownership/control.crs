@@ -22,7 +22,7 @@ fn os_statement(check: *OsCheck, state: *OsState, statement: *CrustStmt) -> unit
 
 fn os_statement_inner(check: *OsCheck, state: *OsState, statement: *CrustStmt) -> unit {
     var kind: u32 = (*statement).kind;
-    if kind == CRUST_S_BLOCK {
+    if rs_is_block(check -> stage -> resources, kind) {
         os_block(check, state, statement);
         return;
     }
@@ -96,7 +96,11 @@ fn os_block(check: *OsCheck, state: *OsState, statement: *CrustStmt) -> unit {
         os_statement(check, state, child);
         child = (*child).next;
     }
-    if (*state).flow == OS_NORMAL {
+    if (*state).flow == OS_NORMAL && !os_failed(check) {
+        if statement -> kind == rs_kind(check -> stage -> resources, RS_EXIT_BLOCK) {
+            os_error(check, &statement -> loc, "else block must exit without falling through");
+            return;
+        }
         var point: *OsLivePoint = os_live_point(check, statement);
         if point != null(*OsLivePoint) {
             os_live_end(check, state, (*point).after, &(*statement).loc);

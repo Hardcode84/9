@@ -27,6 +27,7 @@ record GsProgram {
     context: CrustContext;
     parameters: CrustMap;
     declarations: CrustMap;
+    captured_types: CrustMap;
     instance_cache: CrustMap;
     first: *GpDefinition;
     last: *GpDefinition;

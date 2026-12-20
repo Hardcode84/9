@@ -136,6 +136,25 @@ fn consume!(T,E)(r:Result!(T,E))->unit {
         error(code){drop code;}
     }
 }
+record Box!(K){item:K;}
+record Wrapped!(T,E){ok:bool;data:Storage!(Box!(T) when ok, E when !ok);}
+fn take(r:Wrapped!(i32,i32))->i32{
+    match Wrapped!(i32,i32)(move r){value(b){return b.item;}error(e){return e;}}
+}
+fn split!(E,T)(r:Wrapped!(T,E))->Result!(Box!(T),E){
+    let Wrapped!(T,E).value(b) = move r else error(e) {return err!(Box!(T),E)(move e);}
+    return ok!(Box!(T),E)(move b);
+}
+fn check!(Box,T)(r:Wrapped!(Box,T))->unit{
+    let value(b) = split!(T,Box)(move r) else error(e){return;}
+    drop b;
+}
+record Fixed{id:i32;}
+record Reply!(A){ok:bool;data:Storage!(Fixed when ok,A when !ok);}
+fn extract!(Fixed)(r:Reply!(Fixed))->i32{
+    let Reply!(Fixed).value(x)=move r else error(e){return 0i32;}
+    return x.id;
+}
 record Optional!(T){kind:u32;value:T when kind==PRESENT;}
 const PRESENT:u32=7u32;
 """
@@ -155,6 +174,47 @@ fn main(argc:i32,argv:**u8)->i32 {
     if d.kind==PRESENT {var t:Token=move d.value;drop t;}else{trap;}
     var e:Result!(Token,i32)=ok!(Token,i32)(make Token{id:69i32});
     match Result!(Token,i32)(move e){value(t){drop t;}error{trap;}}
+    return 0i32;
+}
+"""
+
+
+BINDING_CLIENT = """
+extern fn emit(c:i32)->i32 foreign(scalar)="putchar";
+resource Token{id:i32;} drop finish;
+fn finish(t:mut Token)->unit {emit(t.id);}
+fn let(x:i32)->unit{if x!=7i32{trap;}}
+fn make_token(id:i32)->Result!(Token,i32){emit(70i32);return ok!(Token,i32)(make Token{id:id});}
+fn main(argc:i32,argv:**u8)->i32 {
+    let(7i32);
+    let value(t) = make_token(71i32) else error(code){return code;}
+    drop t;
+    var w:Wrapped!(i32,i32)=make Wrapped!(i32,i32){
+        ok:true,data:make Storage!(Box!(i32),i32){value:make Box!(i32){item:5i32}}
+    };
+    if take(move w)!=5i32{trap;}
+    var r:Reply!(i32)=make Reply!(i32){
+        ok:true,data:make Storage!(Fixed,i32){value:make Fixed{id:6i32}}
+    };
+    if extract!(i32)(move r)!=6i32{trap;}
+    var x:Wrapped!(Token,i32)=make Wrapped!(Token,i32){
+        ok:true,data:make Storage!(Box!(Token),i32){value:make Box!(Token){item:make Token{id:72i32}}}
+    };
+    check!(Token,i32)(move x);
+    var y:Wrapped!(i32,Token)=make Wrapped!(i32,Token){
+        ok:false,data:make Storage!(Box!(i32),Token){error:make Token{id:73i32}}
+    };
+    check!(i32,Token)(move y);
+    let error(n)=err!(Token,i32)(7i32) else value(unused){trap;}
+    if n!=7i32{trap;}
+    var i:i32=0i32;
+    while true{
+        i=i+1i32;
+        let error(code) = ok!(Token,i32)(make Token{id:73i32+i}) else value(item){
+            if i==1i32{continue;}else{break;}
+        }
+        return code;
+    }
     return 0i32;
 }
 """
@@ -184,6 +244,7 @@ def check_conditional_library(suite, driver, layout, sanitize):
         (client_args("files", files), b"FF"),
         (client_args("heap", heap), b"AB\n"),
         (client_args("tokens", CONDITIONAL_CLIENT), b"ABCDE"),
+        (client_args("bindings", BINDING_CLIENT), b"FGHIJK"),
     ]
     for args, _ in cases:
         output, symbols, client = args[6:]
@@ -239,6 +300,12 @@ def check_conditional_library(suite, driver, layout, sanitize):
         ("unbound", "record Bad{tag:u32;payload:i32 when tag==ABSENT;}", b"typed integer constant"),
         ("overlap", definitions.replace("when !ok", "when ok"), b"disjoint cases"),
         ("wrong-member", definitions.replace("ok: true", "ok: false"), b"does not match"),
+        (
+            "provider-fallthrough",
+            definitions
+            + "fn bad!(T,E)(r:Result!(T,E))->unit{let Result!(T,E).value(x)=move r else error(e){drop e;}drop x;}",
+            b"else block must exit",
+        ),
         (
             "provider-inactive-move",
             definitions

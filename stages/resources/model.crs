@@ -8,7 +8,8 @@ const RS_DEFER: u32 = 3u32;
 const RS_UNSAFE: u32 = 4u32;
 const RS_FORGET: u32 = 5u32;
 const RS_DROP: u32 = 6u32;
-const RS_END: u32 = 7u32;
+const RS_EXIT_BLOCK: u32 = 7u32;
+const RS_END: u32 = 8u32;
 
 record RsResource {
     declaration: *CrustDecl;

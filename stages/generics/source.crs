@@ -14,6 +14,7 @@ fn gp_init(program: *GsProgram, allocator: *CrustAllocator, namespace: u64) -> u
         capacity: 0usize
     };
     (*program).declarations = (*program).parameters;
+    program -> captured_types = program -> parameters;
     (*program).instance_cache = (*program).parameters;
     (*program).first = null(*GpDefinition);
     (*program).last = null(*GpDefinition);

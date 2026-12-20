@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn cf_match_shape(stage: *RsStage, app: *CrustTypeSyntax) -> *RsGuard {
+fn cf_match_shape(stage: *RsStage, app: *CrustTypeSyntax, loc: *CrustLoc) -> *RsGuard {
     var shape: *RsShape = rs_shape(stage, (*app).name);
     if shape != null(*RsShape) {
         var first: *RsGuard = (*shape).guards;
@@ -15,101 +15,195 @@ fn cf_match_shape(stage: *RsStage, app: *CrustTypeSyntax) -> *RsGuard {
     }
     rs_error(
         stage,
-        &(*app).loc,
-        "match requires two storage members selected by one boolean"
+        loc,
+        "conditional binding requires two storage members selected by one boolean"
     );
     return null(*RsGuard);
 }
 
-fn cf_bind(
+fn cf_callee(value: *CrustExpr) -> *CrustExpr {
+    var call: *CrustExpr = rs_ungroup(value);
+    if call -> kind == CRUST_E_CALL {
+        var callee: *CrustExpr = rs_ungroup(call -> left);
+        if callee -> kind == CRUST_E_NAME {
+            return callee;
+        }
+    }
+    return null(*CrustExpr);
+}
+
+fn cf_call_type(program: *OgProgram, value: *CrustExpr) -> *CrustTypeSyntax {
+    var callee: *CrustExpr = cf_callee(value);
+    var def: *GpDefinition = null(*GpDefinition);
+    if callee != null(*CrustExpr) {
+        def = cf_definition(program, callee -> name);
+    }
+    if def == null(*GpDefinition) || (
+        def -> source -> kind != CRUST_D_FUNCTION && def -> source -> kind != CRUST_D_EXTERN
+    ) {
+        rs_error(
+            &program -> parsed_resources,
+            &value -> loc,
+            "let requires an explicit conditional record type for this expression"
+        );
+        return null(*CrustTypeSyntax);
+    }
+    var app: *CrustTypeSyntax = callee -> syntax_type;
+    var count: usize = 0usize;
+    var arguments: **CrustTypeSyntax = null(**CrustTypeSyntax);
+    if app != null(*CrustTypeSyntax) {
+        count = app -> param_count;
+        arguments = app -> params;
+    }
+    if count != def -> bindings.count {
+        rs_error(
+            &program -> parsed_resources,
+            &callee -> loc,
+            "wrong number of generic call arguments"
+        );
+        return null(*CrustTypeSyntax);
+    }
+    return gp_substitute(&program -> generics, def, arguments, def -> source -> syntax_type);
+}
+
+fn cf_binding(
     program: *OgProgram,
     stage: *CfStage,
     tmp: *CrustStmt,
     arm: *CfArm,
     guard: *RsGuard
+) -> *CrustStmt {
+    var resources: *RsStage = &program -> parsed_resources;
+    var app: *CrustTypeSyntax = tmp -> syntax_type;
+    var payload: *CrustTypeSyntax = crust_map_get(&stage -> payloads, guard as usize) as *CrustTypeSyntax;
+    var loc: *CrustLoc = &tmp -> loc;
+    if arm -> block != null(*CrustStmt) {
+        loc = &arm -> block -> loc;
+    }
+    var bind: *CrustStmt = rs_stmt_node(resources, CRUST_S_VAR, loc);
+    var base: *CrustExpr = rs_named(resources, tmp -> name, loc);
+    var data: *CrustExpr = rs_member(resources, base, guard -> field, loc);
+    var take: *CrustExpr = rs_expr_node(resources, rs_kind(resources, RS_MOVE), loc);
+    if resources -> failed {
+        return null(*CrustStmt);
+    }
+    take -> left = rs_member(resources, data, guard -> member, loc);
+    bind -> name = arm -> binding;
+    if bind -> name == null(*CrustName) {
+        bind -> name = rs_name(resources);
+    }
+    if resources -> failed {
+        return null(*CrustStmt);
+    }
+    bind -> syntax_type = gp_substitute(
+        &program -> generics,
+        cf_definition(program, app -> name),
+        app -> params,
+        payload
+    );
+    bind -> value = take;
+    if bind -> syntax_type == null(*CrustTypeSyntax) {
+        return null(*CrustStmt);
+    }
+    return bind;
+}
+
+fn cf_lower_arms(
+    program: *OgProgram,
+    stage: *CfStage,
+    op: *CfOperation,
+    first: *RsGuard,
+    second: *RsGuard
 ) -> bool {
-    var resources: *RsStage = &(*program).parsed_resources;
-    var app: *CrustTypeSyntax = (*tmp).syntax_type;
-    var params: *GpParameters = cf_definition(program, app -> name) -> parameters;
-    var payload: *CrustTypeSyntax = crust_map_get(&(*stage).payloads, guard as usize) as *CrustTypeSyntax;
-    if params != null(*GpParameters) {
-        if (*params).count != (*app).param_count {
-            rs_error(resources, &(*app).loc, "wrong number of match arguments");
+    var resources: *RsStage = &program -> parsed_resources;
+    var stmt: *CrustStmt = op -> statement;
+    var loc: *CrustLoc = &stmt -> loc;
+    var tmp: *CrustStmt = stmt;
+    var branch: *CrustStmt = stmt -> body;
+    if stmt -> kind == CRUST_S_IF {
+        branch = rs_stmt_node(resources, CRUST_S_IF, loc);
+        if branch == null(*CrustStmt) {
             return false;
         }
-        var actual: *CrustTypeSyntax = cf_argument(params, app, (*payload).name);
-        if actual != null(*CrustTypeSyntax) {
-            payload = actual;
+        branch -> body = stmt -> body;
+        branch -> body -> kind = rs_kind(resources, RS_EXIT_BLOCK);
+        branch -> next = stmt -> next;
+        stmt -> kind = CRUST_S_VAR;
+        stmt -> body = null(*CrustStmt);
+    } else {
+        tmp = rs_stmt_node(resources, CRUST_S_VAR, loc);
+        if tmp == null(*CrustStmt) {
+            return false;
         }
+        tmp -> value = stmt -> value;
+        stmt -> body = tmp;
+        stmt -> value = null(*CrustExpr);
     }
-    var loc: *CrustLoc = &(*(*arm).block).loc;
-    var bind: *CrustStmt = rs_stmt_node(resources, CRUST_S_VAR, loc);
-    var base: *CrustExpr = rs_named(resources, (*tmp).name, loc);
-    var data: *CrustExpr = rs_member(resources, base, (*guard).field, loc);
-    var take: *CrustExpr = rs_expr_node(resources, rs_kind(resources, RS_MOVE), loc);
-    if (*resources).failed {
+    tmp -> next = branch;
+    tmp -> syntax_type = op -> application;
+    tmp -> name = rs_name(resources);
+    var base: *CrustExpr = rs_named(resources, tmp -> name, loc);
+    var tag: *CrustExpr = rs_member(resources, base, first -> tag, loc);
+    if first -> value == 0u64 {
+        tag = rs_unary(resources, CRUST_OP_NOT, tag, loc);
+    }
+    var arm: *CfArm = op -> arms;
+    var left: *CrustStmt = cf_binding(program, stage, tmp, arm, first);
+    if left == null(*CrustStmt) {
         return false;
     }
-    (*take).left = rs_member(resources, data, (*guard).member, loc);
-    (*bind).name = (*arm).binding;
-    if (*bind).name == null(*CrustName) {
-        (*bind).name = rs_name(resources);
+    var right: *CrustStmt = cf_binding(program, stage, tmp, arm -> next, second);
+    if right == null(*CrustStmt) {
+        return false;
     }
-    (*bind).syntax_type = payload;
-    (*bind).value = take;
-    (*bind).next = (*(*arm).block).body;
-    (*(*arm).block).body = bind;
-    return!(*resources).failed;
+    left -> next = arm -> block -> body;
+    arm -> block -> body = left;
+    branch -> expr = tag;
+    if arm -> next -> block == null(*CrustStmt) {
+        right -> next = branch -> next;
+        branch -> next = right;
+    } else {
+        right -> next = arm -> next -> block -> body;
+        arm -> next -> block -> body = right;
+    }
+    return true;
 }
 
 fn cf_lower(program: *OgProgram, stage: *CfStage, op: *CfOperation) -> bool {
-    var resources: *RsStage = &(*program).parsed_resources;
-    var stmt: *CrustStmt = (*op).statement;
-    var loc: *CrustLoc = &(*stmt).loc;
-    var first: *RsGuard = cf_match_shape(resources, (*op).application);
+    var resources: *RsStage = &program -> parsed_resources;
+    var loc: *CrustLoc = &op -> statement -> loc;
+    if op -> application == null(*CrustTypeSyntax) {
+        op -> application = cf_call_type(program, op -> statement -> value);
+        if op -> application == null(*CrustTypeSyntax) {
+            return false;
+        }
+    }
+    var app: *CrustTypeSyntax = op -> application;
+    var first: *RsGuard = cf_match_shape(resources, app, loc);
     if first == null(*RsGuard) {
         return false;
     }
-    var second: *RsGuard = (*first).next;
-    var arm: *CfArm = (*op).arms;
-    if (*arm).next == null(*CfArm) || (*(*arm).next).next != null(*CfArm) {
+    if cf_definition(program, app -> name) -> bindings.count != app -> param_count {
+        rs_error(resources, &app -> loc, "wrong number of conditional record type arguments");
+        return false;
+    }
+    var second: *RsGuard = first -> next;
+    var arm: *CfArm = op -> arms;
+    if arm -> next == null(*CfArm) || arm -> next -> next != null(*CfArm) {
         rs_error(resources, loc, "owned match must cover every member");
         return false;
     }
-    if (*arm).name == (*(*arm).next).name {
-        rs_error(resources, loc, "duplicate match arm");
+    if arm -> name == arm -> next -> name {
+        rs_error(resources, loc, "duplicate storage member in conditional binding");
         return false;
     }
-    if (*arm).name == (*second).member {
+    if arm -> name == second -> member {
         second = first;
-        first = (*first).next;
+        first = first -> next;
     }
-    if (*arm).name != (*first).member || (*(*arm).next).name != (*second).member {
+    if arm -> name != first -> member || arm -> next -> name != second -> member {
         rs_error(resources, loc, "unknown storage member");
         return false;
     }
-    var tmp: *CrustStmt = rs_stmt_node(resources, CRUST_S_VAR, loc);
-    if tmp == null(*CrustStmt) {
-        return false;
-    }
-    var branch: *CrustStmt = (*stmt).body;
-    (*tmp).next = branch;
-    (*stmt).body = tmp;
-    (*tmp).value = (*stmt).value;
-    (*stmt).value = null(*CrustExpr);
-    (*tmp).syntax_type = (*op).application;
-    (*tmp).name = rs_name(resources);
-    var base: *CrustExpr = rs_named(resources, (*tmp).name, loc);
-    var tag: *CrustExpr = rs_member(resources, base, (*first).tag, loc);
-    if (*first).value == 0u64 {
-        tag = rs_unary(resources, CRUST_OP_NOT, tag, loc);
-    }
-    (*branch).expr = tag;
-    return!(*resources).failed && cf_bind(program, stage, tmp, arm, first) && cf_bind(
-        program,
-        stage,
-        tmp,
-        (*arm).next,
-        second
-    );
+    return cf_lower_arms(program, stage, op, first, second);
 }

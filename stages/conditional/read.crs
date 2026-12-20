@@ -123,6 +123,54 @@ fn cf_branches(reader: *CrustReader, op: *CfOperation) -> bool {
     return false;
 }
 
+fn cf_read_arm(reader: *CrustReader, name: *CrustName, required: bool) -> *CfArm {
+    var arm: *CfArm = rr_alloc(reader, sizeof(CfArm), alignof(CfArm)) as *CfArm;
+    if arm == null(*CfArm) {
+        return arm;
+    }
+    arm -> name = name;
+    if required || reader -> token.kind == RR_LPAREN {
+        if !rr_expect(reader, RR_LPAREN, "expected '('") {
+            return null(*CfArm);
+        }
+        arm -> binding = rr_name(reader);
+        if !rr_expect(reader, RR_RPAREN, "expected ')'") {
+            return null(*CfArm);
+        }
+    }
+    return arm;
+}
+
+fn cf_read_let(reader: *CrustReader, op: *CfOperation) -> bool {
+    var name: *CrustName = op -> application -> name;
+    if reader -> token.kind == RR_DOT || op -> application -> param_count != 0usize {
+        if !rr_expect(reader, RR_DOT, "expected '.' before the storage member") {
+            return false;
+        }
+        name = rr_name(reader);
+    } else {
+        op -> application = null(*CrustTypeSyntax);
+    }
+    var success: *CfArm = cf_read_arm(reader, name, true);
+    if success == null(*CfArm) || !rr_expect(reader, RR_ASSIGN, "expected '='") {
+        return false;
+    }
+    op -> statement -> value = rr_expression(reader);
+    if !rr_expect(reader, RR_ELSE, "expected 'else'") {
+        return false;
+    }
+    var failure: *CfArm = cf_read_arm(reader, rr_name(reader), true);
+    if failure == null(*CfArm) {
+        return false;
+    }
+    failure -> block = rr_block(reader);
+    failure -> next = success;
+    op -> arms = failure;
+    op -> statement -> kind = CRUST_S_IF;
+    op -> statement -> body = failure -> block;
+    return failure -> block != null(*CrustStmt);
+}
+
 fn cf_read_match(reader: *CrustReader, op: *CfOperation) -> bool {
     if !rr_expect(reader, RR_LPAREN, "expected '('") {
         return false;
@@ -137,16 +185,9 @@ fn cf_read_match(reader: *CrustReader, op: *CfOperation) -> bool {
     }
     var tail: **CfArm = &(*op).arms;
     while (*reader).token.kind != RR_RBRACE &&!(*reader).failed {
-        var arm: *CfArm = rr_alloc(reader, sizeof(CfArm), alignof(CfArm)) as *CfArm;
+        var arm: *CfArm = cf_read_arm(reader, rr_name(reader), false);
         if arm == null(*CfArm) {
             return false;
-        }
-        (*arm).name = rr_name(reader);
-        if rr_take(reader, RR_LPAREN) {
-            (*arm).binding = rr_name(reader);
-            if !rr_expect(reader, RR_RPAREN, "expected ')'") {
-                return false;
-            }
         }
         (*arm).block = rr_block(reader);
         *tail = arm;
@@ -156,7 +197,13 @@ fn cf_read_match(reader: *CrustReader, op: *CfOperation) -> bool {
 }
 
 fn cf_statement(reader: *CrustReader, user: *u8) -> *CrustStmt {
-    if !rr_is_name(reader, "match") {
+    var binding: bool = rr_is_name(reader, "let");
+    if binding {
+        var probe: CrustReader = *reader;
+        if !rr_next(&probe) || probe.token.kind != RR_NAME {
+            return null(*CrustStmt);
+        }
+    } else if !rr_is_name(reader, "match") {
         return null(*CrustStmt);
     }
     var stage: *CfStage = user as *CfStage;
@@ -173,7 +220,11 @@ fn cf_statement(reader: *CrustReader, user: *u8) -> *CrustStmt {
         rr_error(reader, (*reader).token.offset, "expected a conditional record type");
         return null(*CrustStmt);
     }
-    if !cf_read_match(reader, op) {
+    if binding {
+        if !cf_read_let(reader, op) {
+            return null(*CrustStmt);
+        }
+    } else if !cf_read_match(reader, op) {
         return null(*CrustStmt);
     }
     (*op).next = (*stage).operations;

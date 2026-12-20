@@ -70,7 +70,7 @@ fn og_allocation_read(program: *OgProgram, text: *u8, identity: u64, trusted: bo
 }
 
 fn og_allocation_union(program: *OgProgram) -> bool {
-    var text: *u8 = "union Storage!(A,B){Ok:A;Err:B;} record Result!(T,E){ok:bool;data:Storage!(T when ok,E when !ok);} resource File{fd:i32;} drop finish; fn finish(x:mut File)->unit{} fn main(argc:i32,argv:**u8)->i32{var x:Result!(File,i32)=make Result!(File,i32){ok:true,data:make Storage!(File,i32){Ok:make File{fd:7i32}}};match Result!(File,i32)(move x){Ok(file){return file.fd;} Err(code){return code;}}}";
+    var text: *u8 = "union Storage!(A,B){Ok:A;Err:B;} record Box!(K){item:K;} record Result!(T,E){ok:bool;data:Storage!(Box!(T) when ok,E when !ok);} resource File{fd:i32;} drop finish; fn finish(x:mut File)->unit{} fn load!(T)(x:T)->Result!(T,i32){return make Result!(T,i32){ok:true,data:make Storage!(Box!(T),i32){Ok:make Box!(T){item:move x}}};} fn main(argc:i32,argv:**u8)->i32{let Ok(a)=load!(File)(make File{fd:7i32}) else Err(code){return code;}match Result!(File,i32)(load!(File)(make File{fd:8i32})){Ok(b){return a.item.fd+b.item.fd;} Err(code){return code;}}}";
     return og_allocation_storage(program, text);
 }
 

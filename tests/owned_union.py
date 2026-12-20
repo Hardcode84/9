@@ -158,6 +158,66 @@ def rejection_cases(overlap=True):
             "out of range",
         ),
         "optional-domain": ("domain Graph(Opt);", "domain-free"),
+        "let-no-move": (
+            "fn bad(x:Choice)->unit{let Choice.value(t)=x else error(e){return;}}",
+            copy,
+        ),
+        "let-reuse": (
+            "fn bad(x:Choice)->unit{let Choice.value(t)=move x else error(e){return;}drop x;}",
+            moved,
+        ),
+        "let-double-move": (
+            "fn bad(x:Choice)->unit{let Choice.value(t)=move x else error(e){return;}drop t;drop t;}",
+            moved,
+        ),
+        "let-escaped-error": (
+            "fn bad(x:Choice)->unit{let Choice.value(t)=move x else error(e){return;}drop e;}",
+            "place requires a visible local or constant",
+        ),
+        "let-early-success": (
+            "fn bad(x:Choice)->unit{let Choice.value(t)=move x else error(e){drop t;return;}}",
+            "place requires a visible local or constant",
+        ),
+        "let-fallthrough": (
+            "fn bad(x:Choice)->unit{let Choice.value(t)=move x else error(e){}}",
+            "else block must exit",
+        ),
+        "let-partial-return": (
+            "fn bad(x:Choice)->unit{let Choice.value(t)=move x else error(e){if e==0i32{return;}}}",
+            "else block must exit",
+        ),
+        "let-scalar-fallthrough": (
+            "fn bad(x:Result!(i32,i32))->unit{let Result!(i32,i32).value(t)=move x else error(e){}}",
+            "else block must exit",
+        ),
+        "let-duplicate": (
+            "fn bad(x:Choice)->unit{let Choice.value(t)=move x else value(e){return;}}",
+            "duplicate storage member in conditional binding",
+        ),
+        "let-unknown": (
+            "fn bad(x:Choice)->unit{let Choice.value(t)=move x else other(e){return;}}",
+            "unknown storage member",
+        ),
+        "let-no-storage": (
+            "fn get()->i32{return 0i32;}fn bad()->unit{let value(t)=get() else error(e){return;}}",
+            "conditional binding requires two storage members",
+        ),
+        "let-arity": (
+            "fn bad(x:Result!(Token,i32))->unit{let Result!(Token).value(t)=move x else error(e){return;}}",
+            "wrong number of conditional record type arguments",
+        ),
+        "let-no-type": (
+            "fn bad(x:Choice)->unit{let value(t)=move x else error(e){return;}}",
+            "requires an explicit conditional record type",
+        ),
+        "let-call-arity": (
+            "fn id!(T)(x:T)->T{return move x;}fn bad(x:Choice)->unit{let value(t)=id(move x) else error(e){return;}}",
+            "wrong number of generic call arguments",
+        ),
+        "let-missing-binding": (
+            "fn bad(x:Choice)->unit{let Choice.value(t)=move x else error{return;}}",
+            "expected '('",
+        ),
         "no-move": ("fn bad(x:Choice)->unit{match Choice(x){value{} error{}}}", copy),
         "second-use": (
             "fn bad(x:Choice)->unit{match Choice(move x){value{} error{}}drop x;}",
@@ -257,11 +317,11 @@ def rejection_cases(overlap=True):
         ),
         "arity": (
             "fn bad(x:Result!(Token,i32))->unit{match Result!(Token)(move x){value{} error{}}}",
-            "wrong number of match arguments",
+            "wrong number of conditional record type arguments",
         ),
         "repeated-arm": (
             "fn bad(x:Choice)->unit{match Choice(move x){value{} value{}}}",
-            "duplicate match arm",
+            "duplicate storage member in conditional binding",
         ),
         "unknown-arm": (
             "fn bad(x:Choice)->unit{match Choice(move x){value{} other{}}}",

@@ -56,9 +56,18 @@ next assignment with `assignment would overwrite a live owner`.
 
 ## Heap ownership
 
-The [heap client](heap.crs) uses `Result!(CellOwner, i32)`. If allocation
-fails, `cell_new` returns an error. On success, the caller moves the owner
-out of the result. A view of the first cell stays valid when the program
+The [heap client](heap.crs) uses the return type of `cell_new`,
+`Result!(CellOwner, i32)`, for each [binding](../../stages/conditional/README.md#bind-the-active-member).
+
+```crust
+let value(owner) = cell_new(65i64) else error(code) {
+    return code;
+}
+```
+
+If allocation fails, the caller returns the error code. This return
+releases any owners that are still live. On success, the caller can use
+`owner` after the block. A view of the first cell stays valid when the program
 drops a different cell. The program ends the view before it drops the
 first owner. It then allocates a replacement.
 

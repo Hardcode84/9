@@ -79,17 +79,10 @@ def sources():
     paths = [
         Path(__file__).relative_to(Path.cwd()) if Path(__file__).is_absolute() else Path(__file__),
         BASE_PATH,
-        Path("tools/api.py"),
     ]
-    for directory, pattern in (
-        ("src", "*.c"),
-        ("include", "*.h"),
-        ("runtime", "*.c"),
-        ("api", "*.crs"),
-        ("stages/c", "*.crs"),
-    ):
-        paths.extend(sorted(Path(directory).rglob(pattern)))
-    return {str(path): BASE.sha256(path) for path in paths}
+    hashes = BASE.compiler_sources()
+    hashes.update({str(path): BASE.sha256(path) for path in paths})
+    return hashes
 
 
 def file_info(path):
@@ -132,7 +125,9 @@ def prepare(build):
                 f"BUILD={build}",
                 "CC=gcc",
                 "CFLAGS=-O2 -g0",
-                "all",
+                str(build / "crust0"),
+                str(library),
+                str(host),
             ],
         ),
         (

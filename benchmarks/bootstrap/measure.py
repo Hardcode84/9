@@ -165,11 +165,21 @@ def measure(command):
 
 
 def compiler_sources():
-    paths = [Path("Makefile")]
+    paths = [
+        Path("Makefile"),
+        Path("crust0_amalg.c"),
+        Path("tools/api.py"),
+        Path("tools/prelude.py"),
+        Path("tests/prepare.py"),
+        Path("tests/host.py"),
+    ]
     for directory, pattern in (
         ("src", "*.c"),
         ("src", "*.h"),
         ("include", "*.h"),
+        ("include", "*.inc"),
+        ("api", "*.crs"),
+        ("stages", "*.crs"),
         ("runtime", "*.c"),
     ):
         paths.extend(sorted(Path(directory).rglob(pattern)))
@@ -361,7 +371,7 @@ def main():
         f"BUILD={args.compiler.parent}",
         "CC=gcc",
         "CFLAGS=-O2 -g0",
-        "all",
+        str(args.compiler),
     ]
     source_hashes = compiler_sources()
     script_hash = sha256("benchmarks/bootstrap/measure.py")
@@ -371,8 +381,13 @@ def main():
     if compiler_sources() != source_hashes:
         raise RuntimeError("Compiler source changed during the isolated build")
     print("Isolated compiler build complete", flush=True)
+    # Rebuild the witness with the measured compiler. Its test-tools prerequisite is phony.
     witness_build = [
         "make",
+        "-o",
+        str(args.compiler),
+        "-W",
+        str(witness_source),
         "-j1",
         f"BUILD={args.compiler.parent}",
         "CC=gcc",
@@ -471,6 +486,7 @@ def main():
         },
         "build": {
             "command": build,
+            "witness_command": witness_build,
             "wall_ns": build_ns,
             "stdout_sha256": hashlib.sha256(build_output.encode()).hexdigest(),
             "source_sha256": source_hashes,

@@ -15,20 +15,32 @@ fn rs_seed_if(
     depth: u32
 ) -> unit {
     var stage: *RsStage = (*function).stage;
-    var yes: *RsChain = rs_terminal(function);
     var done: *RsChain = rs_terminal(function);
     var branch: *CrustStmt = rs_stmt_node(stage, CRUST_S_IF, &(*source).loc);
     if (*stage).failed {
         return;
     }
-    (*branch).expr = (*source).expr;
-    (*branch).body = rs_jump(function, CRUST_S_GOTO, yes, &(*source).loc);
-    rs_append(output, branch);
-    if (*source).otherwise != null(*CrustStmt) {
+    if (*source).otherwise == null(*CrustStmt) {
+        (*branch).expr = rs_unary(
+            stage,
+            CRUST_OP_NOT,
+            (*source).expr,
+            &(*source).loc
+        );
+        (*branch).body = rs_jump(function, CRUST_S_GOTO, done, &(*source).loc);
+        rs_append(output, branch);
+    } else {
+        var yes: *RsChain = rs_terminal(function);
+        if yes == null(*RsChain) {
+            return;
+        }
+        (*branch).expr = (*source).expr;
+        (*branch).body = rs_jump(function, CRUST_S_GOTO, yes, &(*source).loc);
+        rs_append(output, branch);
         rs_seed_statement(function, (*source).otherwise, output, depth + 1u32);
+        rs_append(output, rs_jump(function, CRUST_S_GOTO, done, &(*source).loc));
+        rs_append(output, rs_jump(function, CRUST_S_LABEL, yes, &(*source).loc));
     }
-    rs_append(output, rs_jump(function, CRUST_S_GOTO, done, &(*source).loc));
-    rs_append(output, rs_jump(function, CRUST_S_LABEL, yes, &(*source).loc));
     rs_seed_statement(function, (*source).body, output, depth + 1u32);
     rs_append(output, rs_jump(function, CRUST_S_LABEL, done, &(*source).loc));
 }
@@ -41,22 +53,11 @@ fn rs_seed_while(
 ) -> unit {
     var stage: *RsStage = (*function).stage;
     var loop: *RsLoop = crust_map_get(&(*function).loop_targets, source as usize) as *RsLoop;
-    var branch: *CrustStmt = rs_stmt_node(stage, CRUST_S_IF, &(*source).loc);
-    if (*stage).failed {
-        return;
-    }
     rs_append(
         output,
         rs_jump(function, CRUST_S_LABEL, (*loop).continue_target, &(*source).loc)
     );
-    (*branch).expr = rs_unary(stage, CRUST_OP_NOT, (*source).expr, &(*source).loc);
-    (*branch).body = rs_jump(
-        function,
-        CRUST_S_GOTO,
-        (*loop).break_target,
-        &(*source).loc
-    );
-    rs_append(output, branch);
+    // The loop body starts with the condition effects and the conditional break.
     rs_seed_statement(function, (*source).body, output, depth + 1u32);
     rs_append(
         output,
@@ -83,12 +84,10 @@ fn rs_seed_block(
     }
     var exit: *RsExit = crust_map_get(&(*function).exits, source as usize) as *RsExit;
     if exit != null(*RsExit) {
-        if (*exit).chain != (*exit).continuation {
-            rs_append(
-                output,
-                rs_jump(function, CRUST_S_GOTO, (*exit).chain, &(*source).loc)
-            );
-        }
+        rs_append(
+            output,
+            rs_jump(function, CRUST_S_GOTO, (*exit).chain, &(*source).loc)
+        );
         rs_append(
             output,
             rs_jump(function, CRUST_S_LABEL, (*exit).continuation, &(*source).loc)
@@ -130,11 +129,13 @@ fn rs_seed_statement(
     }
     if kind == CRUST_S_RETURN || kind == CRUST_S_BREAK || kind == CRUST_S_CONTINUE {
         var exit: *RsExit = crust_map_get(&(*function).exits, source as usize) as *RsExit;
-        rs_append(
-            output,
-            rs_jump(function, CRUST_S_GOTO, (*exit).chain, &(*source).loc)
-        );
-        return;
+        if exit != null(*RsExit) {
+            rs_append(
+                output,
+                rs_jump(function, CRUST_S_GOTO, (*exit).chain, &(*source).loc)
+            );
+            return;
+        }
     }
     (*source).next = null(*CrustStmt);
     rs_append(output, source);
@@ -149,11 +150,20 @@ fn rs_seed_body(function: *RsFunction) -> *CrustStmt {
         last: (*function).last_declaration
     };
     rs_seed_statement(function, (*function).body, &output, 0u32);
+    var chain: *RsChain = (*function).chains;
+    if (*stage).failed {
+        return null(*CrustStmt);
+    }
+    if chain == null(*RsChain) {
+        if (*output.last).kind != CRUST_S_RETURN && (*output.last).kind != CRUST_S_TRAP {
+            rs_append(&output, (*function).epilogue);
+        }
+        return rs_block(stage, &output, location);
+    }
     rs_append(
         &output,
         rs_jump(function, CRUST_S_GOTO, (*function).returned, location)
     );
-    var chain: *RsChain = (*function).chains;
     while chain != null(*RsChain) &&!(*stage).failed {
         rs_append(&output, rs_jump(function, CRUST_S_LABEL, chain, location));
         rs_append(

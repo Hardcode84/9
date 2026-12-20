@@ -156,3 +156,18 @@ the baseline. Its report includes phase medians, paired frontend ratios,
 bootstrap intervals, commands, and hashes. This isolates a compiler change from
 changes to the program being compiled. Use `measure.py` results for the native
 execution and rejection checks.
+
+### Compare changes to resource lowering
+
+Add `--compare-lowering` to the comparison command if the change affects
+the C code for the checked stages. First run `measure.py` for each compiler.
+Use the same raw control, union sources, dependencies, and runtime program.
+
+The comparison requires identical stage inputs, stage symbol maps, and C
+code for both raw controls. All five builds must produce identical target
+C code and target symbol maps across the two runs. Each timed build must
+reproduce the stage output from its own validated run.
+
+The report gives the size in bytes of each stage C file. It counts distinct
+`r_l` identifiers for parameters and local variables. It also counts `goto`
+statements. These counts describe the C code before target optimization.

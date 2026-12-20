@@ -486,6 +486,17 @@ fn rs_cleanup(function: *RsFunction, scope: *RsScope, stop: *RsScope, target: *R
     return chain;
 }
 
+fn rs_scope_exit(function: *RsFunction, block: *CrustStmt) -> unit {
+    var scope: *RsScope = (*function).scope;
+    if (*scope).first_action == null(*RsAction) {
+        return;
+    }
+    var continuation: *RsChain = rs_terminal(function);
+    if continuation != null(*RsChain) {
+        rs_exit(function, block, (*scope).parent, continuation, continuation);
+    }
+}
+
 fn rs_exit(
     function: *RsFunction,
     statement: *CrustStmt,
@@ -493,6 +504,10 @@ fn rs_exit(
     target: *RsChain,
     continuation: *RsChain
 ) -> unit {
+    var chain: *RsChain = rs_cleanup(function, (*function).scope, stop, target);
+    if chain == continuation || chain == (*function).returned {
+        return;
+    }
     var exit_value: *RsExit = rs_alloc(
         (*function).stage,
         sizeof(RsExit),
@@ -501,7 +516,7 @@ fn rs_exit(
     if exit_value == null(*RsExit) {
         return;
     }
-    (*exit_value).chain = rs_cleanup(function, (*function).scope, stop, target);
+    (*exit_value).chain = chain;
     (*exit_value).continuation = continuation;
     rs_put(
         (*function).stage,

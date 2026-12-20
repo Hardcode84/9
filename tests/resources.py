@@ -117,6 +117,34 @@ def runtime_cases():
         ),
         ("wide-record-reverse-initializers-and-fields", wide_record_source(), b""),
         (
+            "snapshot-before-aliased-write",
+            program(
+                "unsafe {var value:i32=1i32;"
+                "if value+replace(&value,2i32)!=3i32 {trap;}"
+                "if pair(value,replace(&value,3i32))!=23i32 {trap;}"
+                "if value!=3i32 {trap;}}",
+                "unsafe fn replace(p:*i32,n:i32)->i32 {*p=n;return n;}"
+                "fn pair(a:i32,b:i32)->i32 {return a*10i32+b;}",
+                common=False,
+            ),
+            b"",
+        ),
+        (
+            "condition-before-temporary-drop",
+            program(
+                "unsafe {var flag:bool=true;"
+                "if *watch(&flag).flag {if flag {trap;}} else {trap;}"
+                "flag=true;var iterations:i32=0i32;"
+                "while *watch(&flag).flag {if flag {trap;} iterations=iterations+1i32;}"
+                "if iterations!=1i32 {trap;}}",
+                "resource Watch {flag:*bool;} drop clear;"
+                "fn clear(value:mut Watch)->unit {unsafe {*value.flag=false;}}"
+                "unsafe fn watch(flag:*bool)->Watch {return make Watch {flag:flag};}",
+                common=False,
+            ),
+            b"",
+        ),
+        (
             "empty-main-and-zero-argument-functions",
             program(
                 "noop(); if answer()!=42i32 { return 1i32; }",
@@ -1421,6 +1449,12 @@ class Suite:
             result = self.command([self.compiler, "--emit", "--library", path])
             if not result.stdout or result.stderr:
                 raise Failure(f"empty library did not emit C: {result.stdout!r} {result.stderr!r}")
+        elif name == "cli-scalar-lowering":
+            source = self.source(name, "fn next(value:i32)->i32 {var n:i32=value+1i32;return n;}")
+            code = self.command([self.compiler, "--library", "--emit", source]).stdout
+            # Allow the parameter, the source local and the return slot.
+            if len(set(re.findall(rb"\br_l\d+\b", code))) > 3 or b"goto " in code:
+                raise Failure("straight-line scalar code acquired extra locals or cleanup jumps")
         elif name == "cli-shared-record-cleanup-growth":
             sizes = []
             for depth in (8, 14):
@@ -1595,6 +1629,7 @@ def main():
         for name in (
             "cli-empty-source",
             "cli-entry-source-signature",
+            "cli-scalar-lowering",
             "cli-shared-record-cleanup-growth",
             "cli-private-cleanup-separate-objects",
             "cli-private-cleanup-native-alias",

@@ -267,11 +267,16 @@ field order. Arrays use reverse loops. Repeated nested record types do not
 expand cleanup code once per stored element. Field names are indexed once
 during collection for constructor and place checks.
 
-Record and array parameters use pointers to caller snapshots. Aggregate results
-use caller-provided storage. The stage retains explicit left-to-right evaluation
-with local temporaries. This is an internal Crust ABI; foreign signatures must use
-explicit scalar ABI types. Target optimization can remove temporaries, but the
-ABI and its costs must be checked in actual output.
+The internal Crust ABI passes record and array parameters by pointer to a
+copy in the caller. Aggregate results use caller-provided storage. Foreign
+signatures must use explicit scalar ABI types. Check the optimized target
+code to determine which copies remain.
+
+The stage evaluates operands from left to right. It can use a value directly
+if the next operation consumes it once. It saves the value if a later operation
+can change it before use. For example, a condition must keep its result when
+the stage drops a temporary before the branch. A return can go directly to
+the caller if the return path has no cleanup actions.
 
 The [measurements](../../benchmarks/resources/README.md) separate frontend work
 from final target GCC compilation and linking. They also report emitted size

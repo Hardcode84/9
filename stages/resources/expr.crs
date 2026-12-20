@@ -33,17 +33,7 @@ fn rs_expression_scope(function: *RsFunction, output: *RsStatements, location: *
     if block == null(*CrustStmt) {
         return block;
     }
-    var continuation: *RsChain = rs_terminal(function);
-    if continuation == null(*RsChain) {
-        return null(*CrustStmt);
-    }
-    rs_exit(
-        function,
-        block,
-        (*(*function).scope).parent,
-        continuation,
-        continuation
-    );
+    rs_scope_exit(function, block);
     rs_leave_scope(function);
     return block;
 }
@@ -293,7 +283,7 @@ fn rs_check_function_value(stage: *RsStage, syntax: *CrustTypeSyntax, location: 
 fn rs_short_circuit(function: *RsFunction, source: *CrustExpr, output: *RsStatements) -> *RsValue {
     var stage: *RsStage = (*function).stage;
     var bool_type: *CrustTypeSyntax = rs_type_node(stage, CRUST_T_BOOL, &(*source).loc);
-    var left: *RsValue = rs_expr(function, (*source).left, output);
+    var left: *RsValue = rs_immediate(function, (*source).left, output);
     if !rs_require_value(function, left, bool_type, &(*source).loc) {
         return null(*RsValue);
     }
@@ -308,7 +298,7 @@ fn rs_short_circuit(function: *RsFunction, source: *CrustExpr, output: *RsStatem
         first: null(*CrustStmt),
         last: null(*CrustStmt)
     };
-    var right: *RsValue = rs_expr(function, (*source).right, &body);
+    var right: *RsValue = rs_immediate(function, (*source).right, &body);
     if !rs_require_value(function, right, bool_type, &(*source).loc) {
         return null(*RsValue);
     }
@@ -415,7 +405,7 @@ fn rs_expr_inner(function: *RsFunction, source: *CrustExpr, output: *RsStatement
     }
     var kind: u32 = (*source).kind;
     if kind == CRUST_E_GROUP {
-        return rs_expr(function, (*source).left, output);
+        return rs_immediate(function, (*source).left, output);
     }
     if kind == CRUST_E_CALL {
         return rs_call(function, source, output, null(*RsScope));
@@ -430,7 +420,7 @@ fn rs_expr_inner(function: *RsFunction, source: *CrustExpr, output: *RsStatement
         return rs_borrow_expression(function, source, output);
     }
     if kind == CRUST_E_NAME {
-        return rs_name_expression(function, source, output);
+        return rs_name_expression(function, source);
     }
     if kind == CRUST_E_FIELD || kind == CRUST_E_INDEX || (
         kind == CRUST_E_UNARY && (*source).op == CRUST_OP_DEREF
@@ -440,7 +430,8 @@ fn rs_expr_inner(function: *RsFunction, source: *CrustExpr, output: *RsStatement
     return rs_scalar_expression(function, source, output);
 }
 
-fn rs_expr(function: *RsFunction, source: *CrustExpr, output: *RsStatements) -> *RsValue {
+// Consume the value once, before any other effects or scope cleanup.
+fn rs_immediate(function: *RsFunction, source: *CrustExpr, output: *RsStatements) -> *RsValue {
     if (*(*function).stage).failed {
         return null(*RsValue);
     }
@@ -456,6 +447,38 @@ fn rs_expr(function: *RsFunction, source: *CrustExpr, output: *RsStatements) -> 
     var value: *RsValue = rs_expr_inner(function, source, output);
     (*function).expression_depth = (*function).expression_depth - 1u32;
     return value;
+}
+
+fn rs_literal_kind(kind: u32) -> bool {
+    return kind == CRUST_E_INTEGER || kind == CRUST_E_FLOAT || kind == CRUST_E_BOOL || kind == CRUST_E_STRING;
+}
+
+fn rs_constant_operand(kind: u32) -> bool {
+    return rs_literal_kind(kind) || kind == CRUST_E_NULL || kind == CRUST_E_SIZEOF || kind == CRUST_E_ALIGNOF || kind == CRUST_E_OFFSETOF;
+}
+
+// Preserve the value across subsequent effects.
+fn rs_expr(function: *RsFunction, source: *CrustExpr, output: *RsStatements) -> *RsValue {
+    var value: *RsValue = rs_immediate(function, source, output);
+    var stage: *RsStage = (*function).stage;
+    if (*stage).failed || (*value).expression == null(*CrustExpr) {
+        return value;
+    }
+    var kind: u32 = (*(*value).expression).kind;
+    if kind == CRUST_E_NAME {
+        // Globals and anonymous result slots already denote stable values.
+        if (*value).local == null(*RsLocal) || (*(*value).local).name == null(*CrustName) {
+            return value;
+        }
+    } else {
+        if rs_constant_operand(kind) {
+            return value;
+        }
+    }
+    if rs_owns(stage, (*value).syntax) {
+        return value;
+    }
+    return rs_capture(function, output, value, &(*source).loc);
 }
 
 fn rs_move_expression(function: *RsFunction, source: *CrustExpr, output: *RsStatements) -> *RsValue {
@@ -591,7 +614,7 @@ fn rs_borrow_expression(function: *RsFunction, source: *CrustExpr, output: *RsSt
     return value;
 }
 
-fn rs_name_expression(function: *RsFunction, source: *CrustExpr, output: *RsStatements) -> *RsValue {
+fn rs_name_expression(function: *RsFunction, source: *CrustExpr) -> *RsValue {
     var stage: *RsStage = (*function).stage;
     var location: *CrustLoc = &(*source).loc;
     var local: *RsLocal = crust_map_get(&(*function).locals, (*source).name as usize) as *RsLocal;
@@ -609,10 +632,7 @@ fn rs_name_expression(function: *RsFunction, source: *CrustExpr, output: *RsStat
             return value;
         }
         (*value).local = local;
-        if rs_owns(stage, (*local).syntax) {
-            return value;
-        }
-        return rs_capture(function, output, value, location);
+        return value;
     }
     var global: *RsGlobal = rs_global(stage, (*source).name);
     if global == null(*RsGlobal) || (*(*global).source).kind == CRUST_D_RECORD {
@@ -632,7 +652,6 @@ fn rs_name_expression(function: *RsFunction, source: *CrustExpr, output: *RsStat
 
 fn rs_load_expression(function: *RsFunction, source: *CrustExpr, output: *RsStatements) -> *RsValue {
     var stage: *RsStage = (*function).stage;
-    var location: *CrustLoc = &(*source).loc;
     var value: *RsValue = rs_place(function, source, output, false, false);
     if (*stage).failed {
         return null(*RsValue);
@@ -641,7 +660,7 @@ fn rs_load_expression(function: *RsFunction, source: *CrustExpr, output: *RsStat
         return value;
     }
     (*value).mode = 0u32;
-    return rs_capture(function, output, value, location);
+    return value;
 }
 
 fn rs_literal_expression(function: *RsFunction, source: *CrustExpr) -> *RsValue {
@@ -714,15 +733,10 @@ fn rs_address_expression(function: *RsFunction, source: *CrustExpr, output: *RsS
         return null(*RsValue);
     }
     var syntax: *CrustTypeSyntax = rs_pointer(stage, (*place).syntax);
-    return rs_capture(
+    return rs_value(
         function,
-        output,
-        rs_value(
-            function,
-            syntax,
-            rs_unary(stage, CRUST_OP_ADDRESS, (*place).expression, location)
-        ),
-        location
+        syntax,
+        rs_unary(stage, CRUST_OP_ADDRESS, (*place).expression, location)
     );
 }
 
@@ -735,7 +749,16 @@ fn rs_operation(function: *RsFunction, source: *CrustExpr, output: *RsStatements
     ) {
         return rs_short_circuit(function, source, output);
     }
-    var left: *RsValue = rs_operation_value(function, (*source).left, output, location);
+    var snapshot: bool = kind == CRUST_E_BINARY && !rs_constant_operand(
+        (*(*source).right).kind
+    );
+    var left: *RsValue = rs_operation_value(
+        function,
+        (*source).left,
+        output,
+        location,
+        snapshot
+    );
     if (*stage).failed {
         return null(*RsValue);
     }
@@ -766,19 +789,14 @@ fn rs_operation(function: *RsFunction, source: *CrustExpr, output: *RsStatements
             }
         }
     }
-    return rs_capture(
-        function,
-        output,
-        rs_value(function, result_type, expression),
-        location
-    );
+    return rs_value(function, result_type, expression);
 }
 
 fn rs_scalar_expression(function: *RsFunction, source: *CrustExpr, output: *RsStatements) -> *RsValue {
     var stage: *RsStage = (*function).stage;
     var location: *CrustLoc = &(*source).loc;
     var kind: u32 = (*source).kind;
-    if kind == CRUST_E_INTEGER || kind == CRUST_E_FLOAT || kind == CRUST_E_BOOL || kind == CRUST_E_STRING {
+    if rs_literal_kind(kind) {
         return rs_literal_expression(function, source);
     }
     if kind == CRUST_E_NULL {
@@ -801,10 +819,18 @@ fn rs_operation_value(
     function: *RsFunction,
     source: *CrustExpr,
     output: *RsStatements,
-    location: *CrustLoc
+    location: *CrustLoc,
+    snapshot: bool
 ) -> *RsValue {
     var stage: *RsStage = (*function).stage;
-    var value: *RsValue = rs_expr(function, source, output);
+    var value: *RsValue = null(*RsValue);
+    // Keep nested operations in separate statements to bound seed expression depth.
+    var kind: u32 = (*source).kind;
+    if snapshot || kind == CRUST_E_BINARY || kind == CRUST_E_UNARY || kind == CRUST_E_CAST || kind == CRUST_E_GROUP {
+        value = rs_expr(function, source, output);
+    } else {
+        value = rs_immediate(function, source, output);
+    }
     if (*stage).failed {
         return null(*RsValue);
     }
@@ -1009,12 +1035,7 @@ fn rs_call_result(
             (*result).owned = (*result_local).owning;
         }
     } else {
-        result = rs_capture(
-            function,
-            output,
-            rs_value(function, result_type, call),
-            location
-        );
+        result = rs_value(function, result_type, call);
     }
     return result;
 }
@@ -1133,7 +1154,13 @@ fn rs_binary_result(
     var stage: *RsStage = (*function).stage;
     var location: *CrustLoc = &(*source).loc;
     var result_type: *CrustTypeSyntax = left;
-    var right: *RsValue = rs_operation_value(function, (*source).right, output, location);
+    var right: *RsValue = rs_operation_value(
+        function,
+        (*source).right,
+        output,
+        location,
+        false
+    );
     if (*stage).failed {
         return null(*CrustTypeSyntax);
     }

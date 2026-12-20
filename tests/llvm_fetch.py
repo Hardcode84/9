@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 SPEC = importlib.util.spec_from_file_location("fetch_llvm", ROOT / "tools/fetch_llvm.py")
 FETCH = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(FETCH)
+RELEASES = f"{FETCH.API}/releases?per_page=10&page=1"
 
 
 def archive(channel, payload=b"test", extra=None, profile="linux_x64"):
@@ -41,16 +42,15 @@ def archive(channel, payload=b"test", extra=None, profile="linux_x64"):
 
 class FetchTests(unittest.TestCase):
     def test_windows_release_and_locked_reuse(self):
-        self.upstream("release", "llvmorg-23.1.3")
-        key = f"{FETCH.API}/releases/latest"
-        metadata = json.loads(self.routes[key])
-        asset = metadata["assets"][0]
-        asset["name"] = "clang+llvm-23.1.3-x86_64-pc-windows-msvc.tar.xz"
-        data = archive("release", profile="windows_x64")
-        asset["digest"] = "sha256:" + hashlib.sha256(data).hexdigest()
-        self.routes[key] = json.dumps(metadata).encode()
-        self.routes[asset["browser_download_url"]] = data
+        self.upstream("release", "llvmorg-23.1.7", profile="windows_x64")
+        windows = json.loads(self.routes[RELEASES])[0]
+        self.upstream("release", "llvmorg-23.1.8")
+        linux = json.loads(self.routes[RELEASES])[0]
+        linux["assets"].append({"name": "clang+llvm-23.1.8-aarch64-pc-windows-msvc.tar.xz"})
+        self.routes[RELEASES] = json.dumps([linux, windows]).encode()
+        self.assertEqual(FETCH.resolve("release")["revision"], "llvmorg-23.1.8")
         tree = FETCH.fetch("release", self.directory, profile="windows_x64")
+        self.assertEqual(tree.name, "release-llvmorg-23.1.7")
         self.assertTrue((tree / "bin/clang.exe").is_file())
         self.assertEqual(tree.parent, self.directory / "windows_x64")
         self.requests.clear()
@@ -61,6 +61,32 @@ class FetchTests(unittest.TestCase):
         (tree / "bin/clang.exe").unlink()
         with self.assertRaisesRegex(ValueError, "missing bin/clang.exe"):
             FETCH.fetch("release", self.directory, locked=True, profile="windows_x64")
+
+    def test_release_pages_and_stability(self):
+        self.upstream("release", "llvmorg-23.1.7")
+        stable = json.loads(self.routes[RELEASES])[0]
+        skipped = [dict(stable, draft=True), dict(stable, prerelease=True)] * 5
+        self.routes[RELEASES] = json.dumps(skipped).encode()
+        self.routes[f"{FETCH.API}/releases?per_page=10&page=2"] = json.dumps([stable]).encode()
+        self.assertEqual(FETCH.resolve("release")["revision"], "llvmorg-23.1.7")
+        self.assertEqual(len(self.requests), 2)
+        with self.assertRaisesRegex(ValueError, "no stable LLVM release.*windows_x64"):
+            FETCH.resolve("release", "windows_x64")
+
+    def test_bad_release_asset_stops_selection(self):
+        self.upstream("release", "llvmorg-23.1.7")
+        older = json.loads(self.routes[RELEASES])[0]
+        self.upstream("release", "llvmorg-23.1.8")
+        newest = json.loads(self.routes[RELEASES])[0]
+        asset = newest["assets"][0]
+        for assets, error in (
+            ([asset, asset], "duplicate"),
+            ([dict(asset, digest=None)], "no SHA-256"),
+        ):
+            self.routes[RELEASES] = json.dumps([dict(newest, assets=assets), older]).encode()
+            with self.assertRaisesRegex(ValueError, error):
+                FETCH.fetch("release", self.directory)
+        self.assertEqual(self.requests, [RELEASES, RELEASES])
 
     def test_windows_archive_paths(self):
         for name in ("llvm/bin/tool:stream", "llvm/..\\escape"):
@@ -88,10 +114,13 @@ class FetchTests(unittest.TestCase):
             raise value
         return io.BytesIO(value)
 
-    def upstream(self, channel, revision, payload=None):
-        data = archive(channel) if payload is None else payload
+    def upstream(self, channel, revision, payload=None, profile="linux_x64"):
+        data = archive(channel, profile=profile) if payload is None else payload
         if channel == "release":
-            name = f"LLVM-{revision.removeprefix('llvmorg-')}-Linux-X64.tar.xz"
+            version = revision.removeprefix("llvmorg-")
+            name = f"LLVM-{version}-Linux-X64.tar.xz"
+            if profile == "windows_x64":
+                name = f"clang+llvm-{version}-x86_64-pc-windows-msvc.tar.xz"
             url = f"https://github.com/llvm/llvm-project/releases/download/{revision}/{name}"
             metadata = {
                 "tag_name": revision,
@@ -105,7 +134,7 @@ class FetchTests(unittest.TestCase):
                     }
                 ],
             }
-            self.routes[f"{FETCH.API}/releases/latest"] = json.dumps(metadata).encode()
+            self.routes[RELEASES] = json.dumps([metadata]).encode()
         else:
             self.routes[f"{FETCH.API}/commits/main"] = json.dumps({"sha": revision}).encode()
             url = f"https://codeload.github.com/llvm/llvm-project/tar.gz/{revision}"
@@ -174,15 +203,9 @@ class FetchTests(unittest.TestCase):
             self.assertFalse((self.directory / "main.json").exists())
             self.assertFalse((self.directory / "escape").exists())
 
-    def test_reject_missing_tools_and_metadata(self):
+    def test_reject_missing_tools_and_pin(self):
         self.upstream("release", "llvmorg-23.1.3", archive("main"))
         with self.assertRaisesRegex(ValueError, "missing bin/llc"):
-            FETCH.fetch("release", self.directory)
-        key = f"{FETCH.API}/releases/latest"
-        metadata = json.loads(self.routes[key])
-        metadata["assets"][0]["digest"] = None
-        self.routes[key] = json.dumps(metadata).encode()
-        with self.assertRaisesRegex(ValueError, "no SHA-256"):
             FETCH.fetch("release", self.directory)
         with self.assertRaises(FileNotFoundError):
             FETCH.fetch("main", self.directory, locked=True)

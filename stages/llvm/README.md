@@ -17,8 +17,9 @@ build/crust examples/llvm/main.crs
 make check-llvm
 ```
 
-The fetch command selects the latest stable release. Compilation uses the
-recorded selection. An absent pin is an error. See the
+The fetch command selects the latest stable release with an archive for
+the selected host. Compilation uses the recorded selection. An absent pin
+is an error. See the
 [fetch contract](../../docs/bootstrap.md#fetch-llvm) for checksums and updates.
 
 ## Package interface

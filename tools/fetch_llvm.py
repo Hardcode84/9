@@ -30,6 +30,33 @@ def read_json(url):
         return json.load(response)
 
 
+def release_asset(profile):
+    """Select the first stable release with the requested host archive."""
+    page_size = 10
+    page = 1
+    while True:
+        releases = read_json(f"{API}/releases?per_page={page_size}&page={page}")
+        for release in releases:
+            tag = release["tag_name"]
+            if release["draft"] or release["prerelease"]:
+                continue
+            if not re.fullmatch(r"llvmorg-\d+\.\d+\.\d+", tag):
+                continue
+            version = tag.removeprefix("llvmorg-")
+            name = f"LLVM-{version}-Linux-X64.tar.xz"
+            if profile == "windows_x64":
+                name = f"clang+llvm-{version}-x86_64-pc-windows-msvc.tar.xz"
+            assets = [asset for asset in release["assets"] if asset["name"] == name]
+            if len(assets) > 1:
+                raise ValueError(f"release has duplicate {name} assets")
+            if assets:
+                return tag, assets[0]
+            print(f"Skipping {tag}: no {name} asset", file=sys.stderr)
+        if len(releases) < page_size:
+            raise ValueError(f"no stable LLVM release has an archive for {profile}")
+        page += 1
+
+
 def resolve(channel, profile="linux_x64"):
     if channel == "main":
         revision = read_json(f"{API}/commits/main")["sha"]
@@ -41,18 +68,8 @@ def resolve(channel, profile="linux_x64"):
             "url": f"https://codeload.github.com/llvm/llvm-project/tar.gz/{revision}",
             "sha256": None,
         }
-    release = read_json(f"{API}/releases/latest")
-    tag = release["tag_name"]
-    if release["draft"] or release["prerelease"] or not re.fullmatch(r"llvmorg-\d+\.\d+\.\d+", tag):
-        raise ValueError("upstream response is not a stable LLVM release")
-    version = tag.removeprefix("llvmorg-")
-    name = f"LLVM-{version}-Linux-X64.tar.xz"
-    if profile == "windows_x64":
-        name = f"clang+llvm-{version}-x86_64-pc-windows-msvc.tar.xz"
-    assets = [asset for asset in release["assets"] if asset["name"] == name]
-    if len(assets) != 1:
-        raise ValueError(f"release has no unique {name} asset")
-    asset = assets[0]
+    tag, asset = release_asset(profile)
+    name = asset["name"]
     digest = asset.get("digest") or ""
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         raise ValueError(f"release asset {name} has no SHA-256 digest")

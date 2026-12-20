@@ -43,8 +43,12 @@ make fetch-llvm-release
 make fetch-llvm-main
 ```
 
-The release target downloads and extracts the latest stable official archive
-for Linux or Windows x86-64. `--profile` selects either target explicitly.
+The release target reads the GitHub release list in order. It selects the
+first stable release with the official archive for the requested host.
+Use `--profile` to select Linux or Windows x86-64 explicitly. If a release
+has no archive for that host, the tool reports the missing name on standard
+error and continues the search. Duplicate archives, a missing digest, or
+a download or verification failure stop the fetch.
 Windows release pins and snapshots use a `windows_x64` subdirectory.
 The fetch checks the archive against the SHA-256 digest from
 the GitHub release API. Python must provide `tarfile.data_filter` for safe
@@ -472,9 +476,9 @@ excluded from formatters because their hashes identify the measured bytes.
 The [CI workflow](../.github/workflows/ci.yml) runs on pushes, pull requests,
 and manual dispatch. It runs the hooks and separate core, split-core, ownership,
 tooling, and LLVM jobs on Ubuntu 24.04. Each job builds from source with an empty
-build directory. The LLVM job fetches the latest official release, prepares the
-pinned SQLite tutorial input, and checks wasm32 execution. Shader tests use
-Mesa's software Vulkan driver and Naga for WGSL validation.
+build directory. The LLVM job fetches the latest stable archive for the host,
+prepares the pinned SQLite tutorial input, and checks wasm32 execution.
+Shader tests use Mesa's software Vulkan driver and Naga for WGSL validation.
 
 ## Validation and measurements
 

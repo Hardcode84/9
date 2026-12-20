@@ -93,6 +93,18 @@ def runtime_cases():
             b"",
         ),
         (
+            "consuming-read-before-reinitialization",
+            program(
+                "unsafe {var a:i32=7i32;var b:i32=9i32;var p:*i32=&a;"
+                "if pair(move p,replace(&p,&b))!=79i32 {trap;}"
+                "if *p!=9i32 {trap;}}",
+                "unsafe fn replace(slot:**i32,next:*i32)->*i32 {*slot=next;return next;}"
+                "unsafe fn pair(first:*i32,second:*i32)->i32 {return *first*10i32+*second;}",
+                common=False,
+            ),
+            b"",
+        ),
+        (
             "explicit-drop-once-and-reinitialize",
             program("var value:Token=token(65i32); drop value; emit(66i32); value=token(67i32);"),
             b"ABC",

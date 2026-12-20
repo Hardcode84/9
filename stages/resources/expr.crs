@@ -552,9 +552,11 @@ fn rs_move_pointer(
     }
     (*place).mode = 0u32;
     (*place).owned = rs_owns(stage, (*place).syntax);
-    // The fresh capture cannot change the address of the consumed place.
-    var result: *RsValue = rs_capture(function, output, place, location);
-    return result;
+    // Only an owner needs a new cleanup obligation. rs_expr saves other values across effects.
+    if (*place).owned {
+        return rs_capture(function, output, place, location);
+    }
+    return place;
 }
 
 fn rs_borrow_expression(function: *RsFunction, source: *CrustExpr, output: *RsStatements) -> *RsValue {

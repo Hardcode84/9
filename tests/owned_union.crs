@@ -18,3 +18,7 @@ fn check_layout() -> unit {
         trap;
     }
 }
+
+const STATUS_READY: u32 = 3u32;
+const MESSAGE_TINY: u16 = 7u16;
+const MESSAGE_LARGE: u16 = (3u16);

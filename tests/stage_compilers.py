@@ -100,9 +100,11 @@ stage_source_option(stage,stage->sources.items[0usize],"b");
         rejected = run([seed, union_root], expected=1, cwd="/")
         assert diagnostic in rejected.stderr, rejected.stderr
         assert b"layout_checked.crs:" in rejected.stderr, rejected.stderr
-    for kind in ("0u32", "2u32"):
+    for kind in ("SU_LAYOUT_END", "SU_LAYOUT_ERROR"):
         checked.write_text(
-            replace_source(original, "if value.kind != 1u32", f"if value.kind != {kind}", 1)
+            replace_source(
+                original, "if value.kind != SU_LAYOUT_VALUE", f"if value.kind != {kind}", 1
+            )
         )
         rejected = run([seed, union_root], expected=1, cwd="/")
         assert (

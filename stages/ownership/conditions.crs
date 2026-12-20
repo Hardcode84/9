@@ -129,8 +129,11 @@ fn os_condition_refine(
     syntax: *CrustExpr,
     equal: bool
 ) -> unit {
-    if equal && (*syntax).kind == CRUST_E_INTEGER {
-        os_refine_tag(check, state, (*value).place, (*syntax).integer);
+    if equal && value -> place != null(*OsSlot) && check -> stage -> resources -> shapes.count != 0usize {
+        var literal: *CrustExpr = rs_tag_literal(check -> stage -> resources, syntax);
+        if literal != null(*CrustExpr) && literal -> kind == CRUST_E_INTEGER && literal -> literal_type == value -> place -> syntax -> kind {
+            os_refine_tag(check, state, value -> place, literal -> integer);
+        }
     }
     if (*syntax).kind == CRUST_E_BOOL {
         os_refine_tag(

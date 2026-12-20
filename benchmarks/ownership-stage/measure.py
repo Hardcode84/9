@@ -63,16 +63,17 @@ class Experiment:
         result = self.run([ROOT / "build/crust", HERE / "inspect.crs", saved])
         declarations = []
         for line in result.stdout.splitlines():
-            kind, begin, body, end, opaque, name = line.split()
+            function, begin, body, end, opaque, name = line.split()
+            is_function = bool(int(function))
             begin, body, end = map(int, (begin, body, end))
             declarations.append(
                 {
-                    "kind": int(kind),
+                    "function": is_function,
                     "name": name,
                     "opaque": bool(int(opaque)),
                     "text": data[begin:end].decode(),
                     "header": data[begin:body].decode().strip(),
-                    "body_lines": len(data[body:end].splitlines()) if int(kind) == 1 else 0,
+                    "body_lines": len(data[body:end].splitlines()) if is_function else 0,
                     "path": str(path.relative_to(ROOT)),
                 }
             )
@@ -108,12 +109,12 @@ def prepare(experiment, sources, raw_stage):
             continue
         dependency_paths.append(experiment.output / "inputs" / path.relative_to(ROOT))
         for declaration in declarations:
-            if declaration["kind"] == 1:
+            if declaration["function"]:
                 exports[declaration["name"]] = external(declaration)
             else:
                 dependencies.append(declaration)
     experiment.write("imports.crs", "\n".join(exports.values()))
-    (entry,) = (d for d in target if d["kind"] == 1 and d["name"] == "union_program")
+    (entry,) = (d for d in target if d["function"] and d["name"] == "union_program")
     experiment.write("raw-api.crs", external(entry))
     raw = "\n".join(d["text"] for d in dependencies + target)
     port = "\n".join(opaque(d) for d in dependencies + target)
@@ -407,7 +408,7 @@ def main():
         result = probe(experiment, driver, name, selected, expected=1)
         assert expected in result.stderr, result.stderr
         attempts[name] = result.stderr
-    functions = [d for d in target if d["kind"] == 1]
+    functions = [d for d in target if d["function"]]
     rejected = {}
     for declaration in functions:
         result = probe(experiment, driver, "opaque", declaration["name"], expected=1)
@@ -479,7 +480,9 @@ def main():
         ),
         (
             "inactive-layout",
-            checked_source.replace("if value.kind != 1u32", "if value.kind != 2u32", 1),
+            checked_source.replace(
+                "if value.kind != SU_LAYOUT_VALUE", "if value.kind != SU_LAYOUT_ERROR", 1
+            ),
             "conditional field requires proof of its active tag",
         ),
         (
@@ -558,7 +561,7 @@ def main():
                 len((union / name).read_text().splitlines()) for name in PROVIDER_FILES
             ),
             "raw_functions_outside_provider": sum(
-                d["kind"] == 1
+                d["function"]
                 for d in target
                 if d["path"]
                 not in {str((raw_stage / name).relative_to(ROOT)) for name in RAW_FILES}

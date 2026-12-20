@@ -12,13 +12,6 @@ fn og_extension_hooks(adapter: *OgExtension) -> *CrustReaderHooks {
     return &adapter -> hooks;
 }
 
-fn og_check_extended(program: *OgProgram, adapter: *OgExtension) -> bool {
-    if adapter != null(*OgExtension) && !adapter -> prepare(program, adapter -> hooks.user) {
-        return false;
-    }
-    return og_check(program);
-}
-
 fn og_driver_sources(
     cli: *CCli,
     program: *OgProgram,

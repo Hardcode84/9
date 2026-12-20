@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const SU_LAYOUT_VISITING: u32 = 1u32;
+const SU_LAYOUT_COMPLETE: u32 = 2u32;
+
 const SU_LAYOUT_OVERFLOW: u32 = 0u32;
 const SU_ARRAY_EMPTY: u32 = 1u32;
 const SU_ARRAY_OVERFLOW: u32 = 2u32;
@@ -10,28 +13,31 @@ const SU_LAYOUT_DEPTH: u32 = 6u32;
 const SU_LAYOUT_CYCLE: u32 = 7u32;
 const SU_UNIT_STORAGE: u32 = 8u32;
 
-// Kind 0 ends a cursor. Kind 1 supplies a layout. Kind 2 reports a diagnostic.
+const SU_LAYOUT_END: u32 = 0u32;
+const SU_LAYOUT_VALUE: u32 = 1u32;
+const SU_LAYOUT_ERROR: u32 = 2u32;
+
 record SuLayoutStep {
-    size: u64 when kind == 1u32;
-    align: u32 when kind == 1u32;
+    size: u64 when kind == SU_LAYOUT_VALUE;
+    align: u32 when kind == SU_LAYOUT_VALUE;
     kind: u32;
 }
 
 fn su_layout_end() -> SuLayoutStep {
     return make SuLayoutStep {
-        kind: 0u32
+        kind: SU_LAYOUT_END
     };
 }
 fn su_layout_value(size: u64, alignment: u32) -> SuLayoutStep {
     return make SuLayoutStep {
         size: size,
         align: alignment,
-        kind: 1u32
+        kind: SU_LAYOUT_VALUE
     };
 }
 fn su_layout_error() -> SuLayoutStep {
     return make SuLayoutStep {
-        kind: 2u32
+        kind: SU_LAYOUT_ERROR
     };
 }
 
@@ -53,16 +59,16 @@ fn su_checked_layout_record(
     depth: usize
 ) -> bool access(edit, CompilerArena) {
     var data: SuLayoutData = su_handle_load(read layout);
-    if data.state == 1u32 {
+    if data.state == SU_LAYOUT_VISITING {
         var location: SuLocation = su_handle_location(read decl);
         su_layout_diagnostic(read arena, read location, SU_LAYOUT_CYCLE);
         return false;
     }
-    if data.state == 2u32 {
+    if data.state == SU_LAYOUT_COMPLETE {
         return true;
     }
     data.align = 1u32;
-    data.state = 1u32;
+    data.state = SU_LAYOUT_VISITING;
     su_handle_save(read layout, read data);
     if !su_handle_publish(read arena, read decl, read layout) {
         return false;
@@ -76,7 +82,7 @@ fn su_checked_layout_record(
     if !su_checked_round(read arena, read location, mut data, alignment) {
         return false;
     }
-    data.state = 2u32;
+    data.state = SU_LAYOUT_COMPLETE;
     su_handle_save(read layout, read data);
     return true;
 }
@@ -127,7 +133,7 @@ fn su_checked_array(
         return su_layout_error();
     }
     var value: SuLayoutStep = su_checked_syntax(read arena, mut cursor, depth + 1usize);
-    if value.kind != 1u32 {
+    if value.kind != SU_LAYOUT_VALUE {
         return value;
     }
     if count > su_handle_layout_limit(read arena) / value.size {
@@ -147,8 +153,8 @@ fn su_checked_fields(
     var any: bool = false;
     while true {
         var value: SuLayoutStep = su_fields_next(read arena, mut cursor, depth);
-        if value.kind != 1u32 {
-            if value.kind == 0u32 {
+        if value.kind != SU_LAYOUT_VALUE {
+            if value.kind == SU_LAYOUT_END {
                 break;
             }
             return false;
@@ -186,8 +192,8 @@ fn su_checked_variants(
     data.align = 4u32;
     while true {
         var value: SuLayoutStep = su_variants_next(read arena, mut cursor, depth);
-        if value.kind != 1u32 {
-            if value.kind == 0u32 {
+        if value.kind != SU_LAYOUT_VALUE {
+            if value.kind == SU_LAYOUT_END {
                 break;
             }
             return false;

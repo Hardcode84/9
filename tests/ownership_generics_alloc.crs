@@ -62,7 +62,7 @@ fn og_allocation_union(program: *OgProgram) -> bool {
 }
 
 fn og_allocation_record(program: *OgProgram) -> bool {
-    var text: *u8 = "record Slots!(A,B){item:A;status:B;}record Answer!(T){ready:bool;data:Slots!(T when ready,i32 when !ready);} resource Token{id:i32;} drop finish;fn finish(x:mut Token)->unit{} fn main(argc:i32,argv:**u8)->i32{var x:Answer!(Token)=make Answer!(Token){ready:true,data:make Slots!(Token,i32){item:make Token{id:7i32}}};if x.ready{return x.data.item.id;}return x.data.status;}";
+    var text: *u8 = "record Slots!(A,B){item:A;status:B;}record Answer!(T){ready:u8;data:Slots!(T when ready==OK,i32 when ready==ERR);}const OK:u8=1u8;const ERR:u8=0u8; resource Token{id:i32;} drop finish;fn finish(x:mut Token)->unit{} fn main(argc:i32,argv:**u8)->i32{var x:Answer!(Token)=make Answer!(Token){ready:OK,data:make Slots!(Token,i32){item:make Token{id:7i32}}};if x.ready==OK{return x.data.item.id;}if x.ready==ERR{return x.data.status;}trap;}";
     return og_allocation_storage(
         program,
         text,
@@ -91,9 +91,7 @@ fn og_allocation_storage(
         source.size,
         false,
         &adapter.hooks
-    ) && og_driver_namespace(program) && adapter.prepare(program, adapter.hooks.user) && og_check(
-        program
-    );
+    ) && og_driver_namespace(program) && og_check_extended(program, &adapter);
 }
 
 fn og_allocation_prepare(program: *OgProgram) -> bool {

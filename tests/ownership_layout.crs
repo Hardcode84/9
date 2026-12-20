@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn ownership_layout32(request: *CrustBuild) -> bool {
+    if request -> argc == 0i32 || !c_equal(request -> argv[0usize], "layout32") {
+        return false;
+    }
+    var context: *CrustContext = request -> context;
+    context -> builtins[CRUST_T_ISIZE as usize].size = 4u64;
+    context -> builtins[CRUST_T_ISIZE as usize].align = 4u32;
+    context -> builtins[CRUST_T_USIZE as usize].size = 4u64;
+    context -> builtins[CRUST_T_USIZE as usize].align = 4u32;
+    request -> argc = request -> argc - 1i32;
+    request -> argv = request -> argv + 1isize;
+    return true;
+}

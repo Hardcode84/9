@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 from ownership_generics import emit_c
-from ownership_support import ROOT, execute, rejected
+from ownership_support import ROOT, command, execute, rejected
 from prepare import sources
 
 DEFINITIONS = """
@@ -58,6 +58,64 @@ def rejection_cases(overlap=True):
         "after-storage-call": (
             "fn touch(x:mut Result!(i32,i32))->unit{}fn bad(x:Result!(i32,i32))->i32{if x.ok{touch(mut x);return x.data.value;}return 0i32;}",
             proof,
+        ),
+        "unknown-tag-constant": (
+            "record M{kind:u32;value:i32 when kind==ABSENT;}",
+            "when requires a typed integer constant",
+        ),
+        "boolean-tag-constant": (
+            "const ON:bool=true;record M{kind:bool;value:i32 when kind==ON;}",
+            "when requires a typed integer constant",
+        ),
+        "negative-tag-constant": (
+            "const BAD:i8=-1i8;record M{kind:i8;value:i32 when kind==BAD;}",
+            "when requires a typed integer constant",
+        ),
+        "computed-tag-constant": (
+            "const ON:u32=1u32+0u32;record M{kind:u32;value:i32 when kind==ON;}",
+            "when requires a typed integer constant",
+        ),
+        "computed-constructor-tag": (
+            "const ON:u32=1u32+0u32;record M{kind:u32;value:i32 when kind==1u32;}"
+            "fn bad()->M{return make M{kind:ON,value:7i32};}",
+            "conditional construction requires a literal tag or integer constant",
+        ),
+        "wrong-tag-constant-type": (
+            "const ON:u16=1u16;record M{kind:u32;value:i32 when kind==ON;}",
+            "unconditional sibling tag",
+        ),
+        "out-of-range-tag-constant": (
+            "const BAD:i8=128i8;record M{kind:i8;value:i32 when kind==BAD;}",
+            "out of range",
+        ),
+        "generic-hides-tag": (
+            "const ON:u32=1u32;record M!(ON){kind:u32;value:ON when kind==ON;}",
+            "when requires a typed integer constant",
+        ),
+        "local-hides-tag": (
+            "const ON:u32=1u32;record M{kind:u32;value:i32 when kind==ON;}"
+            "fn bad(x:M,ON:u32)->i32{if x.kind==ON{return x.value;}return 0i32;}",
+            "local name conflicts with a top-level declaration",
+        ),
+        "duplicate-named-values": (
+            "const ONE:u32=1u32;const ALSO_ONE:u32=1u32;"
+            "record M{kind:u32;data:Storage!(Token when kind==ONE,i32 when kind==ALSO_ONE);}",
+            "disjoint cases",
+        ),
+        "inactive-named-field": (
+            "const OFF:u8=0u8;const ON:u8=1u8;record M{kind:u8;value:i32 when kind==ON;}"
+            "fn bad(x:M)->i32{if OFF==x.kind{return x.value;}return 0i32;}",
+            proof,
+        ),
+        "inactive-named-initializer": (
+            "const OFF:u8=0u8;record M{kind:u8;value:i32 when kind==1u8;}"
+            "fn bad()->M{return make M{kind:OFF,value:0i32};}",
+            exact,
+        ),
+        "wrong-named-initializer-type": (
+            "const ON:u32=1u32;record M{kind:u8;value:i32 when kind==1u8;}"
+            "fn bad()->M{return make M{kind:ON,value:0i32};}",
+            "conditional tag has incorrect type",
         ),
         "narrow-tag": (
             "record M{kind:u32;value:i32 when kind==1u32;}fn bad(x:M)->i32{if (x.kind as u8)==1u8{return x.value;}return 0i32;}",
@@ -272,6 +330,27 @@ def rejection_cases(overlap=True):
     }
 
 
+def check_tag_widths(compiler, directory):
+    source = directory / "tag-width.crs"
+    for bits, flags in ((32, ["layout32"]), (64, [])):
+        for kind, width in (("isize", bits - 1), ("usize", bits)):
+            maximum = (1 << width) - 1
+            for value in (maximum, maximum + 1):
+                source.write_text(
+                    f"const READY:{kind}={value}{kind};"
+                    f"record M{{kind:{kind};value:i32 when kind==READY;}}"
+                    "fn build()->M{return make M{kind:READY,value:7i32};}"
+                    "fn get(m:M)->i32{if m.kind==READY{return m.value;}return 0i32;}"
+                )
+                result = command(
+                    [compiler, *flags, "--check", source], expected=int(value > maximum)
+                )
+                if value == 1 << 64:
+                    assert b"integer token exceeds 64 bits" in result.stderr, result.stderr
+                elif value > maximum:
+                    assert b"conditional tag is out of range" in result.stderr, result.stderr
+
+
 def check_package_boundaries(build):
     stages = ROOT / "stages"
     for path in sources(build, "conditional/package.crs"):
@@ -309,6 +388,16 @@ def main():
         ):
             generated, symbols = emit_c(compiler, directory, name, inputs)
             execute(generated, symbols, directory, name, True, output)
+        check_tag_widths(records, directory)
+        mixed = directory / "mixed-tags.crs"
+        mixed.write_text(
+            "const READY:u32=1u32;const ALSO_READY:u32=1u32;"
+            "record M{kind:u32;value:i32 when kind==READY;}"
+            "fn build()->M{return make M{kind:1u32,value:7i32};}"
+            "fn get(m:M)->i32{if m.kind==ALSO_READY{return m.value;}return 0i32;}"
+            "fn test(m:M)->i32{if m.kind!=1u32{return 0i32;}return m.value;}"
+        )
+        command([records, "--check", mixed])
         union_cases = rejection_cases(True)
         record_cases = rejection_cases(False)
         unchecked = (

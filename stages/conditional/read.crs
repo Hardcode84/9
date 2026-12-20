@@ -14,14 +14,38 @@ record CfOperation {
     next: *CfOperation;
 }
 
+record CfTest {
+    guard: RsGuard;
+    constant: *CrustName;
+}
+
 record CfStage {
     operations: *CfOperation;
-    records: CrustMap;
     payloads: CrustMap;
     tests: CrustMap;
     read_layout: fn(*CrustReader) -> *RsRecordLayout;
     consumed: usize;
     first: *CrustTypeSyntax;
+}
+
+fn cf_read_test(reader: *CrustReader, test: *CfTest) -> unit {
+    test -> guard.kind = CRUST_T_BOOL;
+    var negative: bool = rr_take(reader, RR_BANG);
+    test -> guard.tag = rr_name(reader);
+    if negative || reader -> failed {
+        return;
+    }
+    test -> guard.value = 1u64;
+    if !rr_take(reader, RR_EQ) {
+        return;
+    }
+    if reader -> token.kind == RR_NAME {
+        test -> constant = rr_name(reader);
+        return;
+    }
+    test -> guard.kind = reader -> token.integer_type;
+    test -> guard.value = reader -> token.integer;
+    rr_expect(reader, RR_INTEGER, "expected a typed integer tag or constant");
 }
 
 fn cf_type(reader: *CrustReader, user: *u8) -> *CrustTypeSyntax {
@@ -39,23 +63,11 @@ fn cf_type(reader: *CrustReader, user: *u8) -> *CrustTypeSyntax {
     if !rr_next(reader) {
         return null(*CrustTypeSyntax);
     }
-    var guard: *RsGuard = rr_alloc(reader, sizeof(RsGuard), alignof(RsGuard)) as *RsGuard;
-    if guard == null(*RsGuard) {
+    var test: *CfTest = rr_alloc(reader, sizeof(CfTest), alignof(CfTest)) as *CfTest;
+    if test == null(*CfTest) {
         return null(*CrustTypeSyntax);
     }
-    (*guard).kind = CRUST_T_BOOL;
-    var negative: bool = rr_take(reader, RR_BANG);
-    (*guard).tag = rr_name(reader);
-    if !negative {
-        (*guard).value = 1u64;
-        if rr_take(reader, RR_EQ) {
-            (*guard).kind = (*reader).token.integer_type;
-            (*guard).value = (*reader).token.integer;
-            if !rr_expect(reader, RR_INTEGER, "expected a typed integer tag") {
-                return null(*CrustTypeSyntax);
-            }
-        }
-    }
+    cf_read_test(reader, test);
     if (*reader).failed {
         return null(*CrustTypeSyntax);
     }
@@ -63,7 +75,7 @@ fn cf_type(reader: *CrustReader, user: *u8) -> *CrustTypeSyntax {
         (*reader).context,
         &(*stage).tests,
         syntax as usize,
-        guard as *u8
+        test as *u8
     ) {
         rr_allocation_failed(reader);
         return null(*CrustTypeSyntax);
@@ -91,10 +103,6 @@ fn cf_declaration(reader: *CrustReader, user: *u8) -> *CrustDecl {
         return null(*CrustDecl);
     }
     var key: usize = (*decl).name as usize;
-    if !crust_try_map_set((*reader).context, &(*stage).records, key, decl as *u8) {
-        rr_allocation_failed(reader);
-        return null(*CrustDecl);
-    }
     if layout != null(*RsRecordLayout) {
         var shape: *RsShape = rr_alloc(reader, sizeof(RsShape), alignof(RsShape)) as *RsShape;
         if shape == null(*RsShape) {

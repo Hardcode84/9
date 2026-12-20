@@ -48,12 +48,14 @@ fn inventory(source: *CrustSource, context: *CrustContext) -> bool {
             if decl -> body != null(*CrustStmt) {
                 body = decl -> body -> loc.offset;
             }
-            if !inventory_number(decl -> kind as usize) || !inventory_number(decl -> loc.offset) || !inventory_number(
-                body
-            ) || !inventory_number(action.end) || !inventory_number(inventory_opaque(decl)) || !inventory_text(
-                decl -> name -> text,
-                decl -> name -> size
-            ) || !inventory_text("\n", 1usize) {
+            if !inventory_number((decl -> kind == CRUST_D_FUNCTION) as usize) || !inventory_number(
+                decl -> loc.offset
+            ) || !inventory_number(body) || !inventory_number(action.end) || !inventory_number(
+                inventory_opaque(decl)
+            ) || !inventory_text(decl -> name -> text, decl -> name -> size) || !inventory_text(
+                "\n",
+                1usize
+            ) {
                 return false;
             }
         }

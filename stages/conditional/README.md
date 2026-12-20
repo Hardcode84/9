@@ -23,7 +23,7 @@ You can use different tags for different fields in the same record.
 
 Use `when flag`, `when !flag`, or `when kind == 3u32`. Declare the tag as
 an unconditional field of the same record. Use a boolean tag for the first
-two forms. For equality, use a nonnegative integer literal of the tag type.
+two forms. For equality, use an integer literal or a named integer constant.
 Use [closed values](../generics/ownership/README.md) for payloads.
 
 ```crust
@@ -31,9 +31,37 @@ var empty: Optional!(i32) = make Optional!(i32) { present: false };
 var full: Optional!(i32) = make Optional!(i32) { present: true, value: 7i32 };
 ```
 
-Give each tag a literal value in `make`. Supply all active fields. Omit
-all inactive fields. The checker rejects an initializer with a missing,
-duplicate, or inactive field.
+In `make`, supply the tag and all active fields. Omit all inactive fields.
+Use `true` or `false` for a boolean tag.
+
+## Integer tags
+
+Use a nonnegative integer literal of the tag type. To name the value,
+declare a top-level constant of the same type. Its initializer must be
+the literal, with optional parentheses. The declaration can come after
+the record or in a different input file. A type parameter with the same
+name hides the constant.
+
+```crust
+const READY: u32 = 3u32;
+record Status {
+    kind: u32;
+    value: i32 when kind == READY;
+}
+fn ready(value: i32) -> Status {
+    return make Status { kind: READY, value: value };
+}
+fn get(s: read Status) -> i32 {
+    if s.kind != READY {
+        return 0i32;
+    }
+    return s.value;
+}
+```
+
+Use the constant in an equality or inequality test. The branch that
+establishes equality gives access to the field. The checker compares
+values, so `READY` and `3u32` select the same case.
 
 ## Generic storage
 

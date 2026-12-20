@@ -10,6 +10,7 @@ fn conditional_cli(argc: i32, argv: **u8, layout: fn(*CrustReader) -> *RsRecordL
         argc: argc - 1i32,
         argv: argv + 1isize
     };
+    ownership_layout32(&request);
     var result: i32 = conditional_program(&request, layout, c_backend_build);
     if context.error_count != 0usize {
         c_driver_diagnostic(&context, argv[0usize]);

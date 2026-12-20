@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 stage_include(stage, "../stages/conditional/sources.crs");
+stage_source(stage, "ownership_layout.crs");
 stage_source(stage, "conditional_cli.crs");
 stage_source(stage, "conditional_driver.crs");
 stage_export(stage, "main");

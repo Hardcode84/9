@@ -122,7 +122,10 @@ record syntax; the combined entry point selects the generic reader too.
 The [conditional field stage](../stages/conditional/README.md) adds
 `when` to a record field or a direct type argument of a storage field.
 A boolean test or a typed integer equality selects the initialized payload.
-The tag must be an unconditional sibling field.
+The tag must be an unconditional sibling field. Use a nonnegative integer
+literal or a top-level constant with that literal as its value. The literal,
+the constant, and the tag must have the same integer type. The checker
+compares values. Two names for the same value select the same case.
 
 For conditional storage, give each member a distinct case of one tag.
 Exactly one member is active. The conditions belong to the enclosing field.
@@ -130,7 +133,8 @@ An ordinary use of the same generic record still requires all its fields.
 The [union layout stage](../stages/union/storage/README.md) can place all
 members at offset zero. Overlapping storage requires proof of the active member.
 
-A constructor must supply exactly the live fields for its literal tags.
+A constructor must supply exactly the live fields for its tag values.
+You can use the same integer constants in `when`, `make`, and branch tests.
 A read or loan requires proof of the condition on that instance. A join
 keeps the record contract and discards conflicting tag facts. A mutable
 call on the record invalidates the tag proof. Change the tag only by

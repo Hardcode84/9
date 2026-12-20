@@ -124,7 +124,7 @@ fn os_conditional_make(
             os_object_field(check, state, object, slot, true);
         } else {
             if os_tag_slot(check, slot) {
-                os_refine_tag(check, state, slot, (*init).integer);
+                os_refine_tag(check, state, slot, rs_tag_literal(stage, init) -> integer);
             }
         }
         slot = (*slot).next;

@@ -40,7 +40,7 @@ record Pair!(T) {
 }
 record Status!(T) {
     kind: u32;
-    value: T when kind == 3u32;
+    value: T when kind == STATUS_READY;
 }
 record Wide {
     a: i32;
@@ -64,7 +64,7 @@ fn flip!(T, E)(x: Result!(T, E)) -> Result!(E, T) {
     }
 }
 fn number(s: read Status!(Token)) -> i32 {
-    if s.kind == 3u32 {
+    if s.kind == STATUS_READY {
         return s.value.id;
     }
     return 0i32;
@@ -100,34 +100,43 @@ fn selected(r: read Result!(Token, i32)) -> bool {
 }
 record Message!(X, Y) {
     kind: u16;
-    body: Data!(Y when kind == 3u16, X when kind == 7u16);
+    body: Data!(Y when kind == MESSAGE_LARGE, X when kind == MESSAGE_TINY);
 }
 fn send(tiny: bool) -> Message!(u8, u64) {
     if tiny {
         return make Message!(u8, u64) {
-            kind: 7u16,
+            kind: MESSAGE_TINY,
             body: make Data!(u64, u8) {
                 tiny: 113u8
             }
         };
     }
     return make Message!(u8, u64) {
-        kind: 3u16,
+        kind: MESSAGE_LARGE,
         body: make Data!(u64, u8) {
             large: 103u64
         }
     };
 }
 fn get(m: Message!(u8, u64)) -> u64 {
-    if m.kind == 7u16 {
+    if m.kind == MESSAGE_TINY {
         return m.body.tiny as u64;
     }
-    if 3u16 == m.kind {
+    if MESSAGE_LARGE == m.kind {
         return m.body.large;
     }
     trap;
 }
 fn check_messages() -> unit {
+    var m: Message!(u8, u64) = make Message!(u8, u64) {
+        kind: MESSAGE_TINY,
+        body: make Data!(u64, u8) {
+            tiny: 91u8
+        }
+    };
+    if m.body.tiny != 91u8 {
+        trap;
+    }
     if get(send(true)) != 113u64 || get(send(false)) != 103u64 {
         trap;
     }
@@ -202,7 +211,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
     );
     drop last;
     var s: Status!(Token) = make Status!(Token) {
-        kind: 3u32,
+        kind: STATUS_READY,
         value: make Token {
             id: 70i32
         }

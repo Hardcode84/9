@@ -1,7 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn cf_guard(stage: *CfStage, syntax: *CrustTypeSyntax) -> *RsGuard {
-    return crust_map_get(&(*stage).tests, syntax as usize) as *RsGuard;
+fn cf_definition(program: *OgProgram, name: *CrustName) -> *GpDefinition {
+    return crust_map_get(&program -> generics.declarations, name as usize) as *GpDefinition;
+}
+
+fn cf_test(stage: *CfStage, syntax: *CrustTypeSyntax) -> *CfTest {
+    return crust_map_get(&stage -> tests, syntax as usize) as *CfTest;
+}
+
+fn cf_resolve(program: *OgProgram, owner: *GpDefinition, test: *CfTest, loc: *CrustLoc) -> bool {
+    var name: *CrustName = test -> constant;
+    if name == null(*CrustName) {
+        return true;
+    }
+    var definition: *GpDefinition = cf_definition(program, name);
+    if definition != null(*GpDefinition) && crust_map_get(&owner -> bindings, name as usize) == null(
+        *u8
+    ) {
+        var value: *CrustExpr = rs_integer_constant(definition -> source);
+        if value != null(*CrustExpr) {
+            test -> guard.kind = value -> literal_type;
+            test -> guard.value = value -> integer;
+            return true;
+        }
+    }
+    rs_error(&program -> parsed_resources, loc, "when requires a typed integer constant");
+    return false;
 }
 
 fn cf_add(
@@ -47,15 +71,18 @@ fn cf_argument(params: *GpParameters, syntax: *CrustTypeSyntax, name: *CrustName
     return null(*CrustTypeSyntax);
 }
 
-fn cf_storage_type(stage: *CfStage, syntax: *CrustTypeSyntax) -> *CrustDecl {
+fn cf_storage_type(program: *OgProgram, stage: *CfStage, syntax: *CrustTypeSyntax) -> *CrustDecl {
     if (*syntax).kind != CRUST_T_NAME {
         return null(*CrustDecl);
     }
-    var key: usize = (*syntax).name as usize;
     var index: usize = 0usize;
     while index < (*syntax).param_count {
-        if cf_guard(stage, (*syntax).params[index]) != null(*RsGuard) {
-            return crust_map_get(&(*stage).records, key) as *CrustDecl;
+        if cf_test(stage, (*syntax).params[index]) != null(*CfTest) {
+            var definition: *GpDefinition = cf_definition(program, syntax -> name);
+            if definition != null(*GpDefinition) && definition -> source -> kind == CRUST_D_RECORD {
+                return definition -> source;
+            }
+            return null(*CrustDecl);
         }
         index = index + 1usize;
     }
@@ -67,7 +94,8 @@ fn cf_storage(
     stage: *CfStage,
     shape: *RsShape,
     field: *CrustField,
-    storage: *CrustDecl
+    storage: *CrustDecl,
+    owner: *GpDefinition
 ) -> bool {
     var resources: *RsStage = &(*program).parsed_resources;
     var params: *GpParameters = crust_map_get(
@@ -90,11 +118,11 @@ fn cf_storage(
             syntax,
             (*(*member).syntax_type).name
         );
-        var guard: *RsGuard = cf_guard(stage, arg);
-        if (*(*member).syntax_type).kind != CRUST_T_NAME || cf_guard(
+        var test: *CfTest = cf_test(stage, arg);
+        if (*(*member).syntax_type).kind != CRUST_T_NAME || cf_test(
             stage,
             (*member).syntax_type
-        ) != null(*RsGuard) || guard == null(*RsGuard) || (*guard).field != null(*CrustName) || (
+        ) != null(*CfTest) || test == null(*CfTest) || test -> guard.field != null(*CrustName) || (
             *(*member).syntax_type
         ).param_count != 0usize {
             rs_error(
@@ -104,7 +132,13 @@ fn cf_storage(
             );
             return false;
         }
-        if !cf_unique(resources, shape, field, guard) {
+        var guard: *RsGuard = &test -> guard;
+        if !cf_resolve(program, owner, test, &arg -> loc) || !cf_unique(
+            resources,
+            shape,
+            field,
+            guard
+        ) {
             return false;
         }
         cf_add(stage, shape, field, (*member).name, guard);
@@ -117,7 +151,8 @@ fn cf_storage(
     return true;
 }
 
-fn cf_fields(program: *OgProgram, stage: *CfStage, decl: *CrustDecl) -> bool {
+fn cf_fields(program: *OgProgram, stage: *CfStage, owner: *GpDefinition) -> bool {
+    var decl: *CrustDecl = owner -> source;
     var resources: *RsStage = &(*program).parsed_resources;
     var shape: RsShape = make RsShape {
         guards: null(*RsGuard),
@@ -126,14 +161,17 @@ fn cf_fields(program: *OgProgram, stage: *CfStage, decl: *CrustDecl) -> bool {
     var field: *CrustField = (*decl).fields;
     while field != null(*CrustField) {
         var syntax: *CrustTypeSyntax = (*field).syntax_type;
-        var guard: *RsGuard = cf_guard(stage, syntax);
-        var storage: *CrustDecl = cf_storage_type(stage, syntax);
+        var test: *CfTest = cf_test(stage, syntax);
+        var storage: *CrustDecl = cf_storage_type(program, stage, syntax);
         if storage != null(*CrustDecl) {
-            if !cf_storage(program, stage, &shape, field, storage) {
+            if !cf_storage(program, stage, &shape, field, storage, owner) {
                 return false;
             }
-        } else if guard != null(*RsGuard) {
-            cf_add(stage, &shape, field, null(*CrustName), guard);
+        } else if test != null(*CfTest) {
+            if !cf_resolve(program, owner, test, &syntax -> loc) {
+                return false;
+            }
+            cf_add(stage, &shape, field, null(*CrustName), &test -> guard);
         }
         field = (*field).next;
     }
@@ -151,16 +189,16 @@ fn cf_fields(program: *OgProgram, stage: *CfStage, decl: *CrustDecl) -> bool {
 
 fn cf_prepare(program: *OgProgram, user: *u8) -> bool {
     var stage: *CfStage = user as *CfStage;
-    var input: *CrustUnit = (*program).generics.syntax.units;
-    while input != null(*CrustUnit) {
-        var decl: *CrustDecl = (*input).declarations;
-        while decl != null(*CrustDecl) {
-            if (*decl).kind == CRUST_D_RECORD && !cf_fields(program, stage, decl) {
-                return false;
-            }
-            decl = (*decl).next;
+    var definition: *GpDefinition = program -> generics.first;
+    while definition != null(*GpDefinition) {
+        if definition -> source -> kind == CRUST_D_RECORD && !cf_fields(
+            program,
+            stage,
+            definition
+        ) {
+            return false;
         }
-        input = (*input).next;
+        definition = definition -> next;
     }
     if (*stage).consumed != (*stage).tests.count {
         gs_error(
@@ -192,7 +230,6 @@ fn cf_extension(
     };
     *stage = make CfStage {
         operations: null(*CfOperation),
-        records: empty,
         payloads: empty,
         tests: empty,
         read_layout: read_layout,

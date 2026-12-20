@@ -30,14 +30,7 @@ fn cf_bind(
 ) -> bool {
     var resources: *RsStage = &(*program).parsed_resources;
     var app: *CrustTypeSyntax = (*tmp).syntax_type;
-    var record_decl: *CrustDecl = crust_map_get(
-        &(*stage).records,
-        (*app).name as usize
-    ) as *CrustDecl;
-    var params: *GpParameters = crust_map_get(
-        &(*program).generics.parameters,
-        record_decl as usize
-    ) as *GpParameters;
+    var params: *GpParameters = cf_definition(program, app -> name) -> parameters;
     var payload: *CrustTypeSyntax = crust_map_get(&(*stage).payloads, guard as usize) as *CrustTypeSyntax;
     if params != null(*GpParameters) {
         if (*params).count != (*app).param_count {

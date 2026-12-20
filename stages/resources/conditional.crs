@@ -56,8 +56,9 @@ fn rs_tag_fits(stage: *RsStage, kind: u32, value: u64) -> bool {
     if kind > CRUST_T_USIZE {
         return false;
     }
-    var width: u64 = (*(*stage).context).builtins[kind as usize].size * 8u64;
-    if kind % 2u32 == 0u32 {
+    var type: *CrustType = &(*(*stage).context).builtins[kind as usize];
+    var width: u64 = (*type).size * 8u64;
+    if crust_type_signed(type) {
         width = width - 1u64;
     }
     return width == 64u64 || value < (1u64 << width);
@@ -136,12 +137,45 @@ fn rs_init_field(stage: *RsStage, source: *CrustExpr, name: *CrustName) -> *Crus
     return value;
 }
 
+fn rs_integer_constant(decl: *CrustDecl) -> *CrustExpr {
+    if decl -> kind != CRUST_D_CONST || decl -> syntax_type -> kind > CRUST_T_USIZE {
+        return null(*CrustExpr);
+    }
+    var value: *CrustExpr = rs_ungroup(decl -> init);
+    if value -> kind != CRUST_E_INTEGER || value -> literal_type != decl -> syntax_type -> kind {
+        return null(*CrustExpr);
+    }
+    return value;
+}
+
+fn rs_tag_literal(stage: *RsStage, expr: *CrustExpr) -> *CrustExpr {
+    if expr == null(*CrustExpr) {
+        return null(*CrustExpr);
+    }
+    expr = rs_ungroup(expr);
+    if expr -> kind == CRUST_E_NAME {
+        var global: *RsGlobal = rs_global(stage, expr -> name);
+        if global != null(*RsGlobal) {
+            return rs_integer_constant(global -> source);
+        }
+        return null(*CrustExpr);
+    }
+    return expr;
+}
+
 fn rs_guard_active(stage: *RsStage, source: *CrustExpr, guard: *RsGuard) -> bool {
-    var tag: *CrustExpr = rs_init_field(stage, source, (*guard).tag);
+    var tag: *CrustExpr = rs_tag_literal(
+        stage,
+        rs_init_field(stage, source, (*guard).tag)
+    );
     if tag == null(*CrustExpr) || (
         (*tag).kind != CRUST_E_BOOL && (*tag).kind != CRUST_E_INTEGER
     ) {
-        rs_error(stage, &(*source).loc, "conditional construction requires a literal tag");
+        rs_error(
+            stage,
+            &(*source).loc,
+            "conditional construction requires a literal tag or integer constant"
+        );
         return false;
     }
     var kind: u32 = (*tag).literal_type;

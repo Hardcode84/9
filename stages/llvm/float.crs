@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn ll_float_literal(stage: *LlStage, bits: u64) -> *u8 {
+fn ll_float_literal(stage: *LlStage, type: *CrustType, bits: u64) -> *u8 {
+    if type -> kind == CRUST_T_F64 {
+        return ll_join(
+            stage,
+            ll_join(stage, "bitcast (i64 ", ll_number(stage, bits)),
+            " to double)"
+        );
+    }
     return ll_join(
         stage,
         ll_join(stage, "bitcast (i32 ", ll_number(stage, bits)),
@@ -25,11 +32,17 @@ const LL_FLOAT: [*u8; 16] = make [*u8; 16] {
     "fcmp ogt",
     "fcmp oge"
 };
-fn ll_float_binary(function: *LlFunction, operation: u32, left: *u8, right: *u8) -> *u8 {
+fn ll_float_binary(
+    function: *LlFunction,
+    type: *CrustType,
+    operation: u32,
+    left: *u8,
+    right: *u8
+) -> *u8 {
     var value: *u8 = ll_instruction(
         function,
         LL_FLOAT[operation as usize],
-        "float",
+        ll_type(function -> stage, type),
         left,
         right
     );
@@ -53,7 +66,12 @@ fn ll_select(function: *LlFunction, type: *u8, condition: *u8, yes: *u8, no: *u8
     ll_text(function, "\n");
     return result;
 }
-fn ll_float_integer(function: *LlFunction, type: *CrustType, value: *u8) -> *u8 {
+fn ll_float_integer(
+    function: *LlFunction,
+    before: *CrustType,
+    type: *CrustType,
+    value: *u8
+) -> *u8 {
     var stage: *LlStage = function -> stage;
     var width: u64 = type -> size * 8u64;
     var maximum: u64 = ~0u64 >> (64u64 - width);
@@ -65,25 +83,33 @@ fn ll_float_integer(function: *LlFunction, type: *CrustType, value: *u8) -> *u8 
         minimum = 1u64 << width;
         operation = "fptosi";
     }
+    var source: *u8 = ll_type(stage, before);
     var bound: u64 = (127u64 + width) << 23u64;
+    if before -> kind == CRUST_T_F64 {
+        bound = (1023u64 + width) << 52u64;
+    }
     var below: *u8 = "0.0";
     if crust_type_signed(type) {
-        below = ll_float_literal(stage, bound | 2147483648u64);
+        below = ll_float_literal(
+            stage,
+            before,
+            bound | (1u64 << (before -> size * 8u64 - 1u64))
+        );
     }
     var high: *u8 = ll_instruction(
         function,
         "fcmp oge",
-        "float",
+        source,
         value,
-        ll_float_literal(stage, bound)
+        ll_float_literal(stage, before, bound)
     );
-    var low: *u8 = ll_instruction(function, "fcmp ole", "float", value, below);
-    var nan: *u8 = ll_instruction(function, "fcmp une", "float", value, value);
+    var low: *u8 = ll_instruction(function, "fcmp ole", source, value, below);
+    var nan: *u8 = ll_instruction(function, "fcmp une", source, value, value);
     var bad: *u8 = ll_instruction(function, "or", "i1", high, low);
     bad = ll_instruction(function, "or", "i1", bad, nan);
-    var safe: *u8 = ll_select(function, "float", bad, "0.0", value);
+    var safe: *u8 = ll_select(function, source, bad, "0.0", value);
     var name: *u8 = ll_type(stage, type);
-    var result: *u8 = ll_convert(function, operation, "float", safe, name);
+    var result: *u8 = ll_convert(function, operation, source, safe, name);
     result = ll_select(function, name, high, ll_number(stage, maximum), result);
     return ll_select(function, name, low, ll_number(stage, minimum), result);
 }
@@ -96,22 +122,22 @@ fn ll_float_cast(
     if before == after {
         return value;
     }
-    if after -> kind == CRUST_T_F32 {
+    var source: *u8 = ll_type(function -> stage, before);
+    var target: *u8 = ll_type(function -> stage, after);
+    if crust_type_float(after) {
         var operation: *u8 = "uitofp";
-        if crust_type_signed(before) {
+        if before -> kind == CRUST_T_F32 {
+            operation = "fpext";
+        } else if before -> kind == CRUST_T_F64 {
+            operation = "fptrunc";
+        } else if crust_type_signed(before) {
             operation = "sitofp";
         }
-        return ll_convert(
-            function,
-            operation,
-            ll_type(function -> stage, before),
-            value,
-            "float"
-        );
+        return ll_convert(function, operation, source, value, target);
     }
     if after -> kind == CRUST_T_BOOL {
-        var bit: *u8 = ll_instruction(function, "fcmp une", "float", value, "0.0");
+        var bit: *u8 = ll_instruction(function, "fcmp une", source, value, "0.0");
         return ll_boolean(function, bit);
     }
-    return ll_float_integer(function, after, value);
+    return ll_float_integer(function, before, after, value);
 }

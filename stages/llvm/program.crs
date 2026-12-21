@@ -219,12 +219,12 @@ fn ll_constant_value(stage: *LlStage, input: *CrustExpr, out: *CBuffer) -> unit 
         ll_constant(stage, input -> left, out);
         return;
     }
-    if input -> type -> kind == CRUST_T_F32 {
+    if crust_type_float(input -> type) {
         var bits: u64 = input -> integer;
         if kind == CRUST_E_UNARY {
-            bits = input -> left -> integer ^ 2147483648u64;
+            bits = input -> left -> integer ^ (1u64 << (input -> type -> size * 8u64 - 1u64));
         }
-        c_buffer_text(out, ll_float_literal(stage, bits));
+        c_buffer_text(out, ll_float_literal(stage, input -> type, bits));
         return;
     }
     if kind == CRUST_E_UNARY {

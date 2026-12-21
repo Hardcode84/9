@@ -17,7 +17,8 @@
 
 typedef char
     CrustHostProfile[(CHAR_BIT == 8 && sizeof(float) == 4 && FLT_RADIX == 2 && FLT_MANT_DIG == 24 &&
-                      FLT_MAX_EXP == 128 && sizeof(void *) == 8 && sizeof(size_t) == 8 &&
+                      FLT_MAX_EXP == 128 && sizeof(double) == 8 && DBL_MANT_DIG == 53 &&
+                      DBL_MAX_EXP == 1024 && sizeof(void *) == 8 && sizeof(size_t) == 8 &&
                       sizeof(CrustTypeKind) == 4 && sizeof(short) == 2 && sizeof(int) == 4 &&
                       sizeof(long) == 8 && sizeof(bool) == 1 && sizeof(void (*)(void)) == 8)
                          ? 1
@@ -39,14 +40,20 @@ void *crust_profile_allocate(size_t size)
     return allocation;
 }
 
-bool crust_profile_f32(const char *text, uint32_t *bits)
+bool crust_profile_float(const char *text, CrustTypeKind type, uint64_t *bits)
 {
     locale_t locale = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
-    float value;
     if (locale == (locale_t)0)
         return false;
-    value = strtof_l(text, NULL, locale);
+    if (type == CRUST_T_F64) {
+        double value = strtod_l(text, NULL, locale);
+        memcpy(bits, &value, sizeof(value));
+    } else {
+        float value = strtof_l(text, NULL, locale);
+        uint32_t raw;
+        memcpy(&raw, &value, sizeof(value));
+        *bits = raw;
+    }
     freelocale(locale);
-    memcpy(bits, &value, sizeof(value));
     return true;
 }

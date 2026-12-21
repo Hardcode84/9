@@ -42,7 +42,7 @@ The seed has these facilities only:
 
 | Facility | Reason it is present |
 |---|---|
-| Fixed-width integers, binary32 values, and booleans | Tokens, offsets, tags, arithmetic, and decisions |
+| Fixed-width integers, binary32 and binary64 values, and booleans | Tokens, offsets, tags, arithmetic, and decisions |
 | Records and fixed arrays | Compiler data, tables, buffers, and explicit layout |
 | Raw pointers and field addresses | Graphs, caller-selected storage, and native library access |
 | Typed function values | Direct calls, callbacks, and selected compiler stages |
@@ -75,14 +75,15 @@ little endian, with 8-bit bytes and 64-bit data pointers. Linux uses the System 
 AMD64 scalar calling convention. Windows uses the Windows x64 scalar calling
 convention. Windows supports the seed evaluator, explicit native DLL inputs, and
 source-built C, LLVM, and ASM stages with validated artifact reuse. The Windows
-ASM provider supports binary32 operations and the Windows scalar ABI; the Linux
-ASM provider still requires C or LLVM for binary32 code.
+ASM provider supports binary32 and binary64 operations and the Windows scalar ABI.
+On Linux, use C or LLVM for floating-point code.
 
 | Type | Size and alignment in bytes | Value representation |
 |---|---:|---|
 | `i8`, `u8`, `bool` | 1 | Signed 8-bit, unsigned 8-bit, or boolean |
 | `i16`, `u16` | 2 | Signed or unsigned 16-bit |
 | `f32` | 4 | IEEE 754 binary32 |
+| `f64` | 8 | IEEE 754 binary64 |
 | `i32`, `u32` | 4 | Signed or unsigned 32-bit |
 | `i64`, `u64`, `isize`, `usize` | 8 | Signed or unsigned 64-bit |
 | Data pointer or function value | 8 | Native pointer representation |
@@ -134,11 +135,11 @@ An array count is an unsuffixed decimal token in the array type grammar.
 Malformed numeric text is an error, not a valid numeric prefix plus a name.
 
 A floating token has decimal digits, an optional fractional part, an optional
-exponent, and the `f32` suffix. A decimal point requires digits after it.
+exponent, and the `f32` or `f64` suffix. A decimal point requires digits after it.
 An exponent starts with `e` or `E`, permits one sign, and requires digits.
-Examples are `1f32`, `1.25f32`, and `1e-3f32`. Convert the decimal value to
-binary32. Reject overflow to infinity. Underflow can produce a subnormal value
-or zero. The source decimal point is `.` in every host locale.
+Examples are `1f32`, `1.25f64`, and `1e-300f64`. Round the decimal value directly
+to the precision of the suffix. Reject overflow to infinity. Underflow can
+produce a subnormal value or zero. The source decimal point is `.` in every host locale.
 
 A string starts and ends with `"`. It contains bytes other than `"`, `\\`,
 zero, line feed, or carriage return, or one of these escapes:
@@ -175,7 +176,7 @@ Field       = Name ":" Type ";" ;
 Params      = "(" [ Param { "," Param } [ "," ] ] ")" ;
 Param       = Name ":" Type ;
 Types       = Type { "," Type } [ "," ] ;
-Type        = IntegerType | "f32" | "bool" | "unit" | Name
+Type        = IntegerType | "f32" | "f64" | "bool" | "unit" | Name
             | "*" Type | ArrayType
             | "fn" "(" [ Types ] ")" "->" Type ;
 ArrayType   = "[" Type ";" Count "]" ;
@@ -283,7 +284,7 @@ before it supplies a binding table. Visibility is not an additional seed check.
 
 ## 6 Types and data layout
 
-Storage types are integers, `f32`, `bool`, pointers, function types, records, and
+Storage types are integers, `f32`, `f64`, `bool`, pointers, function types, records, and
 fixed arrays. `unit` is permitted only as a function result. It has no stored
 value, address, size, or alignment. Thus `*unit`, unit fields, and unit variables
 are errors. Use `*u8` for an erased data address.
@@ -311,7 +312,7 @@ There is no generated aggregate equality. There are no implicit array-to-pointer
 or record-to-pointer conversions.
 
 Function parameters and results are scalar in this version. A scalar is an
-integer, `f32`, boolean, data pointer, or function value. A result can also be `unit`.
+integer, `f32`, `f64`, boolean, data pointer, or function value. A result can also be `unit`.
 Pass aggregates through explicit pointers. This restriction applies to all
 functions and function types. It avoids both a C aggregate ABI classifier and
 a second seed calling convention. Richer frontends can define aggregate calls
@@ -349,25 +350,31 @@ reflection.
 
 ### Floating-point operations
 
-`f32` supports `+`, `-`, `*`, `/`, unary minus, and comparisons. Binary operands
-must both have type `f32`. Each arithmetic result has binary32 precision.
-Unary minus changes the sign, including the sign of zero. Division uses
-floating-point rules: a zero divisor can produce infinity or NaN.
+`f32` and `f64` support `+`, `-`, `*`, `/`, unary minus, and comparisons.
+Both operands of a binary operation must have the same type.
+Round each arithmetic result to the precision of that type.
+Unary minus changes the sign, including the sign of zero.
+Division by zero can produce infinity or NaN.
 NaN compares unequal to every value, including itself. Ordered comparisons
 with NaN return false. Positive and negative zero compare equal.
 
-Integer-to-`f32` casts round to binary32. A cast from `f32` to an integer
-truncates toward zero, clamps out-of-range values to the integer bounds, and
-maps NaN to zero. A cast to `bool` returns false for either zero and true for
-all other values. Pointer and boolean inputs cannot be cast to `f32`.
+A cast from an integer rounds directly to the destination precision.
+A cast from `f32` to `f64` preserves each finite value exactly.
+A cast from `f64` to `f32` rounds to binary32. Overflow gives signed infinity.
+Both conversions preserve the sign of zero and infinity. NaN remains NaN.
+
+A cast from either floating-point type to an integer truncates toward zero,
+clamps out-of-range values to the integer bounds, and maps NaN to zero.
+A cast to `bool` returns false for either zero and true for all other values.
+Pointer and boolean inputs cannot be cast to a floating-point type.
 Bit operations, shifts, and remainder require integer operands.
 
 The host numeric profile requires round-to-nearest, ties-to-even, untrapped
 floating exceptions, and enabled subnormals. Foreign code must restore this
 environment before it returns to Crust code.
-The evaluator and the C and LLVM backends implement this profile. The assembly
-bootstrap backend rejects floating-point operations and floating-point call
-signatures. Select the C or LLVM backend for these programs.
+The evaluator, C and LLVM backends, and Windows assembly backend implement
+this profile. The Linux assembly backend rejects floating-point operations
+and floating-point call signatures.
 
 ### Integer and boolean operations
 
@@ -399,7 +406,7 @@ with null equal only to null. There is no ordered pointer comparison.
 
 - Integer to integer: reduce the mathematical source value modulo 2 raised
   to the target bit width, then interpret the target signedness.
-- Integer to `f32`, or `f32` to integer or `bool`: use the floating-point rules above.
+- For casts to or from `f32` or `f64`, use the floating-point rules above.
 - `bool` to integer: produce 0 or 1. Integer to `bool`: compare with zero.
 - Data pointer to data pointer: preserve the address and allocation origin.
   This conversion itself does not read memory or establish alignment.
@@ -595,6 +602,7 @@ The initial profile uses these C boundary types:
 | `i16`, `u16` | `short`, `unsigned short` |
 | `i32`, `u32` | `int`, `unsigned int` |
 | `f32` | `float` |
+| `f64` | `double` |
 | `i64`, `u64` | `long`, `unsigned long` on Linux; `long long`, `unsigned long long` on Windows |
 | `isize`, `usize` | Pointer-sized signed or unsigned integer |
 | `*T` | Native data pointer |

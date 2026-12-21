@@ -110,7 +110,7 @@ void *crust_arena_alloc(CrustArena *arena, size_t size, size_t alignment)
 
 void crust_context_init(CrustContext *ctx, const CrustAllocator *allocator)
 {
-    static const unsigned sizes[] = {1, 1, 2, 2, 4, 4, 8, 8, 8, 8, 4, 1, 0};
+    static const unsigned sizes[] = {1, 1, 2, 2, 4, 4, 8, 8, 8, 8, 4, 8, 1, 0};
     size_t index;
     memset(ctx, 0, sizeof(*ctx));
     crust_arena_init(&ctx->arena, allocator);
@@ -652,6 +652,7 @@ static const Keyword keywords[] = {KEYWORD("label", TOK_LABEL),
                                    TYPEWORD("isize", CRUST_T_ISIZE),
                                    TYPEWORD("usize", CRUST_T_USIZE),
                                    TYPEWORD("f32", CRUST_T_F32),
+                                   TYPEWORD("f64", CRUST_T_F64),
                                    TYPEWORD("bool", CRUST_T_BOOL),
                                    TYPEWORD("unit", CRUST_T_UNIT)};
 
@@ -802,15 +803,25 @@ static bool float_syntax(const unsigned char *text, size_t size)
     return at == size;
 }
 
-bool crust_try_f32_literal(CrustContext *ctx, CrustSource *source, size_t begin, size_t end,
-                           uint32_t *bits)
+static CrustTypeKind float_suffix(const unsigned char *suffix)
+{
+    if (memcmp(suffix, "f32", 3) == 0)
+        return CRUST_T_F32;
+    if (memcmp(suffix, "f64", 3) == 0)
+        return CRUST_T_F64;
+    return CRUST_T_END;
+}
+
+bool crust_try_float_literal(CrustContext *ctx, CrustSource *source, size_t begin, size_t end,
+                             CrustTypeKind *type, uint64_t *bits)
 {
     size_t size;
     char *text;
-    uint32_t value;
+    uint64_t value;
+    CrustTypeKind kind;
     if (begin > end || end > source->size || end - begin < 4 ||
-        memcmp(source->bytes + end - 3, "f32", 3) != 0) {
-        crust_set_error(ctx, source, begin, "expected a decimal literal with f32 suffix");
+        (kind = float_suffix(source->bytes + end - 3)) == CRUST_T_END) {
+        crust_set_error(ctx, source, begin, "expected a decimal literal with f32 or f64 suffix");
         return false;
     }
     size = end - begin - 3;
@@ -823,14 +834,19 @@ bool crust_try_f32_literal(CrustContext *ctx, CrustSource *source, size_t begin,
         return false;
     memcpy(text, source->bytes + begin, size);
     text[size] = '\0';
-    if (!crust_profile_f32(text, &value)) {
+    if (!crust_profile_float(text, kind, &value)) {
         crust_set_error(ctx, source, begin, "cannot create floating conversion locale");
         return false;
     }
-    if ((value & UINT32_C(0x7f800000)) == UINT32_C(0x7f800000)) {
+    if (kind == CRUST_T_F32 && value >= UINT32_C(0x7f800000)) {
         crust_set_error(ctx, source, begin, "floating literal exceeds the finite f32 range");
         return false;
     }
+    if (kind == CRUST_T_F64 && value >= UINT64_C(0x7ff0000000000000)) {
+        crust_set_error(ctx, source, begin, "floating literal exceeds the finite f64 range");
+        return false;
+    }
+    *type = kind;
     *bits = value;
     return true;
 }
@@ -865,14 +881,12 @@ static size_t number_end(Reader *reader)
 static bool read_float(Reader *reader, size_t start, size_t end)
 {
     const unsigned char *source = reader->source->bytes;
-    if (end - start >= 4 && memcmp(source + end - 3, "f32", 3) == 0 &&
+    if (end - start >= 4 && float_suffix(source + end - 3) != CRUST_T_END &&
         !(source[start] == '0' && source[start + 1] == 'x')) {
-        uint32_t bits;
-        if (!crust_try_f32_literal(reader->ctx, reader->source, start, end, &bits))
+        if (!crust_try_float_literal(reader->ctx, reader->source, start, end,
+                                     &reader->token.integer_type, &reader->token.integer))
             longjmp(reader->ctx->failure->jump, 1);
         reader->token.kind = TOK_FLOAT;
-        reader->token.integer_type = CRUST_T_F32;
-        reader->token.integer = bits;
         reader->offset = end;
         return true;
     }
@@ -1882,10 +1896,15 @@ bool crust_type_signed(const CrustType *type)
     }
 }
 
+bool crust_type_float(const CrustType *type)
+{
+    return type != NULL && (type->kind == CRUST_T_F32 || type->kind == CRUST_T_F64);
+}
+
 bool crust_type_scalar(const CrustType *type)
 {
     return type != NULL &&
-           (crust_type_integer(type) || type->kind == CRUST_T_F32 || type->kind == CRUST_T_BOOL ||
+           (crust_type_integer(type) || crust_type_float(type) || type->kind == CRUST_T_BOOL ||
             type->kind == CRUST_T_POINTER || type->kind == CRUST_T_FUNCTION);
 }
 
@@ -2018,7 +2037,7 @@ static bool constant_bits(CrustExpr *expr, uint64_t *bits)
         return true;
     case CRUST_E_UNARY:
         if (expr->op == CRUST_OP_NEG && expr->left->kind == CRUST_E_FLOAT) {
-            *bits = expr->left->integer ^ UINT64_C(0x80000000);
+            *bits = expr->left->integer ^ (UINT64_C(1) << (crust_type_bits(expr->type) - 1));
             return true;
         }
         if (expr->op != CRUST_OP_NEG || expr->left->kind != CRUST_E_INTEGER)
@@ -3000,6 +3019,21 @@ static CrustField *find_field(Checker *checker, CrustType *type, CrustName *name
     return NULL;
 }
 
+static CrustType *check_float(CrustContext *ctx, CrustExpr *expr)
+{
+    if (expr->literal_type == CRUST_T_F32) {
+        if (expr->integer > UINT32_MAX ||
+            (expr->integer & UINT32_C(0x7f800000)) == UINT32_C(0x7f800000))
+            crust_fail(ctx, expr->loc, "floating literal must be finite binary32");
+    } else if (expr->literal_type == CRUST_T_F64) {
+        if ((expr->integer & UINT64_C(0x7ff0000000000000)) == UINT64_C(0x7ff0000000000000))
+            crust_fail(ctx, expr->loc, "floating literal must be finite binary64");
+    } else {
+        crust_fail(ctx, expr->loc, "invalid floating literal type");
+    }
+    return &ctx->builtins[expr->literal_type];
+}
+
 static CrustType *check_integer(Checker *checker, CrustExpr *expr, bool negated)
 {
     CrustType *type;
@@ -3103,7 +3137,7 @@ static CrustType *check_unary(Checker *checker, CrustExpr *expr)
         type = left;
         break;
     case CRUST_OP_NEG:
-        if (left->kind == CRUST_T_F32) {
+        if (crust_type_float(left)) {
             type = left;
             break;
         }
@@ -3124,7 +3158,7 @@ static bool numeric_operation(CrustType *type, CrustOp op)
 {
     if (crust_type_integer(type))
         return true;
-    return type->kind == CRUST_T_F32 &&
+    return crust_type_float(type) &&
            (op <= CRUST_OP_DIV || (op >= CRUST_OP_LT && op <= CRUST_OP_GE));
 }
 
@@ -3238,9 +3272,9 @@ static CrustType *check_array(Checker *checker, CrustExpr *expr)
 
 static bool valid_cast(CrustContext *ctx, CrustType *left, CrustType *type)
 {
-    if (left->kind == CRUST_T_F32)
-        return crust_type_integer(type) || type->kind == CRUST_T_F32 || type->kind == CRUST_T_BOOL;
-    if (type->kind == CRUST_T_F32)
+    if (crust_type_float(left))
+        return crust_type_integer(type) || crust_type_float(type) || type->kind == CRUST_T_BOOL;
+    if (crust_type_float(type))
         return crust_type_integer(left);
     if (crust_type_integer(left) || left->kind == CRUST_T_BOOL)
         return crust_type_integer(type) || type->kind == CRUST_T_BOOL ||
@@ -3309,10 +3343,7 @@ static CrustType *check_expr(Checker *checker, CrustExpr *expr)
         type = check_integer(checker, expr, false);
         break;
     case CRUST_E_FLOAT:
-        if (expr->integer > UINT32_MAX ||
-            (expr->integer & UINT32_C(0x7f800000)) == UINT32_C(0x7f800000))
-            crust_fail(ctx, expr->loc, "floating literal must be finite binary32");
-        type = &ctx->builtins[CRUST_T_F32];
+        type = check_float(ctx, expr);
         break;
     case CRUST_E_BOOL:
         type = &ctx->builtins[CRUST_T_BOOL];

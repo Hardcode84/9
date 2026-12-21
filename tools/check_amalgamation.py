@@ -25,7 +25,7 @@ def main():
     # These helpers connect the core to separately compiled platform adapters.
     bridges = {
         "crust_profile_allocate",
-        "crust_profile_f32",
+        "crust_profile_float",
         "crust_type_compare_reset",
         "crust_type_compare_seen",
     }

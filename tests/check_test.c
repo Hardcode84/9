@@ -54,6 +54,13 @@ static void source_case(const char *name, const char *text, const char *error)
 
 static void test_float_rules(void)
 {
+    source_case("f64 arithmetic", "fn f(x:f64)->f64{return -x+1.5f64;}", NULL);
+    source_case("mixed floats", "fn f(x:f64)->f64{return x+1f32;}", "type mismatch");
+    source_case("mixed comparison", "fn f(x:f32)->bool{return x==1f64;}", "type mismatch");
+    source_case("double remainder", "fn f(x:f64)->f64{return x%1f64;}", "numeric types");
+    source_case("double shift", "fn f(x:f64)->f64{return x<<1f64;}", "numeric types");
+    source_case("double to pointer", "fn f(x:f64)->*u8{return x as *u8;}", "cast");
+    source_case("boolean to double", "fn f(x:bool)->f64{return x as f64;}", "cast");
     source_case("float arithmetic", "fn f(x:f32)->f32{return -x+1.5f32;}", NULL);
     source_case("mixed numeric operands", "fn f(x:f32)->f32{return x+1u32;}", "type mismatch");
     source_case("float remainder", "fn f(x:f32)->f32{return x%1f32;}", "numeric types");

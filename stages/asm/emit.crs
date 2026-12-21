@@ -877,8 +877,8 @@ fn x64_emit_scalar_constant(emitter: *CrustX64Emitter, expression: *CrustExpr) -
         value = 0u64;
     } else if (*expression).kind == CRUST_E_UNARY {
         value = (0u64 - (*(*expression).left).integer);
-        if type -> kind == CRUST_T_F32 {
-            value = expression -> left -> integer ^ 2147483648u64;
+        if crust_type_float(type) {
+            value = expression -> left -> integer ^ (1u64 << (type -> size * 8u64 - 1u64));
         }
     } else if (*expression).kind == CRUST_E_INTEGER || (*expression).kind == CRUST_E_BOOL || (
         *expression

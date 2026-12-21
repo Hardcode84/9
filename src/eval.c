@@ -841,9 +841,22 @@ static uint64_t float_bits(float value)
     return raw;
 }
 
-static uint64_t float_binary(CrustOp op, uint64_t left, uint64_t right)
+static double double_value(uint64_t bits)
 {
-    float a = float_value(left), b = float_value(right);
+    double value;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+static uint64_t double_bits(double value)
+{
+    uint64_t bits;
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+static uint64_t float_arithmetic(CrustOp op, float a, float b)
+{
     switch (op) {
     case CRUST_OP_ADD:
         return float_bits(a + b);
@@ -853,6 +866,32 @@ static uint64_t float_binary(CrustOp op, uint64_t left, uint64_t right)
         return float_bits(a * b);
     case CRUST_OP_DIV:
         return float_bits(a / b);
+    default:
+        abort();
+    }
+}
+
+static uint64_t float_binary(CrustType *type, CrustOp op, uint64_t left, uint64_t right)
+{
+    double a, b;
+    if (type->kind == CRUST_T_F32) {
+        if (op <= CRUST_OP_DIV)
+            return float_arithmetic(op, float_value(left), float_value(right));
+        a = float_value(left);
+        b = float_value(right);
+    } else {
+        a = double_value(left);
+        b = double_value(right);
+    }
+    switch (op) {
+    case CRUST_OP_ADD:
+        return double_bits(a + b);
+    case CRUST_OP_SUB:
+        return double_bits(a - b);
+    case CRUST_OP_MUL:
+        return double_bits(a * b);
+    case CRUST_OP_DIV:
+        return double_bits(a / b);
     case CRUST_OP_EQ:
         return a == b;
     case CRUST_OP_NE:
@@ -870,13 +909,13 @@ static uint64_t float_binary(CrustOp op, uint64_t left, uint64_t right)
     }
 }
 
-static uint64_t float_to_integer(float value, CrustType *type)
+static uint64_t float_to_integer(double value, CrustType *type)
 {
     unsigned width = (unsigned)(type->size * 8);
     bool is_signed = crust_type_signed(type);
     uint64_t mask = type_mask(type);
     uint64_t high = is_signed ? mask >> 1 : mask;
-    float bound = float_value((uint64_t)(127 + width - (is_signed ? 1 : 0)) << 23);
+    double bound = double_value((uint64_t)(1023 + width - (is_signed ? 1 : 0)) << 52);
     if (value != value)
         return 0;
     if (value >= bound)
@@ -898,18 +937,24 @@ static uint64_t float_to_integer(float value, CrustType *type)
 static uint64_t float_cast(CrustType *before, CrustType *after, uint64_t value)
 {
     int64_t signed_value;
-    if (before->kind == CRUST_T_F32) {
-        if (after->kind == CRUST_T_F32)
-            return value;
+    if (before == after)
+        return value;
+    if (crust_type_float(before)) {
+        double number = before->kind == CRUST_T_F32 ? float_value(value) : double_value(value);
         if (after->kind == CRUST_T_BOOL)
-            return float_value(value) != 0.0f;
-        return float_to_integer(float_value(value), after);
+            return number != 0.0;
+        if (after->kind == CRUST_T_F32)
+            return float_bits((float)number);
+        if (after->kind == CRUST_T_F64)
+            return double_bits(number);
+        return float_to_integer(number, after);
     }
     if (!crust_type_signed(before))
-        return float_bits((float)value);
+        return after->kind == CRUST_T_F32 ? float_bits((float)value) : double_bits((double)value);
     value = extended_bits(value, before);
     memcpy(&signed_value, &value, sizeof(value));
-    return float_bits((float)signed_value);
+    return after->kind == CRUST_T_F32 ? float_bits((float)signed_value)
+                                      : double_bits((double)signed_value);
 }
 
 static bool binary_expression(CrustEval *eval, EvalFrame *frame, CrustExpr *expression,
@@ -940,8 +985,8 @@ static bool binary_expression(CrustEval *eval, EvalFrame *frame, CrustExpr *expr
         result->bits = expression->op == CRUST_OP_ADD ? a + b : a - b;
         return true;
     }
-    result->bits = type->kind == CRUST_T_F32 ? float_binary(expression->op, a, b)
-                                             : binary_bits(eval, expression, a, b);
+    result->bits = crust_type_float(type) ? float_binary(type, expression->op, a, b)
+                                          : binary_bits(eval, expression, a, b);
     return true;
 }
 
@@ -1029,8 +1074,9 @@ static bool unary_expression(CrustEval *eval, EvalFrame *frame, CrustExpr *expre
     if (!eval_expression(eval, frame, expression->left, &value))
         return false;
     if (expression->op == CRUST_OP_NEG)
-        result->bits = expression->type->kind == CRUST_T_F32 ? value.bits ^ UINT64_C(0x80000000)
-                                                             : UINT64_C(0) - value.bits;
+        result->bits = crust_type_float(expression->type)
+                           ? value.bits ^ (UINT64_C(1) << (crust_type_bits(expression->type) - 1))
+                           : UINT64_C(0) - value.bits;
     else if (expression->op == CRUST_OP_NOT)
         result->bits = value.bits == 0;
     else
@@ -1045,7 +1091,7 @@ static bool cast_expression(CrustEval *eval, EvalFrame *frame, CrustExpr *expres
     EvalValue value;
     if (!eval_expression(eval, frame, expression->left, &value))
         return false;
-    if (expression->type->kind == CRUST_T_F32 || expression->left->type->kind == CRUST_T_F32)
+    if (crust_type_float(expression->type) || crust_type_float(expression->left->type))
         result->bits = float_cast(expression->left->type, expression->type, value.bits);
     else if (expression->type->kind == CRUST_T_BOOL)
         result->bits = value.bits != 0;

@@ -419,10 +419,11 @@ raw-access, and aggregate-copy contracts when testing emitter changes.
 
 ### Floating-point values
 
-`f32` maps to C `float` and the native binary32 scalar ABI. Literal emission
-preserves the parsed binary32 bits. Arithmetic uses `float` operands and
-results. Integer conversions clamp before the C cast, so NaN and out-of-range
-values cannot cause an undefined C conversion. The shared numeric tests cover
+`f32` maps to C `float`. `f64` maps to C `double`. Each type uses the native
+scalar ABI. Literal emission preserves the parsed bits. Each arithmetic
+operation uses the declared precision. Integer conversions clamp the value
+before the C cast. This prevents undefined conversions of NaN and
+out-of-range values. The shared numeric tests cover
 register and stack arguments, callbacks, signed zero, subnormals, NaNs, and
 conversion boundaries.
 

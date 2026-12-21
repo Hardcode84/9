@@ -112,6 +112,7 @@ static const Keyword keywords[] = {KEYWORD("label", TOK_LABEL),
                                    TYPEWORD("isize", CRUST_T_ISIZE),
                                    TYPEWORD("usize", CRUST_T_USIZE),
                                    TYPEWORD("f32", CRUST_T_F32),
+                                   TYPEWORD("f64", CRUST_T_F64),
                                    TYPEWORD("bool", CRUST_T_BOOL),
                                    TYPEWORD("unit", CRUST_T_UNIT)};
 
@@ -262,15 +263,25 @@ static bool float_syntax(const unsigned char *text, size_t size)
     return at == size;
 }
 
-bool crust_try_f32_literal(CrustContext *ctx, CrustSource *source, size_t begin, size_t end,
-                           uint32_t *bits)
+static CrustTypeKind float_suffix(const unsigned char *suffix)
+{
+    if (memcmp(suffix, "f32", 3) == 0)
+        return CRUST_T_F32;
+    if (memcmp(suffix, "f64", 3) == 0)
+        return CRUST_T_F64;
+    return CRUST_T_END;
+}
+
+bool crust_try_float_literal(CrustContext *ctx, CrustSource *source, size_t begin, size_t end,
+                             CrustTypeKind *type, uint64_t *bits)
 {
     size_t size;
     char *text;
-    uint32_t value;
+    uint64_t value;
+    CrustTypeKind kind;
     if (begin > end || end > source->size || end - begin < 4 ||
-        memcmp(source->bytes + end - 3, "f32", 3) != 0) {
-        crust_set_error(ctx, source, begin, "expected a decimal literal with f32 suffix");
+        (kind = float_suffix(source->bytes + end - 3)) == CRUST_T_END) {
+        crust_set_error(ctx, source, begin, "expected a decimal literal with f32 or f64 suffix");
         return false;
     }
     size = end - begin - 3;
@@ -283,14 +294,19 @@ bool crust_try_f32_literal(CrustContext *ctx, CrustSource *source, size_t begin,
         return false;
     memcpy(text, source->bytes + begin, size);
     text[size] = '\0';
-    if (!crust_profile_f32(text, &value)) {
+    if (!crust_profile_float(text, kind, &value)) {
         crust_set_error(ctx, source, begin, "cannot create floating conversion locale");
         return false;
     }
-    if ((value & UINT32_C(0x7f800000)) == UINT32_C(0x7f800000)) {
+    if (kind == CRUST_T_F32 && value >= UINT32_C(0x7f800000)) {
         crust_set_error(ctx, source, begin, "floating literal exceeds the finite f32 range");
         return false;
     }
+    if (kind == CRUST_T_F64 && value >= UINT64_C(0x7ff0000000000000)) {
+        crust_set_error(ctx, source, begin, "floating literal exceeds the finite f64 range");
+        return false;
+    }
+    *type = kind;
     *bits = value;
     return true;
 }
@@ -325,14 +341,12 @@ static size_t number_end(Reader *reader)
 static bool read_float(Reader *reader, size_t start, size_t end)
 {
     const unsigned char *source = reader->source->bytes;
-    if (end - start >= 4 && memcmp(source + end - 3, "f32", 3) == 0 &&
+    if (end - start >= 4 && float_suffix(source + end - 3) != CRUST_T_END &&
         !(source[start] == '0' && source[start + 1] == 'x')) {
-        uint32_t bits;
-        if (!crust_try_f32_literal(reader->ctx, reader->source, start, end, &bits))
+        if (!crust_try_float_literal(reader->ctx, reader->source, start, end,
+                                     &reader->token.integer_type, &reader->token.integer))
             longjmp(reader->ctx->failure->jump, 1);
         reader->token.kind = TOK_FLOAT;
-        reader->token.integer_type = CRUST_T_F32;
-        reader->token.integer = bits;
         reader->offset = end;
         return true;
     }

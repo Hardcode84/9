@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+double native_double(double (*callback)(double, float), int32_t tag, double a, float b, double c,
+                     double d, double e, double f, double g, double h, double i);
 float native_float(float (*callback)(float), int32_t tag, float a, float b, float c, float d,
                    float e, float f, float g, float h, float i);
 int8_t native_i8(int8_t value);
@@ -56,4 +58,10 @@ float native_float(float (*callback)(float), int32_t tag, float a, float b, floa
                    float e, float f, float g, float h, float i)
 {
     return callback(a + b + c + d + e + f + g + h + i) + (float)tag;
+}
+
+double native_double(double (*callback)(double, float), int32_t tag, double a, float b, double c,
+                     double d, double e, double f, double g, double h, double i)
+{
+    return callback(a + c + d + e + f + g + h + i, b) + (double)tag;
 }

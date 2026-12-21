@@ -29,6 +29,10 @@ fn c_integer(input: *CrustType) -> bool {
     return (*input).kind <= CRUST_T_USIZE;
 }
 
+fn c_float(input: *CrustType) -> bool {
+    return input -> kind == CRUST_T_F32 || input -> kind == CRUST_T_F64;
+}
+
 fn c_value(stage: *CStage, identity: usize) -> unit {
     c_text(stage, "r_v");
     c_number(stage, identity as u64);
@@ -81,8 +85,8 @@ fn c_wrap_begin(stage: *CStage, input: *CrustType) -> unit {
 }
 
 fn c_literal(stage: *CStage, input: *CrustType, number: u64) -> unit {
-    if (*input).kind == CRUST_T_F32 {
-        c_float_literal(stage, number);
+    if c_float(input) {
+        c_float_literal(stage, input, number);
         return;
     }
     if (*input).kind == CRUST_T_BOOL {
@@ -260,7 +264,7 @@ fn c_binary(stage: *CStage, input: *CrustExpr) -> usize {
             return result;
         }
     }
-    var wrap: bool = c_wraps(operation) && (*input_type).kind != CRUST_T_F32;
+    var wrap: bool = c_wraps(operation) && !c_float(input_type);
     if wrap {
         c_wrap_begin(stage, (*input).type);
         c_text(stage, "(uint64_t)");
@@ -439,8 +443,8 @@ fn c_constant(stage: *CStage, input: *CrustExpr) -> unit {
     }
     if kind == CRUST_E_UNARY {
         var bits: u64 = 0u64 - (*(*input).left).integer;
-        if (*(*input).type).kind == CRUST_T_F32 {
-            bits = (*(*input).left).integer ^ 2147483648u64;
+        if c_float(input -> type) {
+            bits = (*(*input).left).integer ^ (1u64 << (input -> type -> size * 8u64 - 1u64));
         }
         c_literal(stage, (*input).type, bits);
         return;
@@ -663,7 +667,7 @@ fn c_binary_checks(
     left: usize,
     right: usize
 ) -> unit {
-    if (*input_type).kind == CRUST_T_F32 {
+    if c_float(input_type) {
         return;
     }
     if operation == CRUST_OP_DIV || operation == CRUST_OP_REM {
@@ -790,7 +794,7 @@ fn c_unary(stage: *CStage, input: *CrustExpr, operand: usize) -> unit {
         c_value(stage, operand);
         return;
     }
-    if (*(*input).type).kind == CRUST_T_F32 {
+    if c_float(input -> type) {
         c_text(stage, "-");
         c_value(stage, operand);
         return;
@@ -809,12 +813,14 @@ fn c_unary(stage: *CStage, input: *CrustExpr, operand: usize) -> unit {
 
 fn c_cast(stage: *CStage, input: *CrustExpr, operand: usize) -> unit {
     var target: *CrustType = (*input).type;
-    if (*target).kind == CRUST_T_F32 {
-        c_text(stage, "(float)");
+    if c_float(target) {
+        c_text(stage, "(");
+        c_type_name(stage, target);
+        c_text(stage, ")");
         c_value(stage, operand);
         return;
     }
-    if (*(*(*input).left).type).kind == CRUST_T_F32 && c_integer(target) {
+    if c_float(input -> left -> type) && c_integer(target) {
         c_float_cast(stage, target, operand);
         return;
     }
@@ -935,27 +941,40 @@ fn c_float_bound(stage: *CStage, power: u64) -> unit {
     c_number(stage, power);
     c_text(stage, "f");
 }
-fn c_float_literal(stage: *CStage, bits: u64) -> unit {
-    var exponent: i32 = ((bits >> 23u64) & 255u64) as i32;
-    var fraction: u64 = bits & 8388607u64;
+fn c_float_literal(stage: *CStage, type: *CrustType, bits: u64) -> unit {
+    var width: u64 = 23u64;
+    var bias: i32 = 127i32;
+    if type -> kind == CRUST_T_F64 {
+        width = 52u64;
+        bias = 1023i32;
+    }
+    var sign: u64 = 1u64 << (type -> size * 8u64 - 1u64);
+    var implicit: u64 = 1u64 << width;
+    var exponent: i32 = ((bits & ~sign) >> width) as i32;
+    var fraction: u64 = bits & (implicit - 1u64);
     if exponent == 0i32 {
         exponent = 1i32;
     } else {
-        fraction = fraction | 8388608u64;
+        fraction = fraction | implicit;
     }
-    exponent = exponent - 150i32;
-    if (bits & 2147483648u64) != 0u64 {
+    exponent = exponent - bias - width as i32;
+    if (bits & sign) != 0u64 {
         c_text(stage, "-");
     }
-    c_text(stage, "((float)");
+    c_text(stage, "((");
+    c_type_name(stage, type);
+    c_text(stage, ")");
     c_number(stage, fraction);
-    c_text(stage, "u*0x1p");
+    c_text(stage, "ULL*0x1p");
     if exponent < 0i32 {
         c_text(stage, "-");
         exponent = -exponent;
     }
     c_number(stage, exponent as u64);
-    c_text(stage, "f)");
+    if type -> kind == CRUST_T_F32 {
+        c_text(stage, "f");
+    }
+    c_text(stage, ")");
 }
 fn c_float_cast(stage: *CStage, target: *CrustType, operand: usize) -> unit {
     var width: u64 = target -> size * 8u64;

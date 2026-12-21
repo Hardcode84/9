@@ -1005,6 +1005,7 @@ int main(int argc, char **argv)
     crust_context_destroy(&target);
     test_program("tests/runtime.crs");
     test_program("tests/float.crs");
+    test_program("tests/double.crs");
     test_reentry();
     test_evaluation_depth();
     test_native_identity();

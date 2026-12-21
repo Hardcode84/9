@@ -364,6 +364,7 @@ fn compute()->unit {
         "trap": ("fn compute()->unit{trap;}", "shader_require"),
         "pointer": ("fn compute()->unit{var p:*u32=null(*u32);}", "shader values"),
         "usize": ("fn compute()->unit{var i:usize=1usize;}", "shader values"),
+        "f64": ("fn compute()->unit{var d:f64=1f64;}", "shader values"),
         "uninitialized": ("fn compute()->unit{var f:f32=uninit;}", "initializer"),
         "recursion": (
             "fn recurse()->unit{recurse();}fn compute()->unit{recurse();}",

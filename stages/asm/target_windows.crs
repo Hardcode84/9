@@ -97,10 +97,10 @@ fn x64_windows_prologue(emitter: *CrustX64Emitter, function: *CrustX64Function, 
 }
 fn x64_windows_parameter(emitter: *CrustX64Emitter, parameter: *CrustParam, index: usize) -> unit {
     if index < X64_WIN_REG_COUNT {
-        if parameter -> type -> kind == CRUST_T_F32 {
-            x64_output_text(emitter, "\tmovd %xmm");
+        if crust_type_float(parameter -> type) {
+            x64_output_text(emitter, "\tmovq %xmm");
             x64_output_number(emitter, index as u64, 10u64, 0usize);
-            x64_output_text(emitter, ", %eax\n");
+            x64_output_text(emitter, ", %rax\n");
         } else {
             x64_output_text(emitter, "\tmovq %");
             x64_output_text(emitter, X64_WIN_REGS[index]);
@@ -149,8 +149,8 @@ fn x64_default_function(emitter: *CrustX64Emitter, function: *CrustX64Function) 
     }
     x64_emit_statement(emitter, function -> declaration -> body);
     x64_emit_label(emitter, emitter -> return_label);
-    if function -> declaration -> type -> base -> kind == CRUST_T_F32 {
-        x64_output_text(emitter, "\tmovd %eax, %xmm0\n");
+    if crust_type_float(function -> declaration -> type -> base) {
+        x64_output_text(emitter, "\tmovq %rax, %xmm0\n");
     }
     x64_output_text(emitter, "\taddq $");
     x64_output_number(emitter, size, 10u64, 0usize);
@@ -181,8 +181,8 @@ fn x64_emit_call(emitter: *CrustX64Emitter, expression: *CrustExpr) -> unit {
     }
     x64_load_slot64(emitter, plan -> scratch.offset, "r11");
     x64_output_text(emitter, "\tcall *%r11\n");
-    if expression -> type -> kind == CRUST_T_F32 {
-        x64_output_text(emitter, "\tmovd %xmm0, %eax\n");
+    if crust_type_float(expression -> type) {
+        x64_output_text(emitter, "\tmovq %xmm0, %rax\n");
     }
     if expression -> type -> kind != CRUST_T_UNIT {
         x64_normalize(emitter, expression -> type);
@@ -193,8 +193,8 @@ fn x64_windows_argument(emitter: *CrustX64Emitter, type: *CrustType, index: usiz
         x64_output_text(emitter, "\tmovq %rax, ");
         x64_output_number(emitter, index as u64 * 8u64, 10u64, 0usize);
         x64_output_text(emitter, "(%rsp)\n");
-    } else if type -> kind == CRUST_T_F32 {
-        x64_output_text(emitter, "\tmovd %eax, %xmm");
+    } else if crust_type_float(type) {
+        x64_output_text(emitter, "\tmovq %rax, %xmm");
         x64_output_number(emitter, index as u64, 10u64, 0usize);
         x64_output_text(emitter, "\n");
     } else {

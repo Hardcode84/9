@@ -82,7 +82,7 @@ def main():
         )
     cases = {
         "empty": b"",
-        "floats": b"f32 1f32 1.25e-3f32 1.2ef32 1ef32",
+        "floats": b"f32 1f32 1.25e-3f32 1.2ef32 1ef32 f64 1f64 1.25e-300f64 1ef64 f64x",
         "comments": b"// fn fake() & <script>\r\nfn /* no block comments */ real()->unit{}\n",
         "strings": 'const text:*u8="a\\n<&>😀é";\r\n'.encode(),
         "names": b"var read:u32=0u32; fn move()->unit{} record R{x:u32;} // defer\n",
@@ -150,6 +150,11 @@ def main():
         "number",
         "invalid",
         "invalid",
+        "type",
+        "number",
+        "number",
+        "invalid",
+        "variable",
     ]
 
     assert [t for t in results["guards"] if t[0] == b"when"] == [(b"when", "keyword", 0)] * 3

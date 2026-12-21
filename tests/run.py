@@ -456,11 +456,22 @@ def main():
     native = work / "native.o"
     command([*cc, *STRICT, "-O2", "-c", "tests/native.c", "-o", native])
     command([executable("runtime", inputs=["tests/runtime.crs"], libraries=[native])])
-    if args.backend == "c" or WINDOWS:
-        command([executable("float", inputs=["tests/float.crs"], libraries=[native])])
-    else:
-        rejected = command([compiler, "--prepare", "tests/float.crs"], expected=1)
-        assert b"f32" in rejected.stderr and b"LLVM" in rejected.stderr, rejected.stderr
+    for name, kind in (("float", b"f32"), ("double", b"f64")):
+        path = f"tests/{name}.crs"
+        if args.backend == "c" or WINDOWS:
+            command([executable(name, inputs=[path], libraries=[native])])
+        else:
+            rejected = command([compiler, "--prepare", path], expected=1)
+            assert kind in rejected.stderr and b"LLVM" in rejected.stderr, rejected.stderr
+    if args.backend == "x64" and not WINDOWS:
+        source = work / "binary64.crs"
+        for text in (
+            "fn identity(x:f64)->f64{return x;}",
+            "fn cast()->i32{return 1f64 as i32;}",
+        ):
+            source.write_text(text)
+            rejected = command([compiler, "--prepare", "--library", source], expected=1)
+            assert b"f64" in rejected.stderr and b"LLVM" in rejected.stderr, rejected.stderr
     intrusive = executable("intrusive", inputs=["examples/intrusive/raw.crs"])
     assert command([intrusive]).stdout == b"intrusive: ok\n"
     command(

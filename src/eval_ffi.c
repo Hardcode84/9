@@ -75,7 +75,7 @@ static ffi_type *ffi_value_type(CrustType *type)
     static ffi_type *const scalars[] = {
         &ffi_type_sint8,  &ffi_type_uint8,  &ffi_type_sint16, &ffi_type_uint16, &ffi_type_sint32,
         &ffi_type_uint32, &ffi_type_sint64, &ffi_type_uint64, &ffi_type_sint64, &ffi_type_uint64,
-        &ffi_type_float,  &ffi_type_uint8,  &ffi_type_void};
+        &ffi_type_float,  &ffi_type_double, &ffi_type_uint8,  &ffi_type_void};
     if (type->kind <= CRUST_T_UNIT)
         return scalars[type->kind];
     if (type->kind == CRUST_T_POINTER || type->kind == CRUST_T_FUNCTION)
@@ -137,9 +137,8 @@ static void native_callback(ffi_cif *cif, void *returned, void **arguments, void
     (void)cif;
     if (type->kind == CRUST_T_UNIT)
         return;
-    if (type->kind == CRUST_T_F32) {
-        uint32_t floating = (uint32_t)value;
-        memcpy(returned, &floating, sizeof(floating));
+    if (crust_type_float(type)) {
+        memcpy(returned, &value, type->size);
         return;
     }
     width = (unsigned)(type->size * 8);

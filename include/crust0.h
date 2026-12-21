@@ -87,6 +87,7 @@ typedef enum {
     CRUST_T_ISIZE,
     CRUST_T_USIZE,
     CRUST_T_F32,
+    CRUST_T_F64,
     CRUST_T_BOOL,
     CRUST_T_UNIT,
     CRUST_T_POINTER,
@@ -375,10 +376,11 @@ void crust_map_set(CrustContext *ctx, CrustMap *map, uintptr_t key, void *value)
 
 /* Input bytes and source descriptors remain live until the context is destroyed. */
 bool crust_read(CrustContext *ctx, CrustSource *source, CrustUnit **result);
-/* Parse one unsigned decimal f32 token in [begin, end). Return its IEEE bits.
-   Failure retains a diagnostic and leaves bits unchanged. */
-bool crust_try_f32_literal(CrustContext *ctx, CrustSource *source, size_t begin, size_t end,
-                           uint32_t *bits);
+/* Parse one unsigned decimal f32 or f64 token in [begin, end).
+   Return its type and IEEE bits. On failure, retain a diagnostic and leave both outputs unchanged.
+ */
+bool crust_try_float_literal(CrustContext *ctx, CrustSource *source, size_t begin, size_t end,
+                             CrustTypeKind *type, uint64_t *bits);
 /* Read [begin, end) with absolute source locations. Empty ranges are valid.
    Invalid ranges or syntax return false, retain a diagnostic, and set result to null.
    Input bytes and source descriptors remain live until the context is destroyed. */
@@ -419,6 +421,7 @@ bool crust_type_equal(CrustContext *ctx, const CrustType *a, const CrustType *b)
 bool crust_try_type_equal(CrustContext *ctx, const CrustType *a, const CrustType *b, bool *result);
 bool crust_type_integer(const CrustType *type);
 bool crust_type_signed(const CrustType *type);
+bool crust_type_float(const CrustType *type);
 bool crust_type_scalar(const CrustType *type);
 unsigned crust_type_bits(const CrustType *type);
 CrustType *crust_pointer_type(CrustContext *ctx, CrustType *base);

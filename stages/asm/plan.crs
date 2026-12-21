@@ -512,11 +512,11 @@ fn x64_prepare_expression(
     if expression == null(*CrustExpr) {
         return true;
     }
-    if !X64_FLOAT && (*(*expression).type).kind == CRUST_T_F32 {
+    if !X64_FLOAT && crust_type_float(expression -> type) {
         return x64_error(
             (*program).context,
             &(*expression).loc,
-            "ASM backend requires C or LLVM backend for f32 values"
+            "ASM backend requires C or LLVM backend for f32 or f64 values"
         );
     }
     if (*expression).kind == CRUST_E_STRING && !x64_prepare_string(program, expression) {
@@ -771,17 +771,17 @@ fn x64_numeric_signature(program: *CrustX64Program, type: *CrustType, location: 
     if type -> kind != CRUST_T_FUNCTION {
         return true;
     }
-    var floating: bool = type -> base -> kind == CRUST_T_F32;
+    var floating: bool = crust_type_float(type -> base);
     var index: usize = 0usize;
     while index < type -> param_count {
-        floating = floating || type -> params[index] -> kind == CRUST_T_F32;
+        floating = floating || crust_type_float(type -> params[index]);
         index = index + 1usize;
     }
     if floating && !X64_FLOAT {
         return x64_error(
             program -> context,
             location,
-            "ASM backend requires C or LLVM backend for f32 values"
+            "ASM backend requires C or LLVM backend for f32 or f64 values"
         );
     }
     return true;

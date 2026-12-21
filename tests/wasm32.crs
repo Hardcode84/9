@@ -13,6 +13,9 @@ fn scalar(value: u32) -> u32 {
 fn address(value: usize) -> usize {
     return value + 2usize;
 }
+fn check_double(value: usize) -> bool {
+    return alignof(f64) == 8usize && (value as f64) + 1f64 == 4294967296f64 && 4294967296f64 as usize == value;
+}
 fn wasm_probe() -> i32 {
     if sizeof(usize) != 4usize || sizeof(*u32) != 4usize || sizeof(WasmRecord) != 24usize || alignof(
         WasmRecord
@@ -36,6 +39,9 @@ fn wasm_probe() -> i32 {
     }
     if f(5u32) != 6u32 || value.callback(5usize) != 7usize || roundtrip(0x123u32) != 0x176u32 {
         return 3i32;
+    }
+    if !check_double(maximum) {
+        return 4i32;
     }
     return 0i32;
 }

@@ -48,12 +48,41 @@ static void syntax_case(const char *name, const char *text, size_t size, bool ex
 
 #define SYNTAX(name, text, accepted) syntax_case(name, text, sizeof(text) - 1, accepted)
 
+static void test_float_literal(void)
+{
+    static const char text[] = "1.5f32 1.5f64 1e309f64";
+    CrustSource source = source_text(text, sizeof(text) - 1, 1);
+    CrustContext ctx;
+    CrustTypeKind type = CRUST_T_END;
+    uint64_t bits = UINT64_MAX;
+    crust_context_init(&ctx, NULL);
+    check(crust_try_float_literal(&ctx, &source, 0, 6, &type, &bits) && type == CRUST_T_F32 &&
+              bits == UINT32_C(0x3fc00000),
+          "binary32 literal has zero upper bits");
+    check(crust_try_float_literal(&ctx, &source, 7, 13, &type, &bits) && type == CRUST_T_F64 &&
+              bits == UINT64_C(0x3ff8000000000000),
+          "binary64 literal at nonzero offset");
+    check(!crust_try_float_literal(&ctx, &source, 14, source.size, &type, &bits) &&
+              type == CRUST_T_F64 && bits == UINT64_C(0x3ff8000000000000) && ctx.error_count == 1 &&
+              ctx.error_loc.offset == 14,
+          "overflow preserves both outputs and reports the token offset");
+    crust_context_destroy(&ctx);
+}
+
 static void test_lexical_boundaries(void)
 {
     SYNTAX("size suffix before minus", "fn f()->usize{return 20usize-1usize;}", true);
     SYNTAX("size suffix before plus", "fn f()->isize{return 20isize+1isize;}", true);
     SYNTAX("integer field syntax", "fn f()->unit{1u32.field;}", true);
     SYNTAX("float field syntax", "fn f()->unit{1f32.field;}", true);
+    SYNTAX("f64 literals", "const a:f64=1.25f64;const b:f64=-1e+300f64;", true);
+    SYNTAX("f64 suffix boundary", "const a:f64=1f64x;", false);
+    SYNTAX("f64 suffix in name", "const f64x:f64=1f64;", true);
+    SYNTAX("f64 fraction digits", "const a:f64=1.f64;", false);
+    SYNTAX("f64 exponent digits", "const a:f64=1e-f64;", false);
+    SYNTAX("f64 overflow", "const a:f64=1e309f64;", false);
+    SYNTAX("f64 rounded zero", "const a:f64=1e-500f64;", true);
+    SYNTAX("f64 smallest subnormal", "const a:f64=5e-324f64;", true);
     SYNTAX("f32 literals", "const a:f32=1.25f32;const b:f32=-1e-3f32;", true);
     SYNTAX("f32 suffix boundary", "const a:f32=1f32x;", false);
     SYNTAX("f32 fraction digits", "const a:f32=1.f32;", false);
@@ -679,6 +708,7 @@ done:
 
 int main(void)
 {
+    test_float_literal();
     test_lexical_boundaries();
     test_grammar_corpus();
     test_ast();

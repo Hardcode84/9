@@ -29,13 +29,13 @@ A native C consumer links `libcrust_asm.a` before `libcrust0.a`. A source root
 prepares `stages/asm/package.crs` before it calls these functions.
 
 The Windows package compiler uses MinGW-w64 `as` and the shared DLL linker.
-It supports integer and binary32 scalar calls, including native callbacks.
+It supports integer, binary32, and binary64 scalar calls, including native callbacks.
 Each function reserves its outgoing argument area in its fixed frame, saves
 the nonvolatile registers it uses, probes the stack through `___chkstk_ms`,
 and emits Windows unwind records. RSP does not change in the function body.
 Frames that exceed the supported unwind encoding size are rejected.
-Binary32 operations and saturating casts use SSE registers. The Linux provider
-retains its existing binary32 rejection. See the
+Floating-point operations and saturating casts use SSE registers. The Linux
+provider rejects floating-point operations and call signatures. See the
 [Windows checks](../../tests/windows_backends.py) for ABI and generation tests.
 
 `crust_x64_prepare` requires checked declarations with assigned native names.

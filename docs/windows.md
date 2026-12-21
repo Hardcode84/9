@@ -55,10 +55,9 @@ aligned allocation and release pair. Compiler arenas retain their own context
 allocator. A DLL that supplies an allocator must remain loaded until all of
 its allocations have been released.
 
-Float literals use the system Universal CRT's locale-specific binary32 parser.
-Locale creation, conversion, and release use the same CRT instance. Parsing
-does not change process or thread locale. The legacy CRT's conversion through
-binary64 is not used because it can round decimal boundary values incorrectly.
+The system Universal CRT parses `f32` with `_strtof_l` and `f64` with
+`_strtod_l`. Each conversion uses a private C locale in the same CRT instance.
+Direct conversion to binary32 prevents a second rounding at decimal boundaries.
 
 Windows API declarations and ABI markers are generated under
 `build/windows/profile/`. Add its `include` directory before the repository's
@@ -163,7 +162,7 @@ make PROFILE=windows_x64 check-format check-parallel check-vscode check-ownershi
 ```
 
 The backend tests exercise mixed register and stack arguments, calls and
-callbacks with native C, binary32 casts and NaNs, large frames, actual Windows
+callbacks with native C, binary32 and binary64 casts and NaNs, large frames, actual Windows
 unwinding, cache reuse, and a successor compiler built with the selected backend.
 The LLVM check also builds and runs a standalone executable.
 

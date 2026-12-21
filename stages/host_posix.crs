@@ -2,6 +2,9 @@
 
 const HOST_SLASH: u8 = 47u8;
 
+extern fn host_path_length(path: *u8) -> usize = "strlen";
+extern fn host_last_separator(path: *u8, separator: i32) -> *u8 = "strrchr";
+
 // Relative paths use the root source directory. Returned storage belongs to run.context.
 fn host_path(run: *CrustRun, path: *u8) -> *u8 {
     if path == null(*u8) || path[0usize] == 0u8 {
@@ -13,21 +16,15 @@ fn host_path(run: *CrustRun, path: *u8) -> *u8 {
         );
         return null(*u8);
     }
-    var size: usize = 0usize;
-    while path[size] != 0u8 {
-        size = size + 1usize;
-    }
+    var size: usize = host_path_length(path);
     if path[0usize] == HOST_SLASH {
         return crust_try_copy_string((*run).context, path, size);
     }
     var base: *u8 = (*(*run).source).path;
     var prefix: usize = 0usize;
-    var index: usize = 0usize;
-    while base[index] != 0u8 {
-        if base[index] == HOST_SLASH {
-            prefix = index + 1usize;
-        }
-        index = index + 1usize;
+    var last: *u8 = host_last_separator(base, HOST_SLASH as i32);
+    if last != null(*u8) {
+        prefix = (last as usize) - (base as usize) + 1usize;
     }
     if size >= (~0usize) - prefix {
         crust_set_error(
@@ -42,16 +39,8 @@ fn host_path(run: *CrustRun, path: *u8) -> *u8 {
     if result == null(*u8) {
         return result;
     }
-    index = 0usize;
-    while index < prefix {
-        result[index] = base[index];
-        index = index + 1usize;
-    }
-    index = 0usize;
-    while index <= size {
-        result[prefix + index] = path[index];
-        index = index + 1usize;
-    }
+    crust0_host_move_bytes(result, base, prefix);
+    crust0_host_move_bytes(result + prefix as isize, path, size + 1usize);
     return result;
 }
 

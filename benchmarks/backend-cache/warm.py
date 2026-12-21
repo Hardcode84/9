@@ -30,10 +30,10 @@ fn warm_mark(tag:i64)->unit {
 CONTROL = """
 warm_mark(3i64);
 var empty:CacheInputs=make CacheInputs {items:null(**CrustSource), count:0usize, capacity:0usize};
-var paths:[*u8;6]=make [*u8;6]{
-    "/dev/null","/dev/null","/dev/null","/dev/null","/dev/null","/dev/null"
-};
-if !cache_tools(run->context,&empty,&paths[0usize],6usize,stages->directory) {return 1i32;};
+var paths:[*u8;4]=make [*u8;4]{"/dev/null","/dev/null","/dev/null","/dev/null"};
+if !cache_tools(run->context,&empty,&paths[0usize],4usize,stages->directory) {return 1i32;};
+if !cache_tools(run->context,&empty,&paths[0usize],1usize,stages->directory) {return 1i32;};
+if !cache_tools(run->context,&empty,&paths[0usize],1usize,stages->directory) {return 1i32;};
 warm_mark(11i64);
 """
 
@@ -91,10 +91,10 @@ def instrument(work):
 
 def phases(data, cold):
     events = list(struct.iter_unpack("<qq", data))
-    expected = [1, 2] + [9, 10] * 4 + [12, 13, 5, 6] + [9, 10] * 2 + [7]
+    expected = [1, 2, 9, 10, 12, 13, 5, 6] + [9, 10] * 2 + [7]
     if cold:
         expected.append(8)
-    expected += [3] + [9, 10] * 6 + [11, 4]
+    expected += [3] + [9, 10] * 3 + [11, 4]
     if [tag for tag, _ in events] != expected:
         raise RuntimeError(f"Unexpected cache state or timing events (cold={cold}): {events}")
     times = dict(events)
@@ -108,9 +108,9 @@ def phases(data, cold):
         "load_bind": times[3] - times[7],
         "lookup_verify_cleanup": times[7] - times[6],
         "target": times[4] - times[11],
-        "digest_processes": sum(tools[:6]),
-        "empty_processes": sum(tools[6:]),
-        **dict(zip(("objcopy", "ld", "gcc", "as", "manifest", "artifact"), tools[:6], strict=True)),
+        "digest_processes": sum(tools[:3]),
+        "empty_processes": sum(tools[3:]),
+        **dict(zip(("bootstrap_tools", "manifest", "artifact"), tools[:3], strict=True)),
     }
 
 

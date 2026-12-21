@@ -39,10 +39,12 @@ and execution results are not cache artifacts.
 ## Lookup and publication
 
 The key is SHA-256 over a format tag and each input's length-delimited path and
-bytes, in order. The Linux adapter invokes `sha256sum` without a shell. It does
-not hash source bytes in an interpreted byte loop. Windows uses BCrypt SHA-256
-with a fixed 64 KiB input buffer. Platform-specific format tags prevent reuse
-between Linux x64 and Windows x64.
+bytes, in order. The Linux adapter invokes GNU `sha256sum --zero --` without
+a shell. A batch contains up to 16 tool paths. Each output record must contain
+the digest and the corresponding path in input order. Use `./-` for a file
+named `-`. A single dash selects standard input and causes an error.
+Windows uses BCrypt SHA-256 with a fixed 64 KiB input buffer.
+Platform-specific format tags prevent reuse between Linux x64 and Windows x64.
 
 Every request uses a private temporary directory. A miss builds the file and
 records its checksum. A directory rename publishes both together. Concurrent

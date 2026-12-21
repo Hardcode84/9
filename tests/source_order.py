@@ -157,7 +157,32 @@ class Suite:
         )
 
 
+def check_paths(suite):
+    folder = Path("nested path") / ("directory" * 17)
+    target = suite.write(folder / "package name" / "data file", "contents")
+    suite.root(
+        (folder / "main").as_posix(),
+        f"""
+host_source(run,{string(ROOT / 'stages/build/load.crs')});
+extern fn compare_paths(a:*u8,b:*u8)->i32="strcmp";
+var relative:*u8=host_path(run,"package name/data file");
+var joined:*u8=stage_path(run,"package name","data file");
+var absolute:*u8=stage_path(run,"ignored",{string(target.as_posix())});
+if compare_paths(relative,absolute)!=0i32 || compare_paths(joined,absolute)!=0i32 {{return 1i32;}};
+if host_input(run,joined,99u64)==null(*CrustSource) {{return 2i32;}};
+""",
+        cwd=suite.build,
+    )
+    suite.root(
+        "null-input-path",
+        "host_path(run,null(*u8));",
+        expected=1,
+        diagnostic=b"input path is empty",
+    )
+
+
 def check_root(suite):
+    check_paths(suite)
     suite.root("empty", "", stdout=b"")
     suite.root("trivia", "// no implicit target\n// complete\n", stdout=b"")
     buffered_output = suite.write(

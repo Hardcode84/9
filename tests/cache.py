@@ -4,6 +4,7 @@
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import shutil
 import subprocess
@@ -308,6 +309,84 @@ var result:CacheArtifact=uninit;
     suite.clean(cache)
 
 
+def check_tool_batches(suite):
+    directory = suite.work / "batch"
+    directory.mkdir()
+    cache = directory / "cache"
+    cache.mkdir()
+    root = directory / "main.crs"
+    root.write_text(
+        suite.prefix
+        + f"""
+var inputs:CacheInputs=make CacheInputs{{items:null(**CrustSource), count:0usize, capacity:0usize}};
+if !cache_tools(run->context,&inputs,run->argv,run->argc as usize,{quoted(cache)}){{return 1i32;}};
+if inputs.count!=run->argc as usize{{return 2i32;}};
+var i:usize=0usize;
+while i<inputs.count {{
+    var item:*CrustSource=inputs.items[i];
+    if cache_strcmp(item->path,run->argv[i])!=0i32 || item->size!=64usize{{return 3i32;}}
+    if crust0_host_write_stream(1u32,item->bytes,item->size)!=0i32{{return 4i32;}}
+    i=i+1usize;
+}};
+"""
+    )
+    names = ["with spaces", "back\\slash", "line\nbreak", "--help"]
+    names.extend(f"file-{i}" for i in range(32))
+    for i, name in enumerate(names):
+        (directory / name).write_bytes(bytes(range(i)))
+    names.append(names[0])
+    for count in (0, 1, 4, 16, 17, len(names)):
+        paths = names[:count]
+        result = suite.run(root, arguments=paths, cwd=directory)
+        assert result.stdout == b"".join(
+            hashlib.sha256((directory / path).read_bytes()).hexdigest().encode() for path in paths
+        )
+        suite.clean(cache)
+    for index in (0, 1, 2, 3, 16, len(names) - 1):
+        paths = names.copy()
+        paths[index] = "absent"
+        result = suite.run(root, arguments=paths, cwd=directory, expected=1)
+        assert b"cache tool failed" in result.stderr and not result.stdout
+        suite.clean(cache)
+    result = suite.run(root, arguments=["-"], cwd=directory, expected=1, stdin=subprocess.DEVNULL)
+    assert b"cache digest requires a file path" in result.stderr
+    suite.clean(cache)
+
+
+def check_digest_records(suite):
+    root = suite.work / "records.crs"
+    records = suite.work / "digest-output"
+    root.write_text(
+        suite.prefix
+        + f"""
+var data:*CrustSource=host_input(run,{quoted(records)},1u64);
+var digests:[*u8;2]=uninit;
+if !cache_parse_digests(run->context,data,run->argv,2usize,&digests[0usize]){{return 1i32;}};
+"""
+    )
+    names = ["one", "two"]
+    for name in names:
+        (suite.work / name).write_text(name)
+    output = subprocess.check_output(
+        ["/usr/bin/sha256sum", "--zero", "--", *names],
+        cwd=suite.work,
+    )
+    records.write_bytes(output)
+    suite.run(root, arguments=names)
+    for bad in (
+        b"",
+        output[:-1],
+        output + b"x",
+        b"g" + output[1:],
+        output.replace(b"  ", b" *", 1),
+        output.replace(b"one", b"two"),
+        output.replace(b"\0", b"\n", 1),
+    ):
+        records.write_bytes(bad)
+        result = suite.run(root, expected=1, arguments=names)
+        assert b"SHA-256 output" in result.stderr
+
+
 def check_allocations(suite):
     root, cache, _, _ = suite.fixture(
         "allocation",
@@ -376,6 +455,8 @@ def main():
     check_producer_snapshot(suite)
     check_declared_inputs(suite)
     check_tool_inputs(suite)
+    check_tool_batches(suite)
+    check_digest_records(suite)
     check_allocations(suite)
     check_backend(suite)
     print(f"artifact cache: {suite.checks} process checks passed")

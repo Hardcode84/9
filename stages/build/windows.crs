@@ -16,7 +16,9 @@ fn stage_import_library(context: *CrustContext) -> *u8 {
     }
     return native_join(context, seed, ".a");
 }
-fn stage_link_inputs(context: *CrustContext, inputs: *CacheInputs, directory: *u8) -> bool {
+fn stage_bootstrap_tools(session: *StageSession) -> bool {
+    var context: *CrustContext = session -> root -> context;
+    var inputs: *CacheInputs = &session -> inputs;
     var library: *u8 = stage_import_library(context);
     var paths: [*u8; 2] = make [*u8; 2] {
         "gcc",
@@ -25,7 +27,9 @@ fn stage_link_inputs(context: *CrustContext, inputs: *CacheInputs, directory: *u
     return library != null(*u8) && cache_input(context, inputs, library) && cache_environment(
         context,
         inputs
-    ) && cache_tools(context, inputs, &paths[0usize], 2usize, directory);
+    ) && cache_tools(context, inputs, &paths[0usize], 2usize, session -> directory) && stage_c_toolchain(
+        &session -> toolchain
+    );
 }
 fn stage_c_toolchain(toolchain: *StageToolchain) -> bool {
     toolchain -> object = stage_c_object;

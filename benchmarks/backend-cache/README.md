@@ -75,12 +75,13 @@ round. Run `make check-cache` separately to test invalidation and failures.
 
 The program adds clocks to a separate copy of the raw compilation program.
 It checks for a miss during preparation and a hit during each sample.
-`capture_and_tools` includes the four tool digest processes.
+`capture_and_tools` includes one digest process for the four tools.
 `lookup_verify_cleanup` includes the manifest and artifact digest processes.
-`digest_processes` is the sum of these six intervals. Do not add it to the
+`digest_processes` is the sum of these three intervals. Do not add it to the
 other phases. After the cache hit, the same process runs the digest tool
-six times on an empty input. `empty_processes` includes process creation,
-tool initialization, output redirection and exit. `digest_minus_empty`
+once with four empty inputs and twice with one empty input.
+`empty_processes` includes process creation, tool initialization,
+output redirection and exit. `digest_minus_empty`
 estimates the extra cost of file access and hashing. The empty input
 control runs after the real checks and before the target interval.
 

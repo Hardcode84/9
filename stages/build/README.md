@@ -33,6 +33,11 @@ reuse the cached library when its captured inputs match. A
 session keeps its code loaded until the root ends.
 The C backend's consumer interface is available after setup.
 
+On Linux, one process reads the four tool files during setup. The session
+keeps the `objcopy` and `ld` digests for all packages. The C toolchain
+keeps the `gcc` and `as` digests. A package that selects a different
+toolchain uses that toolchain's inputs with the session inputs.
+
 Select another stage with the same session (this ownership example requires Linux):
 
 ```crust

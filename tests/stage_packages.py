@@ -3,6 +3,7 @@
 """Exercise source-owned stage preparation from a seed-only source package."""
 
 import argparse
+import hashlib
 import os
 import shutil
 from pathlib import Path
@@ -97,6 +98,35 @@ def package_helpers(work, seed):
     assert b"unknown name 'package_helper'" in run([seed, root], expected=1).stderr
 
 
+def bootstrap_tools(work, seed):
+    root = work / "tool-inputs.crs"
+    root.write_text(
+        """
+host_source(run,"stages/build/load.crs");
+if !stage_setup(run,"."){return 1i32;};
+var session:*StageSession=stage_open(run,".","build/stage-cache");
+if session==null(*StageSession){return 1i32;};
+fn emit_tools(inputs:*CacheInputs, first:usize)->unit {
+    var i:usize=first;
+    while i<inputs->count {
+        var tool:*CrustSource=inputs->items[i];
+        if crust0_host_write_stream(1u32,tool->path,native_strlen(tool->path))!=0i32 ||
+           crust0_host_write_stream(1u32,tool->bytes,tool->size)!=0i32 {trap;}
+        i=i+1usize;
+    }
+}
+if session->inputs.count<2usize || session->toolchain.inputs.count!=2usize {return 2i32;};
+emit_tools(&session->inputs,session->inputs.count-2usize);
+emit_tools(&session->toolchain.inputs,0usize);
+"""
+    )
+    tools = [Path("/usr/bin") / name for name in ("objcopy", "ld", "gcc", "as")]
+    expected = b"".join(
+        os.fsencode(tool) + hashlib.sha256(tool.read_bytes()).hexdigest().encode() for tool in tools
+    )
+    assert run([seed, root], cwd="/").stdout == expected
+
+
 def ownership_reuse(work, seed):
     examples = work / "examples"
     cache = work / "build/stage-cache"
@@ -147,6 +177,8 @@ def main():
     assert run([work / "build/hello"]).stdout == b"Hello, world!\n"
     assert not list((work / "build").glob("*.so"))
     assert not [path for path in (work / "build").glob("*.a") if path.name != "crust.exe.a"]
+    if not WINDOWS:
+        bootstrap_tools(work, seed)
     ownership_reuse(work, seed)
 
     package = work / "custom package"

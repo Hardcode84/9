@@ -5,12 +5,8 @@ fn cache_tool_input(
     context: *CrustContext,
     inputs: *CacheInputs,
     path: *u8,
-    scratch: *u8
+    digest: *u8
 ) -> bool {
-    var digest: *u8 = cache_digest(context, path, scratch);
-    if digest == null(*u8) {
-        return false;
-    }
     var source: *CrustSource = crust_try_alloc(
         context,
         sizeof(CrustSource),
@@ -28,6 +24,35 @@ fn cache_tool_input(
     return cache_add(context, inputs, source);
 }
 
+fn cache_capture_tools(
+    context: *CrustContext,
+    inputs: *CacheInputs,
+    paths: **u8,
+    count: usize,
+    scratch: *u8
+) -> bool {
+    var digests: [*u8; 16] = uninit;
+    while count != 0usize {
+        var batch: usize = count;
+        if batch > CACHE_DIGEST_LIMIT {
+            batch = CACHE_DIGEST_LIMIT;
+        }
+        if !cache_digest_batch(context, paths, batch, scratch, &digests[0usize]) {
+            return false;
+        }
+        var index: usize = 0usize;
+        while index < batch {
+            if !cache_tool_input(context, inputs, paths[index], digests[index]) {
+                return false;
+            }
+            index = index + 1usize;
+        }
+        paths = paths + batch as isize;
+        count = count - batch;
+    }
+    return true;
+}
+
 fn cache_tools(
     context: *CrustContext,
     inputs: *CacheInputs,
@@ -42,16 +67,14 @@ fn cache_tools(
         artifact: null(*u8),
         checksum: null(*u8)
     };
-    var success: bool = cache_work(context, directory, &work);
-    var index: usize = 0usize;
-    while success && index < count {
-        success = cache_tool_input(context, inputs, paths[index], work.digest);
-        index = index + 1usize;
-    }
-    if !cache_cleanup(context, &work) {
-        return false;
-    }
-    return success;
+    var success: bool = cache_work(context, directory, &work) && cache_capture_tools(
+        context,
+        inputs,
+        paths,
+        count,
+        work.digest
+    );
+    return cache_cleanup(context, &work) && success;
 }
 
 fn cache_host_input(context: *CrustContext, inputs: *CacheInputs) -> bool {

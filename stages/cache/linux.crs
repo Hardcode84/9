@@ -90,44 +90,82 @@ fn cache_save(context: *CrustContext, path: *u8, bytes: *u8, size: usize) -> boo
     return success;
 }
 
-// Digest the file's bytes. The digest provider is the system SHA-256 utility.
-fn cache_digest(context: *CrustContext, path: *u8, scratch: *u8) -> *u8 {
-    var arguments: [*u8; 4] = make [*u8; 4] {
-        "/usr/bin/sha256sum",
-        path,
-        null(*u8),
-        null(*u8)
-    };
-    if !cache_tool(context, &arguments[0usize], scratch) {
-        return null(*u8);
-    }
-    var source: CrustSource = uninit;
-    if !cache_read(context, scratch, &source) {
-        return null(*u8);
-    }
-    // sha256sum prefixes escaped filenames with a backslash.
-    var begin: usize = 0usize;
-    if source.size != 0usize && source.bytes[0usize] == ASCII_BACKSLASH {
-        begin = 1usize;
-    }
-    if source.size < begin + 66usize {
-        native_error(context, "invalid SHA-256 output");
-        return null(*u8);
-    }
-    var index: usize = begin;
-    while index < begin + 64usize {
-        var byte: u8 = source.bytes[index];
-        if!(
-            (byte >= ASCII_DIGIT_0 && byte <= ASCII_DIGIT_9) || (
-                byte >= ASCII_LOWER_A && byte <= ASCII_LOWER_F
-            )
-        ) {
-            native_error(context, "invalid SHA-256 output");
-            return null(*u8);
+extern fn cache_strspn(text: *u8, accepted: *u8) -> usize = "strspn";
+
+// Each record contains 64 hex digits, two spaces and the exact zero-terminated path.
+fn cache_parse_digests(
+    context: *CrustContext,
+    source: *CrustSource,
+    paths: **u8,
+    count: usize,
+    digests: **u8
+) -> bool {
+    var offset: usize = 0usize;
+    var index: usize = 0usize;
+    while index < count {
+        var path: *u8 = paths[index];
+        var size: usize = native_strlen(path) + 1usize;
+        var record_bytes: *u8 = source -> bytes + offset as isize;
+        if source -> size - offset < 66usize + size || record_bytes[64usize] != ASCII_SPACE || record_bytes[
+            65usize
+        ] != ASCII_SPACE || cache_strspn(record_bytes, "0123456789abcdef") != 64usize || cache_memcmp(
+            &record_bytes[66usize],
+            path,
+            size
+        ) != 0i32 {
+            return native_error(context, "invalid SHA-256 output");
         }
+        record_bytes[64usize] = 0u8;
+        digests[index] = record_bytes;
+        offset = offset + 66usize + size;
         index = index + 1usize;
     }
-    return crust_try_copy_string(context, source.bytes + begin as isize, 64usize);
+    return offset == source -> size || native_error(context, "unexpected SHA-256 output");
+}
+
+// Keep even 16 maximum-length Linux paths below the minimum exec argument limit.
+const CACHE_DIGEST_LIMIT: usize = 16usize;
+
+fn cache_digest_batch(
+    context: *CrustContext,
+    paths: **u8,
+    count: usize,
+    scratch: *u8,
+    digests: **u8
+) -> bool {
+    var arguments: [*u8; 20] = uninit;
+    arguments[0usize] = "/usr/bin/sha256sum";
+    arguments[1usize] = "--zero";
+    arguments[2usize] = "--";
+    var index: usize = 0usize;
+    while index < count {
+        // A single dash selects standard input even after the option terminator.
+        if cache_strcmp(paths[index], "-") == 0i32 {
+            return native_error(context, "cache digest requires a file path");
+        }
+        arguments[index + 3usize] = paths[index];
+        index = index + 1usize;
+    }
+    arguments[count + 3usize] = null(*u8);
+    if !cache_tool(context, &arguments[0usize], scratch) {
+        return false;
+    }
+    var source: CrustSource = uninit;
+    return cache_read(context, scratch, &source) && cache_parse_digests(
+        context,
+        &source,
+        paths,
+        count,
+        digests
+    );
+}
+
+fn cache_digest(context: *CrustContext, path: *u8, scratch: *u8) -> *u8 {
+    var digest: *u8 = uninit;
+    if !cache_digest_batch(context, &path, 1usize, scratch, &digest) {
+        return null(*u8);
+    }
+    return digest;
 }
 
 fn cache_work(context: *CrustContext, directory: *u8, work: *CacheWork) -> bool {

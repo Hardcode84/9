@@ -4,6 +4,8 @@ const HOST_SLASH: u8 = 47u8;
 const HOST_COLON: u8 = 58u8;
 const HOST_BACKSLASH: u8 = 92u8;
 
+extern fn host_path_length(path: *u8) -> usize = "strlen";
+
 fn host_separator(byte: u8) -> bool {
     return byte == HOST_SLASH || byte == HOST_BACKSLASH;
 }
@@ -46,10 +48,7 @@ fn host_path(run: *CrustRun, path: *u8) -> *u8 {
         crust_set_error(run -> context, run -> source, run -> cursor, "input path is empty");
         return null(*u8);
     }
-    var size: usize = 0usize;
-    while path[size] != 0u8 {
-        size = size + 1usize;
-    }
+    var size: usize = host_path_length(path);
     if size >= 2usize && path[1usize] == HOST_COLON {
         if size < 3usize || !host_separator(path[2usize]) {
             crust_set_error(

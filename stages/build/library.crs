@@ -133,7 +133,7 @@ fn stage_open(root: *CrustRun, base: *u8, directory: *u8) -> *StageSession {
     if session -> directory == null(*u8) || !stage_preparation_inputs(root, &session -> inputs) || !cache_host_input(
         context,
         &session -> inputs
-    ) || !stage_link_inputs(context, &session -> inputs, session -> directory) {
+    ) {
         return null(*StageSession);
     }
     session -> toolchain = make StageToolchain {
@@ -147,7 +147,7 @@ fn stage_open(root: *CrustRun, base: *u8, directory: *u8) -> *StageSession {
         object: null(fn(*StageObject) -> bool),
         user: null(*u8)
     };
-    if !stage_c_toolchain(&session -> toolchain) {
+    if !stage_bootstrap_tools(session) {
         return null(*StageSession);
     }
     var package: StagePackage = uninit;

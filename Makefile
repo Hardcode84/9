@@ -307,7 +307,11 @@ ifeq ($(PROFILE),windows_x64)
 	python3 tests/windows.py --build $(BUILD) --cc '$(CC)'
 endif
 
-check-c: test-tools
+ifeq ($(TEST_GROUP),all)
+# The custom stage in the full C suite links the ASM backend.
+check-c: $(BUILD)/libcrust_asm.a
+endif
+check-c: $(BUILD)/crust-c$(EXE)
 	python3 tests/run.py --group $(TEST_GROUP) --backend c --compiler $(BUILD)/crust-c$(EXE) --cc '$(CC)' --assembler '$(AS) $(ASFLAGS)' --cflags='$(CFLAGS)' --ldflags='$(LDFLAGS)'
 	python3 tests/c_body.py --build $(BUILD) --cflags='$(CFLAGS)' --ldflags='$(LDFLAGS)'
 ifeq ($(PROFILE),windows_x64)

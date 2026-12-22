@@ -7,10 +7,8 @@ const SJ_PACK: u32 = 2u32;
 const SJ_FIELD: u32 = 3u32;
 const SJ_ELEMENT: u32 = 4u32;
 
-extern fn script_copy(p: *u8, op: u32, total: u64, pos: u64, part: *CrustType) -> unit = "script_copy";
-
 fn sj_transfer(
-    p: *u8,
+    p: *ScriptBuilder,
     dst: usize,
     op: u32,
     total: u64,
@@ -18,16 +16,16 @@ fn sj_transfer(
     part: *CrustType,
     offset: usize
 ) -> unit {
-    sj_end(p, SJ_COPY, null(*u8), dst, offset, null(*CrustExpr));
+    sj_end(p, SJ_COPY, null(*ScriptBlock), dst, offset, null(*CrustExpr));
     script_copy(p, op, total, pos, part);
-    sj_start(p, null(*u8));
+    sj_start(p, null(*ScriptBlock));
 }
 
 fn sj_slots(t: *CrustType) -> usize {
     return ((t -> size + 7u64) / 8u64) as usize;
 }
 
-fn sj_construct(p: *u8, dst: usize, e: *CrustExpr) -> unit {
+fn sj_construct(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
     var tmp: usize = dst + sj_slots(e -> type);
     var field: *CrustInit = e -> inits;
     while field != null(*CrustInit) {
@@ -60,7 +58,7 @@ fn sj_construct(p: *u8, dst: usize, e: *CrustExpr) -> unit {
     }
 }
 
-fn sj_extract(p: *u8, dst: usize, e: *CrustExpr) -> unit {
+fn sj_extract(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
     var t: *CrustType = e -> left -> type;
     sj_value(p, dst, e -> left);
     if e -> kind == CRUST_E_INDEX {

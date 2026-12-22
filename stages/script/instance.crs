@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn sj_error(error: *CrustScriptError, offset: usize, reason: *u8) -> unit {
+    if error != null(*CrustScriptError) {
+        error -> offset = offset;
+        var i: usize = 0usize;
+        while i < 511usize && reason[i] != 0u8 {
+            error -> message[i] = reason[i];
+            i = i + 1usize;
+        }
+        error -> message[i] = 0u8;
+    }
+}
+
+fn sj_free_module(m: *ScriptModule) -> unit {
+    crust_arena_destroy(&m -> storage);
+    sj_free(m as *u8);
+}
+
+fn sj_release(m: *ScriptModule) -> bool {
+    if m == null(*ScriptModule) || sj_drop_ref(&m -> refs, 1usize, SJ_ACQ_REL) != 1usize {
+        return true;
+    }
+    if !script_unmap(m) {
+        m -> refs = 1usize;
+        return false;
+    }
+    sj_free_module(m);
+    return true;
+}
+
+fn sj_data_start(m: *ScriptModule) -> usize {
+    return m -> writable;
+}
+
+fn sj_bind(s: *ScriptInstance, bindings: *CrustScriptBinding) -> bool {
+    var m: *ScriptModule = s -> view.module;
+    var i: usize = 0usize;
+    while i < m -> imports {
+        var name: *u8 = m -> functions[i].name;
+        var j: usize = 0usize;
+        while j < m -> imports {
+            var b: *CrustScriptBinding = &bindings[j];
+            if b -> name == null(*u8) || b -> call == null(
+                fn(*u8, *u8, *u64, usize, *u64) -> bool
+            ) {
+                return false;
+            }
+            if sj_compare_names(name, b -> name) == 0i32 {
+                if s -> bindings[i].name != null(*u8) {
+                    return false;
+                }
+                s -> bindings[i] = make CrustScriptBinding {
+                    name: name,
+                    call: b -> call,
+                    user: b -> user
+                };
+            }
+            j = j + 1usize;
+        }
+        if s -> bindings[i].name == null(*u8) {
+            return false;
+        }
+        i = i + 1usize;
+    }
+    return true;
+}
+
+fn sj_free_instance(s: *ScriptInstance) -> unit {
+    sj_free(s -> bindings as *u8);
+    sj_free(s -> slots as *u8);
+    sj_free(s -> frames as *u8);
+    sj_free(s -> view.data);
+    sj_free(s as *u8);
+}
+
+fn sj_storage(m: *ScriptModule, depth: usize) -> *ScriptInstance {
+    var s: *ScriptInstance = sj_calloc(1usize, sizeof(ScriptInstance)) as *ScriptInstance;
+    if s == null(*ScriptInstance) {
+        return s;
+    }
+    s -> capacity = depth;
+    s -> view.module = m;
+    s -> view.data = sj_calloc(m -> size, 1usize);
+    s -> frames = sj_calloc(depth, sizeof(ScriptFrame)) as *ScriptFrame;
+    s -> slots = sj_calloc(depth * m -> slots, sizeof(u64)) as *u64;
+    if m -> imports != 0usize {
+        s -> bindings = sj_calloc(m -> imports, sizeof(CrustScriptBinding)) as *CrustScriptBinding;
+    }
+    if s -> view.data == null(*u8) || s -> frames == null(*ScriptFrame) || s -> slots == null(
+        *u64
+    ) || (m -> imports != 0usize && s -> bindings == null(*CrustScriptBinding)) {
+        sj_free_instance(s);
+        return null(*ScriptInstance);
+    }
+    if m -> initial != null(*u8) {
+        sj_move(s -> view.data, m -> initial, m -> writable);
+    }
+    return s;
+}
+
+fn sj_create(
+    m: *ScriptModule,
+    data_end: usize,
+    depth: usize,
+    bindings: *CrustScriptBinding,
+    count: usize,
+    error: *CrustScriptError
+) -> *ScriptInstance {
+    if m == null(*ScriptModule) || data_end < m -> writable || data_end > m -> size || depth == 0usize || depth > (
+        ~0usize
+    ) / sizeof(ScriptFrame) || depth > (~0usize) / sizeof(u64) / m -> slots || (
+        count != 0usize && bindings == null(*CrustScriptBinding)
+    ) || count != m -> imports {
+        sj_error(error, 0usize, "invalid script capacities or bindings");
+        return null(*ScriptInstance);
+    }
+    var s: *ScriptInstance = sj_storage(m, depth);
+    if s == null(*ScriptInstance) {
+        sj_error(error, 0usize, "cannot allocate script storage");
+        return s;
+    }
+    s -> limit = data_end;
+    if !sj_bind(s, bindings) {
+        sj_error(error, 0usize, "invalid or missing host operation");
+        sj_free_instance(s);
+        return null(*ScriptInstance);
+    }
+    sj_add_ref(&m -> refs, 1usize, SJ_RELAXED);
+    return s;
+}
+
+fn sj_view_read(v: *ScriptView, off: usize, data: *u8, n: usize) -> bool {
+    if v == null(*ScriptView) || off < 8usize || off > v -> module -> size || n > v -> module -> size - off || (
+        n != 0usize && data == null(*u8)
+    ) {
+        return false;
+    }
+    if n != 0usize {
+        sj_move(data, &v -> data[off], n);
+    }
+    return true;
+}
+
+fn sj_view_write(v: *ScriptView, off: usize, data: *u8, n: usize) -> bool {
+    if v == null(*ScriptView) || off < v -> module -> writable || off > v -> module -> size || n > v -> module -> size - off || (
+        n != 0usize && data == null(*u8)
+    ) {
+        return false;
+    }
+    if n != 0usize {
+        sj_move(&v -> data[off], data, n);
+    }
+    return true;
+}
+
+fn sj_acquire(s: *ScriptInstance) -> bool {
+    return s != null(*ScriptInstance) && sj_exchange(&s -> busy, 1u32, SJ_ACQUIRE) == 0u32;
+}
+
+fn sj_unlock(s: *ScriptInstance) -> unit {
+    sj_store_flag(&s -> busy, 0u32, SJ_RELEASE);
+}
+
+fn sj_destroy(s: *ScriptInstance) -> bool {
+    if s == null(*ScriptInstance) {
+        return true;
+    }
+    if !sj_acquire(s) {
+        return false;
+    }
+    if !sj_release(s -> view.module) {
+        sj_unlock(s);
+        return false;
+    }
+    sj_free_instance(s);
+    return true;
+}
+
+fn sj_read(s: *ScriptInstance, off: usize, data: *u8, n: usize) -> bool {
+    if !sj_acquire(s) {
+        return false;
+    }
+    var ok: bool = sj_view_read(&s -> view, off, data, n);
+    sj_unlock(s);
+    return ok;
+}
+
+fn sj_write(s: *ScriptInstance, off: usize, data: *u8, n: usize) -> bool {
+    if !sj_acquire(s) {
+        return false;
+    }
+    var ok: bool = s -> state != CRUST_SCRIPT_TRAPPED && sj_view_write(
+        &s -> view,
+        off,
+        data,
+        n
+    );
+    sj_unlock(s);
+    return ok;
+}
+
+fn sj_interrupt(s: *ScriptInstance) -> unit {
+    sj_store_flag(&s -> interrupt, 1u32, SJ_RELEASE);
+}
+
+fn sj_interrupted(s: *ScriptInstance) -> bool {
+    return sj_load_flag(&s -> interrupt, SJ_RELAXED) != 0u32 && sj_exchange(
+        &s -> interrupt,
+        0u32,
+        SJ_ACQUIRE
+    ) != 0u32;
+}

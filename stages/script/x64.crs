@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn sj_constant(p: *u8, dst: usize, value: u64) -> unit {
+fn sj_constant(p: *ScriptBuilder, dst: usize, value: u64) -> unit {
     sj_immediate(p, value);
     sj_put(p, dst);
 }
 
-fn sj_address(p: *u8, dst: usize, symbol: *CrustSymbol) -> unit {
+fn sj_address(p: *ScriptBuilder, dst: usize, symbol: *CrustSymbol) -> unit {
     sj_immediate(p, script_offset(p, symbol) as u64);
     sj_add_frame(p);
     sj_put(p, dst);
 }
 
-fn sj_add_offset(p: *u8, dst: usize, offset: u64) -> unit {
+fn sj_add_offset(p: *ScriptBuilder, dst: usize, offset: u64) -> unit {
     sj_immediate(p, offset);
     sj_add_slot(p, dst);
     sj_put(p, dst);
 }
 
-fn sj_scaled_operands(p: *u8, dst: usize, width: u64) -> unit {
+fn sj_scaled_operands(p: *ScriptBuilder, dst: usize, width: u64) -> unit {
     sj_immediate(p, width);
     sj_rhs(p, dst);
     sj_scale(p);
     sj_get(p, dst);
 }
-fn sj_access(p: *u8, dst: usize, t: *CrustType, offset: usize, store: bool) -> unit {
+fn sj_access(p: *ScriptBuilder, dst: usize, t: *CrustType, offset: usize, store: bool) -> unit {
     if !crust_type_scalar(t) {
         var op: u32 = SJ_LOAD;
         if store {
@@ -60,7 +60,7 @@ fn sj_access(p: *u8, dst: usize, t: *CrustType, offset: usize, store: bool) -> u
     }
 }
 
-fn sj_truncate(p: *u8, size: u64) -> unit {
+fn sj_truncate(p: *ScriptBuilder, size: u64) -> unit {
     if size == 1u64 {
         sj_zero8(p);
     }
@@ -72,13 +72,13 @@ fn sj_truncate(p: *u8, size: u64) -> unit {
     }
 }
 
-fn sj_bool(p: *u8) -> unit {
+fn sj_bool(p: *ScriptBuilder) -> unit {
     sj_test(p);
     sj_ne(p);
     sj_zero8(p);
 }
 
-fn sj_extend(p: *u8, size: u64) -> unit {
+fn sj_extend(p: *ScriptBuilder, size: u64) -> unit {
     if size == 1u64 {
         sj_extend8(p);
     }
@@ -90,10 +90,10 @@ fn sj_extend(p: *u8, size: u64) -> unit {
     }
 }
 
-fn sj_cast(p: *u8, dst: usize, e: *CrustExpr) -> unit {
+fn sj_cast(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
     if crust_type_float(e -> left -> type) || crust_type_float(e -> type) {
-        sj_end(p, SJ_CONVERT, null(*u8), dst, e -> loc.offset, e);
-        sj_start(p, null(*u8));
+        sj_end(p, SJ_CONVERT, null(*ScriptBlock), dst, e -> loc.offset, e);
+        sj_start(p, null(*ScriptBlock));
         return;
     }
     sj_get(p, dst);
@@ -108,7 +108,7 @@ fn sj_cast(p: *u8, dst: usize, e: *CrustExpr) -> unit {
     sj_put(p, dst);
 }
 
-fn sj_unary(p: *u8, dst: usize, e: *CrustExpr) -> unit {
+fn sj_unary(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
     sj_get(p, dst);
     if crust_type_float(e -> type) {
         if e -> type -> kind == CRUST_T_F64 {
@@ -127,7 +127,7 @@ fn sj_unary(p: *u8, dst: usize, e: *CrustExpr) -> unit {
     sj_put(p, dst);
 }
 
-fn sj_signed_compare(p: *u8, op: u32) -> unit {
+fn sj_signed_compare(p: *ScriptBuilder, op: u32) -> unit {
     if op == CRUST_OP_LT {
         sj_lt(p);
     }
@@ -142,7 +142,7 @@ fn sj_signed_compare(p: *u8, op: u32) -> unit {
     }
 }
 
-fn sj_compare(p: *u8, op: u32, signed: bool) -> unit {
+fn sj_compare(p: *ScriptBuilder, op: u32, signed: bool) -> unit {
     if op == CRUST_OP_EQ {
         sj_eq(p);
     } else if op == CRUST_OP_NE {
@@ -160,7 +160,7 @@ fn sj_compare(p: *u8, op: u32, signed: bool) -> unit {
     }
 }
 
-fn sj_int(p: *u8, op: u32, t: *CrustType) -> unit {
+fn sj_int(p: *ScriptBuilder, op: u32, t: *CrustType) -> unit {
     if op == CRUST_OP_ADD {
         sj_add(p);
     } else if op == CRUST_OP_SUB {
@@ -194,7 +194,7 @@ fn sj_int(p: *u8, op: u32, t: *CrustType) -> unit {
     }
 }
 
-fn sj_float_compare(p: *u8, op: u32, wide: bool) -> unit {
+fn sj_float_compare(p: *ScriptBuilder, op: u32, wide: bool) -> unit {
     if op == CRUST_OP_LT || op == CRUST_OP_LE {
         if wide {
             sj_double_rev(p);
@@ -224,7 +224,7 @@ fn sj_float_compare(p: *u8, op: u32, wide: bool) -> unit {
     }
 }
 
-fn sj_float(p: *u8, op: u32, wide: bool) -> unit {
+fn sj_float(p: *ScriptBuilder, op: u32, wide: bool) -> unit {
     sj_left_fp(p);
     sj_right_fp(p);
     if op >= CRUST_OP_EQ {
@@ -262,12 +262,12 @@ fn sj_float(p: *u8, op: u32, wide: bool) -> unit {
     sj_fp_result(p);
 }
 
-fn sj_binary(p: *u8, dst: usize, e: *CrustExpr) -> unit {
+fn sj_binary(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
     var t: *CrustType = e -> left -> type;
     var op: u32 = e -> op;
     if !crust_type_float(t) && op >= CRUST_OP_DIV && op <= CRUST_OP_SHR {
-        sj_end(p, SJ_INTEGER, null(*u8), dst, e -> loc.offset, e);
-        sj_start(p, null(*u8));
+        sj_end(p, SJ_INTEGER, null(*ScriptBlock), dst, e -> loc.offset, e);
+        sj_start(p, null(*ScriptBlock));
         return;
     }
     if t -> kind == CRUST_T_POINTER && op <= CRUST_OP_SUB {
@@ -285,7 +285,7 @@ fn sj_binary(p: *u8, dst: usize, e: *CrustExpr) -> unit {
     sj_put(p, dst);
 }
 
-fn sj_index(p: *u8, dst: usize, size: u64) -> unit {
+fn sj_index(p: *ScriptBuilder, dst: usize, size: u64) -> unit {
     sj_scaled_operands(p, dst, size);
     sj_add(p);
     sj_put(p, dst);

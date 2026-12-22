@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn sj_reserve(p: *ScriptBuilder, size: usize, offset: usize) -> usize {
+    var start: usize = p -> module -> writable;
+    if size > p -> module -> size - start {
+        script_reject(p, offset, "static data exceeds arena");
+        return 0usize;
+    }
+    var end: usize = (start + size + 7usize) & ~7usize;
+    if end > p -> space {
+        var used: usize = start;
+        var cap: usize = p -> space * 2usize;
+        if cap == 0usize {
+            used = 0usize;
+            cap = 128usize;
+        }
+        if cap < end {
+            cap = end;
+        }
+        p -> initial = crust_try_grow_array(
+            p -> ctx,
+            p -> initial,
+            used,
+            cap,
+            1usize,
+            1usize
+        );
+        if p -> initial == null(*u8) {
+            return 0usize;
+        }
+        p -> space = cap;
+    }
+    p -> module -> writable = end;
+    return start;
+}
+
+fn script_string(p: *ScriptBuilder, expr: *CrustExpr) -> usize {
+    if p -> ctx -> error_count != 0usize {
+        return 0usize;
+    }
+    var off: usize = sj_reserve(p, expr -> byte_count, expr -> loc.offset);
+    if off != 0usize {
+        sj_move(&p -> initial[off], expr -> bytes, expr -> byte_count);
+    }
+    return off;
+}
+
+fn sj_initialize(p: *ScriptBuilder, e: *CrustExpr, off: usize) -> unit {
+    if e -> kind == CRUST_E_ARRAY {
+        var i: usize = 0usize;
+        while i < e -> arg_count && p -> ctx -> error_count == 0usize {
+            sj_initialize(p, e -> args[i], off + i * (e -> type -> base -> size as usize));
+            i = i + 1usize;
+        }
+        return;
+    }
+    if e -> kind == CRUST_E_RECORD {
+        var field: *CrustInit = e -> inits;
+        while field != null(*CrustInit) && p -> ctx -> error_count == 0usize {
+            sj_initialize(p, field -> value, off + (field -> field -> offset as usize));
+            field = field -> next;
+        }
+        return;
+    }
+    if e -> kind == CRUST_E_GROUP {
+        sj_initialize(p, e -> left, off);
+        return;
+    }
+    var value: u64 = e -> integer;
+    if e -> kind == CRUST_E_STRING {
+        value = script_string(p, e) as u64;
+        if value == 0u64 {
+            return;
+        }
+    } else if e -> kind == CRUST_E_NAME {
+        value = script_offset(p, e -> symbol) as u64;
+    } else if e -> kind == CRUST_E_UNARY {
+        if crust_type_float(e -> type) {
+            value = e -> left -> integer ^ (1u64 << (8u64 * e -> type -> size - 1u64));
+        } else {
+            value = 0u64 - e -> left -> integer;
+        }
+    }
+    sj_move(&p -> initial[off], (&value) as *u8, e -> type -> size as usize);
+}
+
+fn sj_declare(p: *ScriptBuilder, d: *CrustDecl, id: usize) -> bool {
+    var f: *ScriptFunction = &p -> module -> functions[id - 1usize];
+    var name: *u8 = d -> name -> text;
+    if d -> kind == CRUST_D_EXTERN {
+        name = d -> link_name;
+        var j: usize = 0usize;
+        while j + 1usize < id {
+            if sj_compare_names(p -> module -> functions[j].name, name) == 0i32 {
+                script_reject(p, d -> loc.offset, "duplicate host operation");
+                return false;
+            }
+            j = j + 1usize;
+        }
+    }
+    var length: usize = sj_length(name) + 1usize;
+    f -> name = sj_persist(p, length, 1usize);
+    if f -> name == null(*u8) {
+        return false;
+    }
+    sj_move(f -> name, name, length);
+    f -> offset = d -> loc.offset;
+    f -> count = d -> type -> param_count;
+    f -> result = d -> type -> base -> kind;
+    f -> signature = sj_signature(p, d -> type);
+    if p -> ctx -> error_count != 0usize {
+        return false;
+    }
+    if f -> signature == 0usize {
+        p -> types[p -> signatures] = d -> type;
+        p -> signatures = p -> signatures + 1usize;
+        f -> signature = p -> signatures;
+    }
+    if d -> kind == CRUST_D_FUNCTION && f -> count != 0usize {
+        f -> params = sj_persist(p, f -> count, sizeof(ScriptParam)) as *ScriptParam;
+        if f -> params == null(*ScriptParam) {
+            return false;
+        }
+        p -> function = f;
+        var arg: *CrustParam = d -> params;
+        var i: usize = 0usize;
+        while arg != null(*CrustParam) {
+            script_local(p, arg -> symbol);
+            if p -> ctx -> error_count != 0usize {
+                return false;
+            }
+            f -> params[i] = make ScriptParam {
+                offset: script_offset(p, arg -> symbol),
+                kind: arg -> type -> kind
+            };
+            arg = arg -> next;
+            i = i + 1usize;
+        }
+    }
+    return sj_associate(p, d -> symbol, id);
+}
+
+fn sj_declarations(p: *ScriptBuilder, api: *CrustDecl, guest: *CrustDecl) -> bool {
+    var m: *ScriptModule = p -> module;
+    var d: *CrustDecl = api;
+    while d != null(*CrustDecl) {
+        if d -> kind != CRUST_D_EXTERN {
+            script_reject(p, d -> loc.offset, "expected an extern interface");
+            return false;
+        }
+        m -> imports = m -> imports + 1usize;
+        d = d -> next;
+    }
+    m -> count = m -> imports;
+    d = guest;
+    while d != null(*CrustDecl) {
+        if d -> kind == CRUST_D_FUNCTION {
+            m -> count = m -> count + 1usize;
+        }
+        if d -> kind == CRUST_D_EXTERN {
+            script_reject(p, d -> loc.offset, "script cannot declare native imports");
+            return false;
+        }
+        d = d -> next;
+    }
+    if m -> count == m -> imports {
+        script_reject(p, 0usize, "script has no functions");
+        return false;
+    }
+    m -> functions = sj_persist(p, m -> count, sizeof(ScriptFunction)) as *ScriptFunction;
+    if m -> functions == null(*ScriptFunction) {
+        return false;
+    }
+    p -> types = crust_try_alloc(
+        p -> ctx,
+        m -> count * sizeof(*CrustType),
+        alignof(*CrustType)
+    ) as **CrustType;
+    if p -> types == null(**CrustType) {
+        return false;
+    }
+    return sj_declare_list(p, api, 0usize) && sj_declare_list(p, guest, m -> imports);
+}
+
+fn sj_declare_list(p: *ScriptBuilder, d: *CrustDecl, id: usize) -> bool {
+    while d != null(*CrustDecl) {
+        if d -> kind == CRUST_D_EXTERN || d -> kind == CRUST_D_FUNCTION {
+            id = id + 1usize;
+            if !sj_declare(p, d, id) {
+                return false;
+            }
+        }
+        d = d -> next;
+    }
+    return true;
+}
+
+fn sj_lower(p: *ScriptBuilder, api: *CrustDecl, guest: *CrustDecl) -> bool {
+    if !sj_declarations(p, api, guest) {
+        return false;
+    }
+    var d: *CrustDecl = guest;
+    while d != null(*CrustDecl) {
+        if d -> kind == CRUST_D_CONST {
+            var off: usize = sj_reserve(p, d -> type -> size as usize, d -> loc.offset);
+            if off == 0usize || !sj_associate(p, d -> symbol, off) {
+                return false;
+            }
+            sj_initialize(p, d -> init, off);
+            if p -> ctx -> error_count != 0usize {
+                return false;
+            }
+        }
+        d = d -> next;
+    }
+    var m: *ScriptModule = p -> module;
+    d = guest;
+    while d != null(*CrustDecl) {
+        if d -> kind == CRUST_D_FUNCTION {
+            p -> function = &m -> functions[script_offset(p, d -> symbol) - 1usize];
+            p -> block = null(*ScriptBlock);
+            script_lower(p, d -> body);
+            if p -> ctx -> error_count != 0usize {
+                return false;
+            }
+            p -> function -> bytes = (p -> function -> bytes + 7usize) & ~7usize;
+        }
+        d = d -> next;
+    }
+    if p -> initial != null(*u8) {
+        m -> initial = sj_persist(p, m -> writable, 1usize);
+        if m -> initial == null(*u8) {
+            return false;
+        }
+        sj_move(m -> initial, p -> initial, m -> writable);
+    }
+    return true;
+}
+
+fn sj_check(ctx: *CrustContext, source: *CrustSource, result: **CrustUnit) -> bool {
+    return crust_read(ctx, source, result) && crust_collect_unit(ctx, *result) && crust_resolve_unit(
+        ctx,
+        *result
+    ) && crust_check_unit(ctx, *result);
+}
+
+fn sj_build(
+    m: *ScriptModule,
+    source: *CrustSource,
+    interface_source: *u8,
+    error: *CrustScriptError
+) -> bool {
+    var ctx: CrustContext = uninit;
+    crust_context_init(&ctx, null(*CrustAllocator));
+    var p: ScriptBuilder = uninit;
+    sj_clear((&p) as *u8, 0i32, sizeof(ScriptBuilder));
+    p.ctx = &ctx;
+    p.module = m;
+    var interface: CrustSource = make CrustSource {
+        path: "interface",
+        bytes: interface_source,
+        size: 0usize,
+        identity: 2u64
+    };
+    var api: *CrustDecl = null(*CrustDecl);
+    var guest: *CrustUnit = uninit;
+    var ok: bool = true;
+    if interface_source != null(*u8) {
+        interface.size = sj_length(interface_source);
+        ok = sj_check(&ctx, &interface, &guest);
+        if ok {
+            api = guest -> declarations;
+        }
+    }
+    ok = ok && sj_check(&ctx, source, &guest) && sj_lower(&p, api, guest -> declarations);
+    if !ok {
+        sj_error(error, ctx.error_loc.offset, &ctx.error[0usize]);
+    } else if !script_publish(m, p.bytes, p.used) {
+        sj_error(error, 0usize, "cannot publish executable script memory");
+        ok = false;
+    }
+    crust_context_destroy(&ctx);
+    return ok;
+}
+
+fn sj_compile_module(
+    m: *ScriptModule,
+    source: *CrustSource,
+    interface_source: *u8,
+    error: *CrustScriptError
+) -> bool {
+    var saved: ScriptEnvironment = uninit;
+    if sj_save(&saved) != 0i32 {
+        sj_error(error, 0usize, "cannot save numeric environment");
+        return false;
+    }
+    var ok: bool = sj_default_env();
+    if ok {
+        ok = sj_build(m, source, interface_source, error);
+    } else {
+        sj_error(error, 0usize, "cannot set numeric environment");
+    }
+    if sj_restore(&saved) != 0i32 {
+        sj_error(error, 0usize, "cannot restore numeric environment");
+        return false;
+    }
+    return ok;
+}
+
+fn sj_compile(
+    source: *u8,
+    length: usize,
+    arena_size: usize,
+    interface_source: *u8,
+    error: *CrustScriptError
+) -> *ScriptModule {
+    if source == null(*u8) || length >= 0xffffffffusize || arena_size < 16usize || arena_size > 0x80000000usize || (
+        arena_size & (arena_size - 1usize)
+    ) != 0usize {
+        sj_error(error, 0usize, "invalid source, interface or arena size");
+        return null(*ScriptModule);
+    }
+    var m: *ScriptModule = sj_calloc(1usize, sizeof(ScriptModule)) as *ScriptModule;
+    if m == null(*ScriptModule) {
+        sj_error(error, 0usize, "module allocation failed");
+        return m;
+    }
+    m -> refs = 1usize;
+    m -> size = arena_size;
+    m -> writable = 8usize;
+    crust_arena_init(&m -> storage, null(*CrustAllocator));
+    var input: CrustSource = make CrustSource {
+        path: "script",
+        bytes: source,
+        size: length,
+        identity: 1u64
+    };
+    if !sj_compile_module(m, &input, interface_source, error) {
+        if !script_unmap(m) {
+            sj_error(error, 0usize, "cannot release incomplete script mapping");
+        }
+        sj_free_module(m);
+        return null(*ScriptModule);
+    }
+    return m;
+}

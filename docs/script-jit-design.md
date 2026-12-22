@@ -39,8 +39,12 @@ Pass each handle only to functions that accept that handle type.
 All three use `*u8` in the Crust interface. Use the
 [C header](../stages/script/script.h) for a C host.
 
-The build uses the Crust package tools, a C compiler with
-`<stdatomic.h>` support in C99 mode and GNU binutils.
+Build the Crust package with the C backend and GNU binutils. The build
+requires the static `libatomic` archive. It links the necessary atomic
+functions into `libcrust_script.a` and gives them local linkage.
+The [Linux adapter](../stages/script/platform_linux.crs) uses the x86-64
+System V ABI for native calls. It uses the 32-byte floating-point
+environment and the `FE_DFL_ENV` value of the target C library.
 The host needs no external compiler, assembler, linker, JavaScript engine,
 WebAssembly runtime, proof tools or child process.
 
@@ -124,8 +128,13 @@ The [Crust package](../stages/script/package.crs) contains the
 [lowering pass](../stages/script/lower.crs), [x86-64 emitter](../stages/script/x64.crs),
 [aggregate operations](../stages/script/aggregate.crs) and
 [numeric helpers](../stages/script/numeric.crs). Build this package into
-the host library. The [C adapter](../stages/script/compile.c) owns the
-frontend context, storage, symbol tables, constant layout and module lifetime.
+the host library. The [module compiler](../stages/script/compile.crs) uses
+the seed reader and checker. It sets the layout of symbols and constants.
+The [builder](../stages/script/builder.crs) allocates module storage and
+resolves block targets. Use the checked seed functions to report errors
+without a nonlocal jump across Crust calls. The
+[instance functions](../stages/script/instance.crs) retain the module for
+each instance and release it when the host destroys that instance.
 
 1. Read each declaration unit with `crust_read`. Run `crust_collect_unit`,
    `crust_resolve_unit` and `crust_check_unit` in a fresh context.
@@ -138,7 +147,7 @@ frontend context, storage, symbol tables, constant layout and module lifetime.
 3. Assign data offsets, temporary slots and block targets. Emit bytes
    into a private buffer. Resolve script control flow in the module tables.
    Only the fixed templates contain native branch displacements.
-4. Use the [Linux adapter](../stages/script/platform_linux.c) to copy the
+4. Use the [Linux adapter](../stages/script/platform_linux.crs) to copy the
    bytes to a private, writable mapping. Reject `READ_IMPLIES_EXEC`.
    Seal the mapping with [mprotect(2)](https://man7.org/linux/man-pages/man2/mprotect.2.html)
    for read and execute access. Keep no writable alias.
@@ -223,7 +232,7 @@ operations. Use fixed instruction forms and a fixed set of scratch registers.
 Encode literal values only in designated data fields. Provide no raw byte,
 arbitrary native address, or inline assembly operation to the script.
 
-The [dispatcher](../stages/script/run.c) calls a native leaf block at a
+The [dispatcher](../stages/script/run.crs) calls a native leaf block at a
 time. Each block starts with `ENDBR64`. It returns zero on success or
 the source byte offset plus one on an access trap. These are the registers
 at entry and during the call.
@@ -394,12 +403,14 @@ make check-script-proof LEAN=lean
 encodings. After an encoding change, run
 `python3 tools/check_script_proof.py --regenerate` and repeat both checks.
 The [proof check](../tools/check_script_proof.py) compares the generated
-file byte for byte, checks dispatcher tags and rejects raw emission in
-other stage sources. It checks the proof dependencies for extra axioms.
+file byte for byte. It checks that only generated templates call
+`script_append`. The emitter and dispatcher use the same Crust constants
+for the block tags. The check also examines the proof dependencies for
+extra axioms.
 It compares each instruction form with an independent
 [assembly source](../tests/script/templates.s) built with GNU `as`.
-It runs the proved block check on a [native capture](../tests/script/trace.c)
-from the compiled library.
+It runs the proved block check on a [native capture](../tests/script/trace.crs)
+of a [script](../tests/script/trace_guest.crs) from the compiled library.
 
 The proof uses a restricted x86 model. It assumes correct effects for
 register instructions, normal user mode, stable mappings, disjoint

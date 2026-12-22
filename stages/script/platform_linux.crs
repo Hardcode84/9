@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Linux x86-64 System V, LP64. The fenv_t storage includes the x87 state and MXCSR.
+record ScriptEnvironment {
+    words: [u32; 8];
+}
+
+extern fn sj_calloc(count: usize, size: usize) -> *u8 = "calloc";
+extern fn sj_free(ptr: *u8) -> unit = "free";
+extern fn sj_move(dst: *u8, src: *u8, n: usize) -> *u8 = "memmove";
+extern fn sj_clear(dst: *u8, byte: i32, n: usize) -> *u8 = "memset";
+extern fn sj_length(s: *u8) -> usize = "strlen";
+extern fn sj_compare_names(a: *u8, b: *u8) -> i32 = "strcmp";
+extern fn sj_personality(flags: usize) -> i32 = "personality";
+extern fn sj_map(
+    address: *u8,
+    size: usize,
+    prot: i32,
+    flags: i32,
+    fd: i32,
+    offset: i64
+) -> *u8 = "mmap";
+extern fn sj_protect(address: *u8, size: usize, prot: i32) -> i32 = "mprotect";
+extern fn sj_unmap(address: *u8, size: usize) -> i32 = "munmap";
+extern fn sj_save(env: *ScriptEnvironment) -> i32 = "fegetenv";
+extern fn sj_restore(env: *ScriptEnvironment) -> i32 = "fesetenv";
+
+const SJ_RELAXED: i32 = 0i32;
+const SJ_ACQUIRE: i32 = 2i32;
+const SJ_RELEASE: i32 = 3i32;
+const SJ_ACQ_REL: i32 = 4i32;
+extern fn sj_load_flag(ptr: *u32, order: i32) -> u32 = "__atomic_load_4";
+extern fn sj_store_flag(ptr: *u32, value: u32, order: i32) -> unit = "__atomic_store_4";
+extern fn sj_exchange(ptr: *u32, value: u32, order: i32) -> u32 = "__atomic_exchange_4";
+extern fn sj_add_ref(ptr: *usize, value: usize, order: i32) -> usize = "__atomic_fetch_add_8";
+extern fn sj_drop_ref(ptr: *usize, value: usize, order: i32) -> usize = "__atomic_fetch_sub_8";
+
+fn sj_default_env() -> bool {
+    // FE_DFL_ENV is a sentinel accepted by fesetenv.
+    return sj_restore((~0usize) as *ScriptEnvironment) == 0i32;
+}
+
+const SJ_READ_IMPLIES_EXEC: i32 = 0x400000i32;
+const SJ_RW: i32 = 3i32;
+const SJ_RX: i32 = 5i32;
+const SJ_PRIVATE_ANONYMOUS: i32 = 0x22i32;
+
+fn script_publish(m: *ScriptModule, code: *u8, size: usize) -> bool {
+    var flags: i32 = sj_personality(0xffffffffusize);
+    if flags == -1i32 || (flags & SJ_READ_IMPLIES_EXEC) != 0i32 {
+        return false;
+    }
+    var mapping: *u8 = sj_map(null(*u8), size, SJ_RW, SJ_PRIVATE_ANONYMOUS, -1i32, 0i64);
+    if (mapping as usize) == ~0usize {
+        return false;
+    }
+    m -> code = mapping;
+    m -> code_size = size;
+    sj_move(mapping, code, size);
+    return sj_protect(mapping, size, SJ_RX) == 0i32;
+}
+
+fn script_unmap(m: *ScriptModule) -> bool {
+    return m -> code_size == 0usize || sj_unmap(m -> code, m -> code_size) == 0i32;
+}
+
+fn script_run_block(m: *ScriptModule, frame: *ScriptFrame, data: *u8, slots: *u64) -> u32 {
+    var entry: *u8 = &m -> code[frame -> block -> code];
+    var run: fn(*u64, *u8, usize, usize, usize) -> u32 = *(
+        (&entry) as *fn(*u64, *u8, usize, usize, usize) -> u32
+    );
+    return run(slots, data, frame -> base, m -> size - 1usize, m -> writable);
+}

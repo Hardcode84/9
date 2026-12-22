@@ -10,32 +10,17 @@ const SJ_TRAP: u32 = 6u32;
 const SJ_INTEGER: u32 = 7u32;
 const SJ_CONVERT: u32 = 8u32;
 
-extern fn script_reject(p: *u8, offset: usize, reason: *u8) -> unit = "script_reject";
-extern fn script_label(p: *u8, key: *CrustStmt) -> *u8 = "script_label";
-extern fn script_enter(p: *u8, block: *u8) -> unit = "script_enter";
-extern fn script_exit(
-    p: *u8,
-    kind: u32,
-    target: *u8,
-    slot: usize,
-    offset: usize,
-    expr: *CrustExpr
-) -> unit = "script_exit";
-extern fn script_local(p: *u8, symbol: *CrustSymbol) -> unit = "script_local";
-extern fn script_string(p: *u8, expr: *CrustExpr) -> usize = "script_string";
-extern fn script_offset(p: *u8, symbol: *CrustSymbol) -> usize = "script_offset";
-
-fn sj_mark(p: *u8, block: *u8) -> unit {
-    sj_end(p, SJ_NEXT, null(*u8), 0usize, 0usize, null(*CrustExpr));
+fn sj_mark(p: *ScriptBuilder, block: *ScriptBlock) -> unit {
+    sj_end(p, SJ_NEXT, null(*ScriptBlock), 0usize, 0usize, null(*CrustExpr));
     sj_start(p, block);
 }
 
-fn sj_jump(p: *u8, kind: u32, target: *u8, slot: usize) -> unit {
+fn sj_jump(p: *ScriptBuilder, kind: u32, target: *ScriptBlock, slot: usize) -> unit {
     sj_end(p, kind, target, slot, 0usize, null(*CrustExpr));
-    sj_start(p, null(*u8));
+    sj_start(p, null(*ScriptBlock));
 }
 
-fn sj_place(p: *u8, dst: usize, e: *CrustExpr) -> unit {
+fn sj_place(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
     if !e -> place {
         script_reject(p, e -> loc.offset, "expected an addressable object");
     }
@@ -65,21 +50,21 @@ fn sj_place(p: *u8, dst: usize, e: *CrustExpr) -> unit {
     }
 }
 
-fn sj_call(p: *u8, dst: usize, e: *CrustExpr) -> unit {
+fn sj_call(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
     var i: usize = 0usize;
     sj_value(p, dst, e -> left);
     while i < e -> arg_count {
         sj_value(p, dst + i + 1usize, e -> args[i]);
         i = i + 1usize;
     }
-    sj_end(p, SJ_CALL, null(*u8), dst, e -> loc.offset, e);
-    sj_start(p, null(*u8));
+    sj_end(p, SJ_CALL, null(*ScriptBlock), dst, e -> loc.offset, e);
+    sj_start(p, null(*ScriptBlock));
 }
 
-fn sj_operands(p: *u8, dst: usize, e: *CrustExpr) -> unit {
+fn sj_operands(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
     sj_value(p, dst, e -> left);
     if e -> op == CRUST_OP_AND || e -> op == CRUST_OP_OR {
-        var done: *u8 = script_label(p, null(*CrustStmt));
+        var done: *ScriptBlock = script_label(p, null(*CrustStmt));
         var mode: u32 = SJ_FALSE;
         if e -> op == CRUST_OP_OR {
             mode = SJ_TRUE;
@@ -93,7 +78,7 @@ fn sj_operands(p: *u8, dst: usize, e: *CrustExpr) -> unit {
     }
 }
 
-fn sj_literal(p: *u8, dst: usize, e: *CrustExpr) -> unit {
+fn sj_literal(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
     var k: u32 = e -> kind;
     if k == CRUST_E_STRING {
         sj_constant(p, dst, script_string(p, e) as u64);
@@ -108,7 +93,7 @@ fn sj_literal(p: *u8, dst: usize, e: *CrustExpr) -> unit {
     }
 }
 
-fn sj_value(p: *u8, dst: usize, e: *CrustExpr) -> unit {
+fn sj_value(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
     if e -> place {
         sj_place(p, dst, e);
         sj_access(p, dst, e -> type, e -> loc.offset, false);
@@ -137,10 +122,15 @@ fn sj_value(p: *u8, dst: usize, e: *CrustExpr) -> unit {
     }
 }
 
-fn sj_statement(p: *u8, s: *CrustStmt, head: *u8, done: *u8) -> unit {
+fn sj_statement(
+    p: *ScriptBuilder,
+    s: *CrustStmt,
+    head: *ScriptBlock,
+    done: *ScriptBlock
+) -> unit {
     if s -> kind == CRUST_S_BLOCK {
         var child: *CrustStmt = s -> body;
-        while child != null(*CrustStmt) {
+        while child != null(*CrustStmt) && p -> ctx -> error_count == 0usize {
             sj_statement(p, child, head, done);
             child = child -> next;
         }
@@ -164,8 +154,13 @@ fn sj_statement(p: *u8, s: *CrustStmt, head: *u8, done: *u8) -> unit {
     }
 }
 
-fn sj_conditional(p: *u8, s: *CrustStmt, head: *u8, done: *u8) -> unit {
-    var after: *u8 = script_label(p, null(*CrustStmt));
+fn sj_conditional(
+    p: *ScriptBuilder,
+    s: *CrustStmt,
+    head: *ScriptBlock,
+    done: *ScriptBlock
+) -> unit {
+    var after: *ScriptBlock = script_label(p, null(*CrustStmt));
     if s -> kind == CRUST_S_WHILE {
         head = script_label(p, null(*CrustStmt));
         sj_mark(p, head);
@@ -178,7 +173,7 @@ fn sj_conditional(p: *u8, s: *CrustStmt, head: *u8, done: *u8) -> unit {
         sj_end(p, SJ_JUMP, head, 0usize, 0usize, null(*CrustExpr));
         sj_start(p, after);
     } else if s -> otherwise != null(*CrustStmt) {
-        var join: *u8 = script_label(p, null(*CrustStmt));
+        var join: *ScriptBlock = script_label(p, null(*CrustStmt));
         sj_end(p, SJ_JUMP, join, 0usize, 0usize, null(*CrustExpr));
         sj_start(p, after);
         sj_statement(p, s -> otherwise, head, done);
@@ -188,7 +183,7 @@ fn sj_conditional(p: *u8, s: *CrustStmt, head: *u8, done: *u8) -> unit {
     }
 }
 
-fn sj_control(p: *u8, s: *CrustStmt, head: *u8, done: *u8) -> unit {
+fn sj_control(p: *ScriptBuilder, s: *CrustStmt, head: *ScriptBlock, done: *ScriptBlock) -> unit {
     if s -> kind == CRUST_S_LABEL {
         sj_mark(p, script_label(p, s));
     } else if s -> kind == CRUST_S_GOTO {
@@ -206,14 +201,28 @@ fn sj_control(p: *u8, s: *CrustStmt, head: *u8, done: *u8) -> unit {
         } else {
             sj_constant(p, 0usize, 0u64);
         }
-        sj_end(p, kind, null(*u8), 0usize, s -> loc.offset, null(*CrustExpr));
-        sj_start(p, null(*u8));
+        sj_end(
+            p,
+            kind,
+            null(*ScriptBlock),
+            0usize,
+            s -> loc.offset,
+            null(*CrustExpr)
+        );
+        sj_start(p, null(*ScriptBlock));
     }
 }
 
-fn script_lower(p: *u8, body: *CrustStmt) -> unit {
-    sj_start(p, null(*u8));
-    sj_statement(p, body, null(*u8), null(*u8));
+fn script_lower(p: *ScriptBuilder, body: *CrustStmt) -> unit {
+    sj_start(p, null(*ScriptBlock));
+    sj_statement(p, body, null(*ScriptBlock), null(*ScriptBlock));
     sj_constant(p, 0usize, 0u64);
-    sj_end(p, SJ_RETURN, null(*u8), 0usize, body -> loc.offset, null(*CrustExpr));
+    sj_end(
+        p,
+        SJ_RETURN,
+        null(*ScriptBlock),
+        0usize,
+        body -> loc.offset,
+        null(*CrustExpr)
+    );
 }

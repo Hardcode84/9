@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn sj_push(s: *ScriptInstance, callee: *ScriptFunction, args: *u64) -> bool {
+    var top: usize = s -> view.module -> size;
+    if s -> depth != 0usize {
+        top = s -> frames[s -> depth - 1usize].base;
+    }
+    if s -> depth == s -> capacity || callee -> bytes > top - s -> limit {
+        return false;
+    }
+    top = top - callee -> bytes;
+    var i: usize = 0usize;
+    while i < callee -> count {
+        var param: ScriptParam = callee -> params[i];
+        sj_move(
+            &s -> view.data[top + param.offset],
+            (&args[i]) as *u8,
+            script_width(param.kind)
+        );
+        i = i + 1usize;
+    }
+    s -> frames[s -> depth] = make ScriptFrame {
+        block: callee -> entry,
+        base: top
+    };
+    s -> depth = s -> depth + 1usize;
+    return true;
+}
+
+fn sj_temporaries(s: *ScriptInstance) -> *u64 {
+    return &s -> slots[(s -> depth - 1usize) * s -> view.module -> slots];
+}
+
+fn sj_pop(s: *ScriptInstance, value: u64) -> bool {
+    s -> depth = s -> depth - 1usize;
+    if s -> depth == 0usize {
+        return false;
+    }
+    var caller: *ScriptFrame = &s -> frames[s -> depth - 1usize];
+    sj_temporaries(s)[caller -> block -> slot] = value;
+    caller -> block = caller -> block -> next;
+    return true;
+}
+
+fn sj_report(
+    out: *CrustScriptResult,
+    status: u32,
+    value: u64,
+    offset: usize,
+    reason: *u8
+) -> u32 {
+    if out != null(*CrustScriptResult) {
+        *out = make CrustScriptResult {
+            value: value,
+            offset: offset,
+            reason: reason
+        };
+    }
+    return status;
+}
+
+fn sj_trap(out: *CrustScriptResult, offset: usize, reason: *u8) -> u32 {
+    return sj_report(out, CRUST_SCRIPT_TRAPPED, 0u64, offset, reason);
+}
+
+fn sj_branch(b: *ScriptBlock, condition: u64) -> *ScriptBlock {
+    if b -> exit == SJ_JUMP || (b -> exit == SJ_TRUE && condition != 0u64) || (
+        b -> exit == SJ_FALSE && condition == 0u64
+    ) {
+        return b -> target;
+    }
+    return b -> next;
+}
+
+fn sj_normalized(kind: u32, value: u64) -> u64 {
+    if kind == CRUST_T_UNIT {
+        return 0u64;
+    }
+    if kind == CRUST_T_BOOL {
+        return (value != 0u64) as u64;
+    }
+    return value & ((~0u64) >> (64u64 - 8u64 * (script_width(kind) as u64)));
+}
+
+fn sj_invoke(
+    s: *ScriptInstance,
+    frame: *ScriptFrame,
+    arg: *u64,
+    host: *ScriptEnvironment
+) -> *u8 {
+    var m: *ScriptModule = s -> view.module;
+    var id: usize = *arg as usize;
+    if id == 0usize || id > m -> count {
+        return "invalid function index";
+    }
+    var callee: *ScriptFunction = &m -> functions[id - 1usize];
+    if callee -> signature != frame -> block -> signature {
+        return "function signature mismatch";
+    }
+    if id > m -> imports {
+        if !sj_push(s, callee, arg + 1isize) {
+            return "script stack exhausted";
+        }
+        return null(*u8);
+    }
+    var binding: *CrustScriptBinding = &s -> bindings[id - 1usize];
+    var result: u64 = 0u64;
+    if sj_restore(host) != 0i32 {
+        return "cannot restore callback numeric environment";
+    }
+    if !binding -> call(
+        binding -> user,
+        (&s -> view) as *u8,
+        arg + 1isize,
+        callee -> count,
+        &result
+    ) {
+        return "host operation failed";
+    }
+    if !sj_default_env() {
+        return "cannot set numeric environment";
+    }
+    * arg = sj_normalized(callee -> result, result);
+    frame -> block = frame -> block -> next;
+    return null(*u8);
+}
+
+fn sj_copy_value(v: *ScriptView, copy: *ScriptCopy, slots: *u64) -> bool {
+    var data: *u8 = slots as *u8;
+    var pos: usize = copy -> pos;
+    if copy -> op == SJ_LOAD {
+        return sj_view_read(
+            v,
+            (*slots as usize) & (v -> module -> size - 1usize),
+            data,
+            copy -> size
+        );
+    }
+    if copy -> op == SJ_STORE {
+        return sj_view_write(
+            v,
+            (*slots as usize) & (v -> module -> size - 1usize),
+            (slots + 1isize) as *u8,
+            copy -> size
+        );
+    }
+    var words: usize = (copy -> size + 7usize) / 8usize;
+    if copy -> op == SJ_PACK {
+        sj_move(&data[pos], (&slots[words]) as *u8, copy -> width);
+        return true;
+    }
+    if copy -> op == SJ_ELEMENT {
+        var index: usize = slots[words] as usize;
+        if index >= copy -> size / copy -> width {
+            return false;
+        }
+        pos = index * copy -> width;
+    }
+    if copy -> kind == CRUST_T_ARRAY || copy -> kind == CRUST_T_RECORD {
+        sj_move(data, &data[pos], copy -> width);
+    } else {
+        var value: u64 = 0u64;
+        sj_move((&value) as *u8, &data[pos], copy -> width);
+        *slots = sj_normalized(copy -> kind, value);
+    }
+    return true;
+}
+
+fn sj_dispatch(
+    s: *ScriptInstance,
+    poll: bool,
+    host: *ScriptEnvironment,
+    out: *CrustScriptResult
+) -> u32 {
+    while true {
+        if poll && sj_interrupted(s) {
+            return sj_report(out, CRUST_SCRIPT_YIELDED, 0u64, 0usize, null(*u8));
+        }
+        poll = false;
+        var frame: *ScriptFrame = &s -> frames[s -> depth - 1usize];
+        var b: *ScriptBlock = frame -> block;
+        var slots: *u64 = sj_temporaries(s);
+        var fault: u32 = script_run_block(s -> view.module, frame, s -> view.data, slots);
+        if fault != 0u32 {
+            return sj_trap(out, (fault - 1u32) as usize, "invalid arena access");
+        }
+        var arg: *u64 = &slots[b -> slot];
+        if b -> exit <= SJ_TRUE {
+            frame -> block = sj_branch(b, *arg);
+            poll = frame -> block -> code <= b -> code;
+        } else if b -> exit == SJ_RETURN {
+            if !sj_pop(s, *arg) {
+                return sj_report(out, CRUST_SCRIPT_DONE, *arg, 0usize, null(*u8));
+            }
+        } else if b -> exit == SJ_CALL {
+            var failure: *u8 = sj_invoke(s, frame, arg, host);
+            if failure != null(*u8) {
+                return sj_trap(out, b -> offset, failure);
+            }
+            poll = true;
+        } else {
+            var reason: *u8 = sj_operation(&s -> view, b, arg);
+            if reason != null(*u8) {
+                return sj_trap(out, b -> offset, reason);
+            }
+            frame -> block = b -> next;
+        }
+    }
+    trap;
+}
+
+fn sj_operation(v: *ScriptView, b: *ScriptBlock, arg: *u64) -> *u8 {
+    if b -> exit == SJ_TRAP {
+        return "explicit trap";
+    }
+    if b -> exit == SJ_INTEGER {
+        if !script_integer(b -> op, b -> from, arg) {
+            return "invalid integer operation";
+        }
+    } else if b -> exit == SJ_COPY {
+        if !sj_copy_value(v, b -> copy, arg) {
+            return "invalid aggregate access";
+        }
+    } else {
+        *arg = script_convert(b -> from, b -> to, *arg);
+    }
+    return null(*u8);
+}
+
+fn sj_execute(s: *ScriptInstance, entry: bool, out: *CrustScriptResult) -> u32 {
+    var host: ScriptEnvironment = uninit;
+    if sj_save(&host) != 0i32 {
+        return sj_trap(out, 0usize, "cannot save numeric environment");
+    }
+    var status: u32 = uninit;
+    if sj_default_env() {
+        status = sj_dispatch(s, entry, &host, out);
+    } else {
+        status = sj_trap(out, 0usize, "cannot set numeric environment");
+    }
+    if sj_restore(&host) != 0i32 {
+        return sj_trap(out, 0usize, "cannot restore numeric environment");
+    }
+    return status;
+}
+
+fn sj_invalid(out: *CrustScriptResult) -> u32 {
+    return sj_report(out, CRUST_SCRIPT_INVALID, 0u64, 0usize, "invalid script operation");
+}
+
+fn sj_complete(s: *ScriptInstance, status: u32) -> u32 {
+    if status != CRUST_SCRIPT_INVALID {
+        s -> state = status;
+    }
+    sj_unlock(s);
+    return status;
+}
+
+fn sj_begin_call(
+    s: *ScriptInstance,
+    name: *u8,
+    args: *u64,
+    count: usize,
+    out: *CrustScriptResult
+) -> u32 {
+    if name == null(*u8) || (count != 0usize && args == null(*u64)) || !sj_acquire(s) {
+        return sj_invalid(out);
+    }
+    var m: *ScriptModule = s -> view.module;
+    if s -> state == CRUST_SCRIPT_DONE {
+        var i: usize = m -> imports;
+        while i < m -> count {
+            var callee: *ScriptFunction = &m -> functions[i];
+            if count == callee -> count && sj_compare_names(name, callee -> name) == 0i32 {
+                if !sj_push(s, callee, args) {
+                    return sj_complete(
+                        s,
+                        sj_trap(out, callee -> offset, "script stack exhausted")
+                    );
+                }
+                return sj_complete(s, sj_execute(s, true, out));
+            }
+            i = i + 1usize;
+        }
+    }
+    return sj_complete(s, sj_invalid(out));
+}
+
+fn sj_resume(s: *ScriptInstance, out: *CrustScriptResult) -> u32 {
+    if !sj_acquire(s) {
+        return sj_invalid(out);
+    }
+    if s -> state != CRUST_SCRIPT_YIELDED {
+        return sj_complete(s, sj_invalid(out));
+    }
+    return sj_complete(s, sj_execute(s, false, out));
+}

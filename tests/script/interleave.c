@@ -1,28 +1,34 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "integration.h"
-#include "internal.h"
 
-uint32_t __real_script_run_block(const CrustScriptModule *, const ScriptFrame *, unsigned char *,
-                                 uint64_t *);
-uint32_t __wrap_script_run_block(const CrustScriptModule *, const ScriptFrame *, unsigned char *,
-                                 uint64_t *);
+uint32_t __real___atomic_load_4(const volatile void *, int);
+uint32_t __wrap___atomic_load_4(const volatile void *, int);
+uint32_t __real___atomic_exchange_4(volatile void *, uint32_t, int);
+uint32_t __wrap___atomic_exchange_4(volatile void *, uint32_t, int);
 
 static CrustScript *interrupt_target;
-static bool after_final_poll;
+static unsigned polls;
+static const volatile void *interrupt_flag;
 
-uint32_t __wrap_script_run_block(const CrustScriptModule *m, const ScriptFrame *f,
-                                 unsigned char *data, uint64_t *slots)
+uint32_t __wrap___atomic_load_4(const volatile void *ptr, int order)
 {
-    uint32_t status = __real_script_run_block(m, f, data, slots);
-    if (interrupt_target) {
-        double first;
-        memcpy(&first, data + P, 8);
-        if (after_final_poll ? f->block->exit == SCRIPT_RETURN : first == 3) {
-            crust_script_interrupt(interrupt_target);
-            interrupt_target = NULL;
-        }
+    if (interrupt_target && ++polls == 2) {
+        interrupt_flag = ptr;
+        crust_script_interrupt(interrupt_target);
+        interrupt_target = NULL;
     }
-    return status;
+    return __real___atomic_load_4(ptr, order);
+}
+
+uint32_t __wrap___atomic_exchange_4(volatile void *ptr, uint32_t value, int order)
+{
+    uint32_t previous = __real___atomic_exchange_4(ptr, value, order);
+    if (interrupt_target && ptr == interrupt_flag) {
+        CHECK(previous == 1 && value == 0);
+        crust_script_interrupt(interrupt_target);
+        interrupt_target = NULL;
+    }
+    return previous;
 }
 
 static void interleave(CrustScriptModule *m)
@@ -35,10 +41,10 @@ static void interleave(CrustScriptModule *m)
     CHECK(crust_script_read(a, P, p, 16) && p[0] == 3 && p[1] == 2);
     CHECK(crust_script_start(b, "integrate", args, 4, NULL) == CRUST_SCRIPT_DONE);
     crust_script_interrupt(a);
+    interrupt_target = a;
     CHECK(crust_script_resume(a, NULL) == CRUST_SCRIPT_YIELDED);
     CHECK(crust_script_read(a, P, p, 16) && p[0] == 3 && p[1] == 1);
-    interrupt_target = a;
-    after_final_poll = true;
+    CHECK(!interrupt_target);
     CHECK(crust_script_resume(a, NULL) == CRUST_SCRIPT_DONE);
     CHECK(crust_script_read(a, P, p, 16) && p[0] == 3 && p[1] == 1);
     CHECK(crust_script_read(b, P, q, 16) && q[0] == 8 && q[1] == 11);

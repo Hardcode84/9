@@ -438,23 +438,24 @@ check-format check-asm check-llvm: $(BUILD)/windows_library.dll
 endif
 
 ifeq ($(PROFILE),linux_x64)
-SCRIPT_OBJECTS = $(addprefix $(BUILD)/script-,compile.o run.o platform_linux.o stage.o)
 LEAN ?= lean
 SCRIPT_LIBS = $(BUILD)/libcrust_script.a $(BUILD)/libcrust0.a
 SCRIPT_TESTS = $(addprefix $(BUILD)/script-test-,integration interleave adversarial failure values boundary)
 
-$(BUILD)/script-%.o: stages/script/%.c stages/script/internal.h stages/script/script.h include/crust0.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(STRICT) -fPIC -c $< -o $@
-
 $(BUILD)/script-stage.o: $(BUILD)/crust FORCE
 	$(BUILD)/crust stages/build/emit.crs $(abspath stages/script/package.crs) $(abspath $(BUILD)/script-stage.c) $(abspath $(BUILD)/script-stage.symbols)
 	$(CC) $(CFLAGS) -std=c99 -pedantic-errors -fPIC -c $(BUILD)/script-stage.c -o $(BUILD)/script-stage.input.o
-	objcopy -w -G 'script_*' @$(BUILD)/script-stage.symbols $(BUILD)/script-stage.input.o $@
+	objcopy @$(BUILD)/script-stage.symbols $(BUILD)/script-stage.input.o $@
 
-$(BUILD)/libcrust_script.a: $(SCRIPT_OBJECTS)
+$(BUILD)/script-library.o: $(BUILD)/script-stage.o
+	$(CC) -r -nostdlib $< -Wl,-Bstatic -latomic -o $(BUILD)/script-linked.o
+	objcopy -w -G 'crust_script_*' $(BUILD)/script-linked.o $@
+
+$(BUILD)/libcrust_script.a: $(BUILD)/script-library.o
+	rm -f $@
 	$(AR) rcs $@ $^
 
-$(BUILD)/script-test-%: tests/script/%.c $(SCRIPT_LIBS)
+$(BUILD)/script-test-%: tests/script/%.c stages/script/script.h $(SCRIPT_LIBS)
 	$(CC) $(CPPFLAGS) -Istages/script $(CFLAGS) $(STRICT) $(filter-out %.h,$^) $(LDFLAGS) -lm -pthread -o $@
 
 $(BUILD)/script-test-failure: private override LDFLAGS += -Wl,--wrap=malloc,--wrap=free,--wrap=calloc,--wrap=mmap,--wrap=mprotect,--wrap=munmap
@@ -462,11 +463,12 @@ $(BUILD)/script-test-failure: private override LDFLAGS += -Wl,--wrap=malloc,--wr
 $(BUILD)/script-integrate.o: tests/script/integrate.crs $(BUILD)/crust-c
 	$(BUILD)/crust-c --object --library --export integrate --cflag=-O2 -o $@ $<
 
-$(BUILD)/script-test-interleave: private override LDFLAGS += -Wl,--wrap=script_run_block
-$(BUILD)/script-test-interleave $(BUILD)/script-test-integration: tests/script/integration.h
+# Insert deterministic requests at the polls before the atomic calls get local linkage.
+$(BUILD)/script-test-interleave: tests/script/interleave.c tests/script/integration.h stages/script/script.h $(BUILD)/script-stage.o $(BUILD)/libcrust0.a
+	$(CC) $(CPPFLAGS) -Istages/script $(CFLAGS) $(STRICT) $(filter-out %.h,$^) $(LDFLAGS) -Wl,--wrap=__atomic_load_4,--wrap=__atomic_exchange_4,-Bstatic,-latomic,-Bdynamic -lm -o $@
 
-$(BUILD)/script-test-integration: tests/script/integration.c $(BUILD)/script-integrate.o $(SCRIPT_LIBS)
-	$(CC) $(CPPFLAGS) -Istages/script $(CFLAGS) $(STRICT) $(filter-out %.h,$^) $(LDFLAGS) -Wl,--wrap=script_publish,--wrap=crust_run_stage -lm -o $@
+$(BUILD)/script-test-integration: tests/script/integration.c tests/script/integration.h stages/script/script.h $(BUILD)/script-integrate.o $(SCRIPT_LIBS)
+	$(CC) $(CPPFLAGS) -Istages/script $(CFLAGS) $(STRICT) $(filter-out %.h,$^) $(LDFLAGS) -Wl,--wrap=crust_check_unit,--wrap=personality,--wrap=mprotect -lm -o $@
 
 .PHONY: script check-script check-script-proof
 script: $(SCRIPT_LIBS)
@@ -476,6 +478,9 @@ check-script: $(SCRIPT_TESTS) $(BUILD)/script-test-runner
 	$(BUILD)/script-host
 	@set -e; for test in $(SCRIPT_TESTS); do "$$test"; done
 	python3 tests/script_semantics.py $(BUILD)/script-test-runner
+
+$(BUILD)/script-test-trace: tests/script/trace.crs $(BUILD)/crust-c $(SCRIPT_LIBS) $(BUILD)/libcrust0_host.a
+	$(BUILD)/crust-c -o $@ api/crust0.crs api/crust0_host.crs stages/script/api.crs stages/script/model.crs $< $(addprefix --ldflag=,$(SCRIPT_LIBS) $(BUILD)/libcrust0_host.a -lm -ldl)
 
 check-script-proof: $(BUILD)/script-test-trace
 	python3 tools/check_script_proof.py --lean "$(LEAN)" --build "$(BUILD)"

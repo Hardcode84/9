@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record Sample {
+    id: u64;
+    value: f64;
+}
+fn integrate(p: *Sample, v: *f64, n: usize, dt: f64) -> unit {
+    var i: usize = 0usize;
+    while i < n {
+        p[i].value = p[i].value + v[i] * dt;
+        i = i + 1usize;
+    }
+}
+fn adjust(x: f32, y: f32) -> f32 {
+    if x == y || x != x {
+        trap;
+    }
+    if x < y {
+        return -(x + y) / (x - y);
+    }
+    return x * y;
+}
+fn scale(x: f64, y: f64) -> f64 {
+    if x <= y {
+        return -(x + y) / (x - y);
+    }
+    if x >= y {
+        return adjust(x as f32, y as f32) as f64;
+    }
+    return x * y;
+}
+fn extend(a: i8, b: i16, c: i32, d: i64) -> i64 {
+    if a < 0i8 || b > 1i16 || c <= 2i32 || d >= 3i64 {
+        return -d;
+    }
+    return (a as i64) + (b as i64) - (c as i64) * d;
+}
+fn narrow(a: *u8, b: *u16, c: *u32, d: u64) -> bool {
+    *a = d as u8;
+    *b = d as u16;
+    *c = d as u32;
+    if *a < 2u8 || *b > 7u16 || *c <= 19u32 || d >= 90u64 {
+        return false;
+    }
+    return!((~d ^ 1u64 | (d & 2u64)) as bool);
+}
+fn arithmetic(p: *u64, x: u64, y: u64) -> unit {
+    *(p + 1isize) = (x << 1u64) / (y >> 1u64) + x % y;
+}

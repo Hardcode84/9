@@ -13,23 +13,6 @@ PROOFS = Path("proofs/script")
 STAGE = Path("stages/script")
 
 
-def check_dispatch_tags():
-    declarations = (STAGE / "internal.h").read_text()
-    expected = {}
-    for kind in ("ScriptExit", "ScriptCopyKind"):
-        fields = re.search(r"typedef enum \{([^}]+)\} " + kind + ";", declarations)
-        if not fields:
-            raise SystemExit(f"Cannot read {kind} in internal.h")
-        for value, name in enumerate(fields[1].split(",")):
-            expected[name.strip().removeprefix("SCRIPT_")] = value
-    tags = {}
-    for path in STAGE.glob("*.crs"):
-        for name, value in re.findall(r"const SJ_(\w+): u32 = (\d+)u32;", path.read_text()):
-            tags[name] = int(value)
-    if tags != expected:
-        raise SystemExit("Crust and C script dispatcher tags differ")
-
-
 def check(lean, build, work, regenerate):
     def run(*args, **kwargs):
         return subprocess.run(
@@ -46,7 +29,6 @@ def check(lean, build, work, regenerate):
             work / f"{module}.olean",
             PROOFS / f"{module}.lean",
         )
-    check_dispatch_tags()
     with (work / "templates.crs").open("wb") as target:
         run("--run", PROOFS / "Generate.lean", stdout=target)
     generated = (work / "templates.crs").read_bytes()
@@ -56,7 +38,12 @@ def check(lean, build, work, regenerate):
     if generated != (STAGE / "templates.crs").read_bytes():
         raise SystemExit("Run tools/check_script_proof.py with --regenerate")
     for path in STAGE.glob("*.crs"):
-        if path.name != "templates.crs" and "script_append" in path.read_text():
+        if path.name == "templates.crs":
+            continue
+        source = path.read_text()
+        if path.name == "builder.crs":
+            source = re.sub(r"^fn script_append\(", "", source, count=1, flags=re.MULTILINE)
+        if re.search(r"\bscript_append\b", source):
             raise SystemExit(f"Raw byte emission outside the generated templates in {path}")
     capture = work / "blocks.txt"
     with capture.open("wb") as target:

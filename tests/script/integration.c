@@ -1,16 +1,20 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #define _POSIX_C_SOURCE 200809L
 #include "integration.h"
-#include "internal.h"
+#include "crust0.h"
+#include <sys/mman.h>
+#include <sys/personality.h>
 #include <time.h>
 
 void integrate(double *p, double *v, size_t count, double dt);
-bool __real_script_publish(CrustScriptModule *, const unsigned char *, size_t);
-bool __wrap_script_publish(CrustScriptModule *, const unsigned char *, size_t);
-bool __real_crust_run_stage(CrustContext *, void (*)(CrustContext *, void *), void *);
-bool __wrap_crust_run_stage(CrustContext *, void (*)(CrustContext *, void *), void *);
+bool __real_crust_check_unit(CrustContext *, CrustUnit *);
+bool __wrap_crust_check_unit(CrustContext *, CrustUnit *);
+int __real_personality(unsigned long);
+int __wrap_personality(unsigned long);
+int __real_mprotect(void *, size_t, int);
+int __wrap_mprotect(void *, size_t, int);
 
-static uint64_t emit_ns, publish_ns;
+static uint64_t emit_ns, publish_ns, emission_start, publication_start;
 
 static uint64_t now(void)
 {
@@ -19,20 +23,25 @@ static uint64_t now(void)
     return (uint64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
 
-bool __wrap_script_publish(CrustScriptModule *m, const unsigned char *code, size_t n)
+bool __wrap_crust_check_unit(CrustContext *ctx, CrustUnit *unit)
 {
-    uint64_t start = now();
-    bool ok = __real_script_publish(m, code, n);
-    publish_ns += now() - start;
+    bool ok = __real_crust_check_unit(ctx, unit);
+    emission_start = now();
     return ok;
 }
 
-bool __wrap_crust_run_stage(CrustContext *ctx, void (*callback)(CrustContext *, void *), void *user)
+int __wrap_personality(unsigned long flags)
 {
-    uint64_t start = now();
-    bool ok = __real_crust_run_stage(ctx, callback, user);
-    emit_ns += now() - start;
-    return ok;
+    publication_start = now();
+    emit_ns += publication_start - emission_start;
+    return __real_personality(flags);
+}
+
+int __wrap_mprotect(void *base, size_t size, int prot)
+{
+    int result = __real_mprotect(base, size, prot);
+    publish_ns += now() - publication_start;
+    return result;
 }
 
 static void measure(CrustScriptModule *m)

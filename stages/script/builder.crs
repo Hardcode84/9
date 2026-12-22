@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// The first diagnostic prevents publication. Allocation helpers retain their own diagnostics.
+fn script_reject(p: *ScriptBuilder, offset: usize, reason: *u8) -> unit {
+    if p -> ctx -> error_count == 0usize {
+        crust_set_error(p -> ctx, null(*CrustSource), offset, reason);
+    }
+}
+
+fn sj_persist(p: *ScriptBuilder, count: usize, size: usize) -> *u8 {
+    if count > (~0usize) / size {
+        script_reject(p, 0usize, "module data too large");
+        return null(*u8);
+    }
+    var data: *u8 = crust_arena_alloc(&p -> module -> storage, count * size, 8usize);
+    if data == null(*u8) {
+        script_reject(p, 0usize, "module allocation failed");
+        return data;
+    }
+    return sj_clear(data, 0i32, count * size);
+}
+
+fn script_append(p: *ScriptBuilder, data: *u8, count: usize) -> unit {
+    if p -> ctx -> error_count != 0usize {
+        return;
+    }
+    if count > 0xffffffffusize - p -> used {
+        script_reject(p, 0usize, "native code too large");
+        return;
+    }
+    if p -> used + count > p -> capacity {
+        var cap: usize = p -> capacity * 2usize;
+        if cap == 0usize {
+            cap = 4096usize;
+        }
+        if cap < p -> used + count {
+            cap = p -> used + count;
+        }
+        p -> bytes = crust_try_grow_array(
+            p -> ctx,
+            p -> bytes,
+            p -> used,
+            cap,
+            1usize,
+            1usize
+        );
+        if p -> bytes == null(*u8) {
+            return;
+        }
+        p -> capacity = cap;
+    }
+    sj_move(&p -> bytes[p -> used], data, count);
+    p -> used = p -> used + count;
+}
+
+fn script_displacement(p: *ScriptBuilder, index: usize) -> u32 {
+    if index > 0x7fffffffusize / 8usize {
+        script_reject(p, 0usize, "temporary storage too large");
+        return 0u32;
+    }
+    if index >= p -> module -> slots {
+        p -> module -> slots = index + 1usize;
+    }
+    return (index * 8usize) as u32;
+}
+
+fn script_label(p: *ScriptBuilder, key: *CrustStmt) -> *ScriptBlock {
+    if p -> ctx -> error_count != 0usize {
+        return null(*ScriptBlock);
+    }
+    if key != null(*CrustStmt) {
+        var found: *u8 = crust_map_get(&p -> labels, key as usize);
+        if found != null(*u8) {
+            return found as *ScriptBlock;
+        }
+    }
+    var block: *u8 = sj_persist(p, 1usize, sizeof(ScriptBlock));
+    if block != null(*u8) && key != null(*CrustStmt) && !crust_try_map_set(
+        p -> ctx,
+        &p -> labels,
+        key as usize,
+        block
+    ) {
+        return null(*ScriptBlock);
+    }
+    return block as *ScriptBlock;
+}
+
+fn script_enter(p: *ScriptBuilder, block: *ScriptBlock) -> unit {
+    if block == null(*ScriptBlock) {
+        block = script_label(p, null(*CrustStmt));
+        if block == null(*ScriptBlock) {
+            return;
+        }
+    }
+    if p -> block == null(*ScriptBlock) {
+        p -> function -> entry = block;
+    } else {
+        p -> block -> next = block;
+    }
+    p -> block = block;
+    block -> code = p -> used;
+}
+
+fn sj_signature(p: *ScriptBuilder, t: *CrustType) -> usize {
+    var i: usize = 0usize;
+    while i < p -> signatures {
+        var equal: bool = uninit;
+        if !crust_try_type_equal(p -> ctx, p -> types[i], t, &equal) {
+            return 0usize;
+        }
+        if equal {
+            return i + 1usize;
+        }
+        i = i + 1usize;
+    }
+    return 0usize;
+}
+
+fn script_exit(
+    p: *ScriptBuilder,
+    kind: u32,
+    target: *ScriptBlock,
+    slot: usize,
+    offset: usize,
+    expr: *CrustExpr
+) -> unit {
+    if p -> ctx -> error_count != 0usize {
+        return;
+    }
+    var b: *ScriptBlock = p -> block;
+    b -> exit = kind;
+    b -> target = target;
+    b -> slot = slot;
+    b -> offset = offset;
+    script_displacement(p, slot);
+    if kind == SJ_CALL {
+        b -> signature = sj_signature(p, expr -> left -> type);
+        script_displacement(p, slot + expr -> arg_count);
+    } else if expr != null(*CrustExpr) {
+        b -> from = expr -> left -> type -> kind;
+        b -> to = expr -> type -> kind;
+        b -> op = expr -> op;
+    }
+}
+
+fn script_copy(p: *ScriptBuilder, op: u32, total: u64, pos: u64, part: *CrustType) -> unit {
+    if p -> ctx -> error_count != 0usize {
+        return;
+    }
+    var b: *ScriptBlock = p -> block;
+    if total > (p -> module -> size as u64) {
+        script_reject(p, b -> offset, "aggregate exceeds arena");
+        return;
+    }
+    var end: usize = b -> slot + ((total + 7u64) / 8u64) as usize;
+    if op == SJ_PACK {
+        end = end + sj_slots(part);
+    }
+    if op == SJ_STORE || op == SJ_ELEMENT {
+        end = end + 1usize;
+    }
+    script_displacement(p, end - 1usize);
+    b -> copy = sj_persist(p, 1usize, sizeof(ScriptCopy)) as *ScriptCopy;
+    if b -> copy != null(*ScriptCopy) {
+        *b -> copy = make ScriptCopy {
+            size: total as usize,
+            width: part -> size as usize,
+            pos: pos as usize,
+            op: op,
+            kind: part -> kind
+        };
+    }
+}
+
+fn sj_associate(p: *ScriptBuilder, symbol: *CrustSymbol, value: usize) -> bool {
+    var ptr: *usize = crust_try_alloc(p -> ctx, sizeof(usize), alignof(usize)) as *usize;
+    if ptr == null(*usize) {
+        return false;
+    }
+    * ptr = value;
+    return crust_try_map_set(p -> ctx, &p -> symbols, symbol as usize, ptr as *u8);
+}
+
+fn script_local(p: *ScriptBuilder, symbol: *CrustSymbol) -> unit {
+    var n: usize = symbol -> type -> size as usize;
+    var mask: usize = (symbol -> type -> align as usize) - 1usize;
+    var off: usize = (p -> function -> bytes + mask) & ~mask;
+    if off > p -> module -> size || n > p -> module -> size - off {
+        script_reject(p, symbol -> loc.offset, "local storage exceeds arena size");
+        return;
+    }
+    if sj_associate(p, symbol, off) {
+        p -> function -> bytes = off + n;
+    }
+}
+
+fn script_offset(p: *ScriptBuilder, symbol: *CrustSymbol) -> usize {
+    if p -> ctx -> error_count != 0usize {
+        return 0usize;
+    }
+    return *(crust_map_get(&p -> symbols, symbol as usize) as *usize);
+}

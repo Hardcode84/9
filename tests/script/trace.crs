@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn putchar(ch: i32) -> i32 = "putchar";
+extern fn flush(stream: *u8) -> i32 = "fflush";
+
+fn decimal(value: usize) -> bool {
+    var divisor: usize = 1usize;
+    while value / divisor >= 10usize {
+        divisor = divisor * 10usize;
+    }
+    while divisor != 0usize {
+        if putchar(48i32 + ((value / divisor) % 10usize) as i32) < 0i32 {
+            return false;
+        }
+        divisor = divisor / 10usize;
+    }
+    return true;
+}
+
+fn emit(m: *ScriptModule, start: usize, end: usize) -> bool {
+    if start >= end || end > m -> code_size || !decimal(m -> slots) {
+        return false;
+    }
+    while start < end {
+        if putchar(32i32) < 0i32 || !decimal(m -> code[start] as usize) {
+            return false;
+        }
+        start = start + 1usize;
+    }
+    return putchar(10i32) >= 0i32;
+}
+
+fn capture(m: *ScriptModule) -> bool {
+    var i: usize = 0usize;
+    while i < m -> count {
+        var block: *ScriptBlock = m -> functions[i].entry;
+        var end: usize = m -> code_size;
+        i = i + 1usize;
+        if i < m -> count {
+            end = m -> functions[i].entry -> code;
+        }
+        while block != null(*ScriptBlock) {
+            var limit: usize = end;
+            if block -> next != null(*ScriptBlock) {
+                limit = block -> next -> code;
+            }
+            if !emit(m, block -> code, limit) {
+                return false;
+            }
+            block = block -> next;
+        }
+    }
+    return flush(null(*u8)) == 0i32;
+}
+
+fn main(argc: i32, argv: **u8) -> i32 {
+    var source: *u8 = uninit;
+    var n: usize = uninit;
+    if crust0_host_read_file("tests/script/trace_guest.crs", &source, &n) != 0i32 {
+        return 1i32;
+    }
+    var error: CrustScriptError = uninit;
+    var m: *u8 = crust_script_compile(source, n, 4096usize, null(*u8), &error);
+    crust0_host_free(source);
+    if m == null(*u8) {
+        var len: usize = 0usize;
+        while error.message[len] != 0u8 {
+            len = len + 1usize;
+        }
+        if crust0_host_write_stream(2u32, &error.message[0usize], len) != 0i32 {
+            return 2i32;
+        }
+        return 3i32;
+    }
+    var ok: bool = capture(m as *ScriptModule);
+    if !crust_script_release(m) || !ok {
+        return 4i32;
+    }
+    return 0i32;
+}

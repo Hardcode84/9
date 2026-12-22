@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record ScriptCopy {
+    size: usize;
+    width: usize;
+    pos: usize;
+    op: u32;
+    kind: u32;
+}
+
+record ScriptBlock {
+    copy: *ScriptCopy;
+    next: *ScriptBlock;
+    target: *ScriptBlock;
+    signature: usize;
+    code: usize;
+    offset: usize;
+    slot: usize;
+    exit: u32;
+    op: u32;
+    from: u32;
+    to: u32;
+}
+
+record ScriptParam {
+    offset: usize;
+    kind: u32;
+}
+
+record ScriptFunction {
+    entry: *ScriptBlock;
+    params: *ScriptParam;
+    name: *u8;
+    count: usize;
+    signature: usize;
+    bytes: usize;
+    offset: usize;
+    result: u32;
+}
+
+record ScriptModule {
+    storage: CrustArena;
+    functions: *ScriptFunction;
+    code: *u8;
+    initial: *u8;
+    code_size: usize;
+    count: usize;
+    imports: usize;
+    slots: usize;
+    size: usize;
+    writable: usize;
+    refs: usize;
+}
+
+record ScriptBuilder {
+    ctx: *CrustContext;
+    module: *ScriptModule;
+    function: *ScriptFunction;
+    block: *ScriptBlock;
+    types: **CrustType;
+    signatures: usize;
+    initial: *u8;
+    space: usize;
+    symbols: CrustMap;
+    labels: CrustMap;
+    bytes: *u8;
+    used: usize;
+    capacity: usize;
+}
+
+record ScriptFrame {
+    block: *ScriptBlock;
+    base: usize;
+}
+
+record ScriptView {
+    data: *u8;
+    module: *ScriptModule;
+}
+
+record ScriptInstance {
+    view: ScriptView;
+    frames: *ScriptFrame;
+    slots: *u64;
+    bindings: *CrustScriptBinding;
+    depth: usize;
+    capacity: usize;
+    limit: usize;
+    interrupt: u32;
+    busy: u32;
+    state: u32;
+}

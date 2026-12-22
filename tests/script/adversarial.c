@@ -61,6 +61,9 @@ static void inputs(void)
     const char suffix[] = "1u8; }";
     char deep[sizeof(prefix) - 1 + 300 + sizeof(suffix) - 1];
     const char nul[] = "fn get() -> i32 { return 1i32; }\0fn more() -> unit {}";
+    const char *large[] = {"const text: *u8 = \"123456789\"; fn f() -> *u8 { return text; }",
+                           "fn f() -> unit { var big: [u8; 17] = uninit; }",
+                           "fn f(p: *[u64; 3]) -> unit { *p = *p; }"};
     const char *bad[] = {"return 1i32;",
                          "fn foo() -> unit {",
                          "fn foo() -> unit {} fn foo() -> unit {}",
@@ -73,6 +76,10 @@ static void inputs(void)
     size_t i;
     for (i = 0; i < sizeof(bad) / sizeof(*bad); ++i)
         rejected(bad[i], strlen(bad[i]), ARENA);
+    for (i = 0; i < sizeof(large) / sizeof(*large); ++i) {
+        rejected(large[i], strlen(large[i]), 16);
+        CHECK(crust_script_release(compile(large[i])));
+    }
     memcpy(deep, prefix, sizeof(prefix) - 1);
     memset(deep + sizeof(prefix) - 1, '~', 300);
     memcpy(deep + sizeof(prefix) - 1 + 300, suffix, sizeof(suffix) - 1);

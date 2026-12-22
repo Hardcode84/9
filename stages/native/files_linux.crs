@@ -25,3 +25,5 @@ const LINUX_STDOUT_FILENO: i32 = 1i32;
 // Exit status of a child that fails before it starts a tool.
 const TOOL_REDIRECT_FAILED: i32 = 126i32;
 const TOOL_EXEC_FAILED: i32 = 127i32;
+
+const LINUX_ASSEMBLER_GUARD: *u8 = "#ifdef __ASSEMBLER__\n";

@@ -20,6 +20,10 @@ make check-asm
 The [cache tutorial](../../examples/cached-backend/README.md) also shows how to
 interpret the assembly stage directly for a first native library.
 
+The Linux stage emits one local function for the
+[native syscall intrinsic](../../docs/crust0-spec.md#linux-x86-64-native-syscall).
+Use the standard assembler and linker commands above.
+
 ## Interface
 
 The [C header](../../include/crust0_x64.h) defines the public layout and function

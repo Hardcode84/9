@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 stage_source(stage, "../ascii.crs");
+stage_source(stage, "../native/intrinsics.crs");
+stage_source(stage, stage_provider(stage -> root, "../native/syscall_", ".crs"));
 stage_api(stage, "crust0.crs");
 stage_api(stage, "crust0_host.crs");
 stage_source(stage, stage_provider(stage -> root, "target_", ".crs"));

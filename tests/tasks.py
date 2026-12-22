@@ -44,6 +44,13 @@ CASES = [
         "pointer argument",
     ),
 ]
+if not WINDOWS:
+    CASES.append(
+        (
+            "fn bad()->isize{return syscall6(39usize,0usize,0usize,0usize,0usize,0usize,0usize);}",
+            "foreign calls require an explicit foreign contract",
+        )
+    )
 for field, message in [
     ("*u8", "persistent pointers"),
     ("read usize", "closed ownership"),
@@ -89,9 +96,7 @@ def thread_checks(root, work, compiler):
         name = "compare_exchange_strong" if op == "compare_exchange" else op
         rename.extend(["--redefine-sym", f"__atomic_{op}_8=__tsan_atomic64_{name}"])
     command(["objcopy", *rename, raw, obj])
-    command(
-        [compiler, "-no-pie", "-fsanitize=thread", obj, "lib/tasks/linux.s", "-pthread", "-o", exe]
-    )
+    command([compiler, "-no-pie", "-fsanitize=thread", obj, "-pthread", "-o", exe])
     os.environ["TSAN_OPTIONS"] = "halt_on_error=1"
     command([exe])
     print("ThreadSanitizer task checks passed")

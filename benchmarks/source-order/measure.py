@@ -40,6 +40,8 @@ LIBRARY_SOURCES = [
         "stages/ascii.crs",
         "stages/c/base.crs",
         "stages/c/types.crs",
+        "stages/native/intrinsics.crs",
+        "stages/native/syscall_linux.crs",
         "stages/c/emit.crs",
         "stages/c/driver_model.crs",
         "stages/native/files_linux.crs",

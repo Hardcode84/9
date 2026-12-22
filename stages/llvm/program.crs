@@ -55,6 +55,13 @@ fn ll_name_valid(stage: *LlStage, declaration: *CrustDecl) -> bool {
         ll_error(stage, "LLVM declaration has no native link name");
         return false;
     }
+    if c_equal(name, NATIVE_SYSCALL6) {
+        var problem: *u8 = native_syscall6_error(declaration, NATIVE_LINUX_X64);
+        if problem != null(*u8) {
+            ll_error(stage, problem);
+            return false;
+        }
+    }
     if name[0usize] == 0u8 && declaration -> kind == CRUST_D_EXTERN {
         ll_error(stage, "private LLVM linkage requires a definition");
         return false;
@@ -373,6 +380,10 @@ fn ll_emit_constant(stage: *LlStage, binding: *LlBinding) -> unit {
 fn ll_emit_binding(stage: *LlStage, binding: *LlBinding) -> unit {
     if binding -> definition == null(*CrustDecl) && binding -> declaration -> link_name[0usize] == 0u8 {
         ll_error(stage, "private LLVM linkage requires a definition in this output");
+        return;
+    }
+    if c_equal(binding -> declaration -> link_name, NATIVE_SYSCALL6) {
+        ll_syscall6(stage, binding);
         return;
     }
     ll_rename(stage, binding);

@@ -270,3 +270,8 @@ fn c_driver_relative(driver: *CDriver, count: usize) -> unit {
         index = index + 1usize;
     }
 }
+
+fn c_target_prelude(stage: *CStage) -> unit {}
+fn c_target_adapter(driver: *CDriver, source: *u8, adapter: **u8) -> bool {
+    return true;
+}

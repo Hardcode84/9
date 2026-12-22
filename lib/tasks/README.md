@@ -47,8 +47,10 @@ or transfer it to a worker. Library builds and executables with a different
 entry point omit this startup code.
 
 The scheduler uses Crust, the system thread library, and `libatomic`.
-Linux uses pthreads and an [x86-64 futex adapter](linux.s). Windows uses
-the UCRT and address waits. The example uses the standard Crust C backend.
+The [Linux provider](linux.crs) uses pthreads and the
+[native syscall intrinsic](../../docs/crust0-spec.md#linux-x86-64-native-syscall)
+for futex waits and wakes. Windows uses the UCRT and address waits.
+The example uses the standard Crust C backend.
 
 ## Submit work
 

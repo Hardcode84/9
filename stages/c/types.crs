@@ -648,6 +648,21 @@ fn c_link_name_valid(stage: *CStage, declaration: *CrustDecl) -> bool {
         );
         return false;
     }
+    if c_equal(name, NATIVE_SYSCALL6) {
+        var problem: *u8 = native_syscall6_error(
+            declaration,
+            NATIVE_LINUX_X64 && stage -> status.context -> builtins[CRUST_T_USIZE as usize].size == 8u64
+        );
+        if problem != null(*u8) {
+            c_error(
+                &stage -> status,
+                declaration -> loc.source,
+                declaration -> loc.offset,
+                problem
+            );
+            return false;
+        }
+    }
     if *name == 0u8 && (*declaration).kind == CRUST_D_EXTERN {
         c_error(
             &(*stage).status,

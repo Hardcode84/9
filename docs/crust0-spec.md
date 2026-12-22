@@ -626,6 +626,35 @@ provider lifetime and binding rules.
 Variable arguments and aggregate calls need an ordinary
 native bridge or another frontend's ABI adapter.
 
+### Linux x86-64 native syscall
+
+The C, ASM, and LLVM stages reserve the link name
+`crust_linux_x64_syscall6` for a native intrinsic. Use this declaration
+in a trusted Linux x86-64 provider.
+
+```crs
+extern fn syscall6(
+    number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize
+) -> isize = "crust_linux_x64_syscall6";
+```
+
+Pass the Linux x86-64 syscall number and six machine words. Set unused
+words to zero. The result is the raw kernel return value. A kernel error
+returns a negative error number. The adapter leaves libc `errno` unchanged.
+Use only operations that return to the caller with the same stack and
+native calling convention. The caller must supply valid addresses and
+keep each buffer live for the full duration of kernel access.
+
+The native stages check this declaration during backend preparation.
+They reject definitions with this link name, other signatures, and
+other targets. Declarations with this link name in one output share a
+local function. Its address can differ between outputs. The seed evaluator
+uses ordinary foreign symbol lookup. Use a native stage to run this code.
+The [task provider](../lib/tasks/linux.crs) uses the intrinsic for futex
+wait and wake operations.
+
+### Native link identities
+
 The driver assigns a native link identity to each defined function and static
 data object that crosses a compilation boundary. This mapping is public compiler
 data. References to the same declaration use the same identity. Distinct live

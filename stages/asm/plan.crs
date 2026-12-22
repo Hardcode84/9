@@ -221,6 +221,12 @@ fn x64_link_name(
     if text == null(*u8) {
         return x64_error(ctx, &(*declaration).loc, "backend declaration has no link name");
     }
+    if x64_strcmp(text, NATIVE_SYSCALL6) == 0i32 {
+        var problem: *u8 = native_syscall6_error(declaration, NATIVE_LINUX_X64);
+        if problem != null(*u8) {
+            return x64_error(ctx, &declaration -> loc, problem);
+        }
+    }
     if *text == 0u8 {
         if !definition || (*declaration).kind == CRUST_D_EXTERN {
             return x64_error(

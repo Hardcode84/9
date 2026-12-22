@@ -4,3 +4,15 @@ const LLVM_TRIPLE: *u8 = "x86_64-unknown-linux-gnu";
 const LLVM_LAYOUT: *u8 = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
 const LLVM_CLANG: *u8 = "/bin/clang";
 const LLVM_EXTEND_SMALL: bool = true;
+
+fn ll_syscall6(stage: *LlStage, binding: *LlBinding) -> unit {
+    var out: *CBuffer = &stage -> memory.body;
+    c_buffer_text(out, "define internal i64 ");
+    c_buffer_text(out, binding -> name);
+    c_buffer_text(out, "(i64 %n, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f) {\n");
+    c_buffer_text(
+        out,
+        "  %result = call i64 asm sideeffect \"syscall\", \"={rax},0,{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory},~{dirflag},~{fpsr},~{flags}\"(i64 %n, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f)\n"
+    );
+    c_buffer_text(out, "  ret i64 %result\n}\n");
+}

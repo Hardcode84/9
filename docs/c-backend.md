@@ -85,6 +85,24 @@ their length. Failure to obtain random bytes fails the output operation.
 The driver checks process status and file operations and
 removes temporary files.
 
+For the [Linux x86-64 syscall intrinsic](crust0-spec.md#linux-x86-64-native-syscall),
+the driver and the Linux package compiler supply a local assembly adapter
+to GNU assembler. Both the object and the executable include the adapter.
+The generated C file has two views. The C compiler reads the C view
+with the standard backend flags. The assembler preprocessor reads the
+adapter view.
+
+When you compile `--emit` output yourself, check the first line. If it is
+`#ifdef __ASSEMBLER__`, use these commands for the C file and symbol map.
+
+```sh
+gcc -E -P -x assembler-with-cpp build/program.c -o build/adapter.s
+gcc -std=c99 -pedantic-errors -O2 -Xassembler build/adapter.s -c build/program.c -o build/program.raw.o
+objcopy @build/program.symbols build/program.raw.o build/program.o
+```
+
+For other C files, omit the preprocessing step and the `-Xassembler` pair.
+
 The driver maps the temporary C source path to `crust.c` with the GCC
 option `-ffile-prefix-map`. This keeps the random name out of the ELF
 file symbol and debug information. For repeated builds, use the same

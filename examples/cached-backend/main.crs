@@ -38,7 +38,7 @@ var state: BuildState = make BuildState {
     first: null(fn(*CrustRun, *u8) -> i32),
     output: host_path(run, "../../build/cached-hello")
 };
-var sources: [*u8; 36] = make [*u8; 36] {
+var sources: [*u8; 38] = make [*u8; 38] {
     "../../api/crust0.crs",
     "../../api/crust0_host.crs",
     "../../api/crust0_eval.crs",
@@ -51,6 +51,8 @@ var sources: [*u8; 36] = make [*u8; 36] {
     "../../stages/asm/plan.crs",
     "../../stages/asm/emit.crs",
     "../../stages/asm/program.crs",
+    "../../stages/native/intrinsics.crs",
+    "../../stages/native/syscall_linux.crs",
     "../../stages/c/model.crs",
     "../../stages/c/base.crs",
     "../../stages/c/types.crs",
@@ -88,7 +90,7 @@ var sources: [*u8; 36] = make [*u8; 36] {
         capacity: 0usize
     };
     var index: usize = 0usize;
-    while index < 36usize {
+    while index < 38usize {
         var path: *u8 = host_path(run, sources[index]);
         if path == null(*u8) || !cache_input(ctx, &inputs, path) {
             return 1i32;
@@ -109,8 +111,8 @@ var sources: [*u8; 36] = make [*u8; 36] {
         return 1i32;
     }
     var producer: BackendBuild = make BackendBuild {
-        source_count: 26usize,
-        seed_count: 12usize
+        source_count: 28usize,
+        seed_count: 14usize
     };
     var request: CacheBuild = make CacheBuild {
         inputs: inputs.items,

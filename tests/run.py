@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from host import WINDOWS, disable_core_dumps, limit_stack, run, status_matches
+from syscall import check_syscall
 
 ROOT = Path(__file__).resolve().parents[1]
 TYPES = {f"{sign}{bits}": (bits, sign == "i") for bits in (8, 16, 32, 64) for sign in "iu"}
@@ -453,6 +454,12 @@ def main():
         )
         return output
 
+    def syscall_binaries(source):
+        yield [executable("syscall", inputs=[source])]
+        if args.backend == "c":
+            yield [build / "crust", "stages/build/run.crs", "tests/syscall-package.crs"]
+
+    check_syscall(command, [compiler, "--prepare"], work, syscall_binaries)
     native = work / "native.o"
     command([*cc, *STRICT, "-O2", "-c", "tests/native.c", "-o", native])
     command([executable("runtime", inputs=["tests/runtime.crs"], libraries=[native])])
@@ -655,6 +662,8 @@ fn main(argc:i32,argv:**u8)->i32 {
             "stages/c/model.crs",
             "stages/ascii.crs",
             "stages/c/base.crs",
+            "stages/native/intrinsics.crs",
+            "stages/native/syscall_windows.crs" if WINDOWS else "stages/native/syscall_linux.crs",
             "stages/c/types.crs",
             "tests/c_types.crs",
             "tests/c_stage.crs",

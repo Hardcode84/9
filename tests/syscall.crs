@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn raw(
+    number: usize,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+    f: usize
+) -> isize = "crust_linux_x64_syscall6";
+extern fn alias(
+    number: usize,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+    f: usize
+) -> isize = "crust_linux_x64_syscall6";
+extern fn last_error() -> *i32 = "__errno_location";
+
+fn main(argc: i32, argv: **u8) -> i32 {
+    if argc != 2i32 || raw != alias {
+        return 1i32;
+    }
+    var call: fn(usize, usize, usize, usize, usize, usize, usize) -> isize = raw;
+    var err: *i32 = last_error();
+    *err = 73i32;
+    if call(3usize, ~0usize, 0usize, 0usize, 0usize, 0usize, 0usize) != -9isize || *err != 73i32 {
+        return 2i32;
+    }
+    var fd: isize = raw(
+        2usize,
+        argv[1usize] as usize,
+        0usize,
+        0usize,
+        0usize,
+        0usize,
+        0usize
+    );
+    if fd < 0isize {
+        return 3i32;
+    }
+    // A file mapping uses the flags, descriptor, and page offset in the last three registers.
+    var address: isize = alias(
+        9usize,
+        0usize,
+        4096usize,
+        1usize,
+        2usize,
+        fd as usize,
+        4096usize
+    );
+    if raw(3usize, fd as usize, 0usize, 0usize, 0usize, 0usize, 0usize) != 0isize || address < 0isize {
+        return 4i32;
+    }
+    var byte: u8 = *(address as usize as *u8);
+    if raw(11usize, address as usize, 4096usize, 0usize, 0usize, 0usize, 0usize) != 0isize || byte != 93u8 {
+        return 5i32;
+    }
+    return 0i32;
+}

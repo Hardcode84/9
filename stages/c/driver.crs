@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 fn c_driver_object(driver: *CDriver, source: *u8, output: *u8, mode: u32) -> bool {
+    var adapter: *u8 = null(*u8);
+    if !c_target_adapter(driver, source, &adapter) {
+        return false;
+    }
     var arguments: **u8 = (*driver).command;
     arguments[0usize] = "gcc";
     arguments[1usize] = "-std=c99";
@@ -10,6 +14,11 @@ fn c_driver_object(driver: *CDriver, source: *u8, output: *u8, mode: u32) -> boo
     arguments[5usize] = "-fstack-clash-protection";
     arguments[6usize] = "-Wno-overlength-strings";
     var count: usize = 7usize;
+    if adapter != null(*u8) {
+        arguments[count] = "-Xassembler";
+        arguments[count + 1usize] = adapter;
+        count = count + 2usize;
+    }
     var index: usize = 0usize;
     while index < (*(*driver).options).cflag_count {
         arguments[count] = (*(*driver).options).cflags[index];
@@ -251,12 +260,12 @@ fn c_driver_finish(
         if (*driver -> options).ldflag_count > capacity {
             capacity = (*driver -> options).ldflag_count;
         }
-        if capacity > 9223372036854775807usize / sizeof(*u8) - 16usize {
+        if capacity > 9223372036854775807usize / sizeof(*u8) - 18usize {
             success = c_driver_error(driver, "backend argument array size overflow");
         } else {
             driver -> command = c_alloc(
                 &driver -> stage -> status,
-                (capacity + 16usize) * sizeof(*u8),
+                (capacity + 18usize) * sizeof(*u8),
                 alignof(*u8)
             ) as **u8;
             success = !driver -> stage -> status.failed;

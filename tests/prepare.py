@@ -141,7 +141,7 @@ def compile_package(build, manifest, output, cflags, ldflags, cc="gcc"):
         return
     source, symbols = output.with_suffix(".c"), output.with_suffix(".symbols")
     obj, renamed = output.with_suffix(".input.o"), output.with_suffix(".o")
-    commands = [
+    subprocess.run(
         [
             build / "crust",
             ROOT / "stages/build/emit.crs",
@@ -149,7 +149,21 @@ def compile_package(build, manifest, output, cflags, ldflags, cc="gcc"):
             source,
             symbols,
         ],
-        [cc, "-std=c99", "-pedantic-errors", *cflags, "-c", source, "-o", obj],
+        cwd=ROOT,
+        check=True,
+    )
+    adapter_flags = []
+    with source.open("rb") as generated:
+        if generated.readline() == b"#ifdef __ASSEMBLER__\n":
+            adapter = source.with_suffix(".s")
+            subprocess.run(
+                [cc, "-E", "-P", "-x", "assembler-with-cpp", source, "-o", adapter],
+                cwd=ROOT,
+                check=True,
+            )
+            adapter_flags = ["-Xassembler", adapter]
+    commands = [
+        [cc, "-std=c99", "-pedantic-errors", *cflags, *adapter_flags, "-c", source, "-o", obj],
         ["objcopy", f"@{symbols}", obj, renamed],
         [cc, renamed, *ldflags, "-o", output],
     ]

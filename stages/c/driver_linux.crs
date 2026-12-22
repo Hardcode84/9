@@ -435,3 +435,52 @@ fn c_driver_distinct_outputs(driver: *CDriver) -> bool {
 fn c_driver_read_error(driver: *CDriver, path: *u8) -> bool {
     return c_driver_io_error(driver, "cannot read input", path, *c_driver_errno());
 }
+
+fn c_syscall_binding(stage: *CStage) -> *CBinding {
+    var binding: *CBinding = c_map_get(&stage -> native_names, c_hash(NATIVE_SYSCALL6)) as *CBinding;
+    while binding != null(*CBinding) && !c_equal(binding -> source -> link_name, NATIVE_SYSCALL6) {
+        binding = binding -> hash_next;
+    }
+    return binding;
+}
+
+fn c_syscall_adapter(out: *CBuffer, identity: usize) -> unit {
+    c_buffer_text(out, ".text\n.local r_g");
+    c_buffer_number(out, identity as u64);
+    c_buffer_text(out, "\n.type r_g");
+    c_buffer_number(out, identity as u64);
+    c_buffer_text(out, ", @function\nr_g");
+    c_buffer_number(out, identity as u64);
+    c_buffer_text(out, ":\n");
+    c_buffer_text(out, LINUX_X64_SYSCALL6_BODY);
+    c_buffer_text(out, ".size r_g");
+    c_buffer_number(out, identity as u64);
+    c_buffer_text(out, ", .-r_g");
+    c_buffer_number(out, identity as u64);
+    c_buffer_text(out, "\n");
+}
+
+fn c_target_prelude(stage: *CStage) -> unit {
+    var binding: *CBinding = c_syscall_binding(stage);
+    if binding != null(*CBinding) {
+        c_text(stage, LINUX_ASSEMBLER_GUARD);
+        c_syscall_adapter(&stage -> header, binding -> identity);
+        c_text(stage, "#else\n");
+        c_buffer_text(&stage -> body, "#endif\n");
+    }
+}
+
+fn c_target_adapter(driver: *CDriver, source: *u8, adapter: **u8) -> bool {
+    var binding: *CBinding = c_syscall_binding(driver -> stage);
+    if binding == null(*CBinding) {
+        return true;
+    }
+    var out: CBuffer = uninit;
+    c_driver_buffer(&driver -> stage -> status, &out);
+    c_syscall_adapter(&out, binding -> identity);
+    if driver -> stage -> status.failed {
+        return false;
+    }
+    * adapter = c_driver_temporary(driver, source, c_driver_private_mode());
+    return *adapter != null(*u8) && c_driver_write(driver, *adapter, &out);
+}

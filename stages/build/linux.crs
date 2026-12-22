@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn stage_gcc(context: *CrustContext, source: *u8, output: *u8, preprocess: bool) -> bool {
+fn stage_gcc(context: *CrustContext, source: *u8, output: *u8, adapter: *u8) -> bool {
     var arguments: [*u8; 17] = make [*u8; 17] {
         "/usr/bin/gcc",
         "-std=c99",
@@ -20,10 +20,9 @@ fn stage_gcc(context: *CrustContext, source: *u8, output: *u8, preprocess: bool)
         null(*u8),
         null(*u8)
     };
-    if preprocess {
-        arguments[13usize] = "-E";
-        arguments[14usize] = "-P";
-        arguments[15usize] = "-dD";
+    if adapter != null(*u8) {
+        arguments[14usize] = "-Xassembler";
+        arguments[15usize] = adapter;
     }
     return cache_tool(context, &arguments[0usize], null(*u8));
 }
@@ -112,6 +111,45 @@ fn stage_platform_sources(stage: *StagePackage) -> bool {
     return stage_source(stage, "../native/files_linux.crs");
 }
 
+extern fn stage_fread(data: *u8, size: usize, count: usize, file: *u8) -> usize = "fread";
+extern fn stage_ferror(file: *u8) -> i32 = "ferror";
+
 fn stage_c_object(request: *StageObject) -> bool {
-    return stage_gcc(request -> context, request -> source, request -> output, false);
+    var context: *CrustContext = request -> context;
+    var file: *u8 = native_fopen(request -> source, "rb");
+    if file == null(*u8) {
+        return native_error(context, "cannot open generated C source");
+    }
+    var length: usize = native_strlen(LINUX_ASSEMBLER_GUARD);
+    var bytes: [u8; 64] = uninit;
+    var count: usize = stage_fread(&bytes[0usize], 1usize, sizeof([u8; 64]), file);
+    var error: i32 = stage_ferror(file);
+    if native_fclose(file) != 0i32 || error != 0i32 {
+        return native_error(context, "cannot read generated C source");
+    }
+    if count < length || cache_memcmp(&bytes[0usize], LINUX_ASSEMBLER_GUARD, length) != 0i32 {
+        return stage_gcc(context, request -> source, request -> output, null(*u8));
+    }
+    var adapter: *u8 = native_join(context, request -> output, ".s");
+    if adapter == null(*u8) {
+        return false;
+    }
+    var args: [*u8; 9] = make [*u8; 9] {
+        "/usr/bin/gcc",
+        "-E",
+        "-P",
+        "-x",
+        "assembler-with-cpp",
+        request -> source,
+        "-o",
+        adapter,
+        null(*u8)
+    };
+    var success: bool = cache_tool(context, &args[0usize], null(*u8)) && stage_gcc(
+        context,
+        request -> source,
+        request -> output,
+        adapter
+    );
+    return cache_remove(context, adapter) && success;
 }

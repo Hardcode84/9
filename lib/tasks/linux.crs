@@ -2,7 +2,22 @@
 
 extern fn ts_create(id: *usize, attr: *u8, entry: fn(*u8) -> *u8, data: *u8) -> i32 = "pthread_create";
 extern fn ts_join(id: usize, result: **u8) -> i32 = "pthread_join";
-extern fn ts_futex(word: *usize, op: i32, value: u32) -> isize = "ts_futex";
+extern fn syscall6(
+    number: usize,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+    f: usize
+) -> isize = "crust_linux_x64_syscall6";
+const TS_SYS_FUTEX: usize = 202usize;
+const TS_FUTEX_WAIT_PRIVATE: usize = 128usize;
+const TS_FUTEX_WAKE_PRIVATE: usize = 129usize;
+
+fn ts_futex(word: *usize, op: usize, value: u32) -> isize {
+    return syscall6(TS_SYS_FUTEX, word as usize, op, value as usize, 0usize, 0usize, 0usize);
+}
 fn ts_start(w: *TsWorker) -> bool {
     return ts_create(&w -> thread, null(*u8), ts_entry, w as *u8) == 0i32;
 }
@@ -12,7 +27,7 @@ fn ts_stop(w: *TsWorker) -> unit {
     }
 }
 fn ts_sleep(word: *usize, expected: usize) -> unit {
-    var result: isize = ts_futex(word, 128i32, expected as u32);
+    var result: isize = ts_futex(word, TS_FUTEX_WAIT_PRIVATE, expected as u32);
     if result != 0isize && result != -11isize && result != -4isize {
         trap;
     }
@@ -22,7 +37,7 @@ fn ts_wake(word: *usize, all: bool) -> unit {
     if all {
         count = 2147483647u32;
     }
-    if ts_futex(word, 129i32, count) < 0isize {
+    if ts_futex(word, TS_FUTEX_WAKE_PRIVATE, count) < 0isize {
         trap;
     }
 }

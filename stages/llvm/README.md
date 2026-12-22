@@ -7,6 +7,10 @@ It targets Linux x86-64 with the System V scalar ABI or Windows x64 with the
 Windows scalar ABI. The source package selects the target provider. The C99 seed stays
 unchanged. LLVM runs as an external tool.
 
+The Linux stage emits an internal function for the
+[native syscall intrinsic](../../docs/crust0-spec.md#linux-x86-64-native-syscall).
+The call can read and write memory. LLVM must preserve its side effects.
+
 Start with the [LLVM tutorial](../../examples/llvm/README.md). Fetch the
 selected release before use:
 

@@ -653,6 +653,7 @@ fn c_emit_with_body(
         return false;
     }
     (*stage).sink = &(*stage).header;
+    c_target_prelude(stage);
     c_prelude(stage);
     c_emit_types(stage);
     c_emit_prototypes(stage);

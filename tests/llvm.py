@@ -11,6 +11,7 @@ from pathlib import Path
 from host import WINDOWS, disable_core_dumps, rename_symbols
 from resources import runtime_cases
 from run import TYPES, checked_command, integer_cases
+from syscall import check_syscall
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -337,6 +338,13 @@ def main():
         )
     suite = Suite(build, llvm.resolve())
     check([suite.driver, "allocation", "tests/runtime.crs"])
+
+    def syscall_binaries(source):
+        ir = suite.emit("syscall", paths=[source])
+        for level in (0, 2):
+            yield [suite.binary(ir, level)]
+
+    check_syscall(check, [suite.driver, "raw", "--emit"], suite.work, syscall_binaries)
     raw(suite)
     exits(suite)
     native_contracts(suite)

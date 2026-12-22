@@ -99,6 +99,9 @@ def main():
         )
         run([str(dag_output)], cwd=ROOT, check=True, timeout=10)
         run([str(statement_output)], cwd=ROOT, check=True, timeout=10)
+        rejected = work / "syscall-wasm.c"
+        result = run([harness, "wasm32", ROOT / "tests/syscall.crs", rejected], cwd=ROOT)
+        assert result.returncode == 1 and not rejected.exists(), result
         if args.wasm_clang:
             wasm_check(harness, work, args.wasm_clang.resolve())
         result = run([str(output)], cwd=ROOT, check=False)

@@ -26,11 +26,11 @@ fn sj_transfer(
     var width: u32 = part -> size as u32;
     if op == SJ_LOAD {
         sj_get(p, dst);
-        native_read(p, width, offset as u32, slot);
+        native_read(p, width, sj_site(p, offset), slot);
     } else if op == SJ_STORE {
         script_displacement(p, end);
         sj_get(p, dst);
-        native_write(p, width, offset as u32, slot + 8u32);
+        native_write(p, width, sj_site(p, offset), slot + 8u32);
     } else if op == SJ_PACK {
         script_displacement(p, end + sj_slots(part) - 1usize);
         native_copy(p, script_displacement(p, end), slot + (pos as u32), width);
@@ -40,7 +40,7 @@ fn sj_transfer(
                 p,
                 script_displacement(p, end),
                 (total / part -> size) as u32,
-                offset as u32,
+                sj_site(p, offset),
                 width,
                 slot
             );

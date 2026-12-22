@@ -3,8 +3,15 @@
 // The first diagnostic prevents publication. Allocation helpers retain their own diagnostics.
 fn script_reject(p: *ScriptBuilder, offset: usize, reason: *u8) -> unit {
     if p -> ctx -> error_count == 0usize {
-        crust_set_error(p -> ctx, null(*CrustSource), offset, reason);
+        crust_set_error(p -> ctx, p -> source, offset, reason);
     }
+}
+
+fn sj_site(p: *ScriptBuilder, offset: usize) -> u32 {
+    if p -> source -> identity == SJ_INTERFACE {
+        return (p -> module -> source_size + offset) as u32;
+    }
+    return offset as u32;
 }
 
 fn sj_persist(p: *ScriptBuilder, count: usize, size: usize) -> *u8 {

@@ -32,6 +32,7 @@ fn sj_access(p: *ScriptBuilder, dst: usize, t: *CrustType, offset: usize, store:
         sj_transfer(p, dst, op, t -> size, 0u64, t, offset);
         return;
     }
+    offset = sj_site(p, offset) as usize;
     sj_get(p, dst);
     if store {
         if t -> size == 1u64 {

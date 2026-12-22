@@ -58,8 +58,11 @@ static void check_release(CrustScript *s, size_t baseline)
 {
     CrustScriptResult result;
     size_t i;
+    size_t before = calls;
     CHECK(crust_script_set_poll(s, poll, NULL));
+    CHECK(crust_script_initialize(s, &result) == CRUST_SCRIPT_DONE);
     CHECK(crust_script_start(s, "f", NULL, 0, &result) == CRUST_SCRIPT_DONE && result.value == 130);
+    CHECK(calls == before);
     for (i = 0; release_failures[i] != NONE; ++i) {
         failure = release_failures[i];
         CHECK(!crust_script_destroy(s) && maps == 1 && live > baseline);
@@ -76,9 +79,11 @@ static void check_release(CrustScript *s, size_t baseline)
 
 static void trial(size_t index)
 {
-    static const char interface[] = "extern fn read(p: *usize) -> usize = \"read\";";
+    static const char interface[] =
+        "var base: usize = uninit; extern fn read(p: *usize) -> usize = \"read\";";
     static const CrustScriptBinding binding = {"read", read_value, NULL};
-    char code[8192] = "const seed: usize = 2usize; fn f() -> usize { var a: usize = read(&seed);";
+    char code[8192] = "const seed: usize = 2usize; var state: usize = base;"
+                      "fn f() -> usize { var a: usize = read(&seed) + state;";
     size_t i;
     size_t baseline = live;
     CrustScriptError error = {0};

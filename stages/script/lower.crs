@@ -1,10 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn sj_jump(p: *ScriptBuilder, target: *ScriptLabel) -> unit {
+fn sj_jump(p: *ScriptBuilder, offset: usize, target: *ScriptLabel) -> unit {
     if p -> ctx -> error_count == 0usize && target -> code != 0usize {
-        native_poll(p);
+        native_poll(p, sj_site(p, offset));
     }
     native_jump(p, target);
+}
+
+fn sj_global(p: *ScriptBuilder, symbol: *CrustSymbol) -> bool {
+    return crust_map_get(&p -> ctx -> globals, symbol -> name as usize) == symbol as *u8;
+}
+
+fn sj_object(p: *ScriptBuilder, dst: usize, symbol: *CrustSymbol) -> unit {
+    if sj_global(p, symbol) {
+        sj_constant(p, dst, script_offset(p, symbol) as u64);
+    } else {
+        sj_address(p, dst, symbol);
+    }
 }
 
 fn sj_place(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
@@ -12,11 +24,7 @@ fn sj_place(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
         script_reject(p, e -> loc.offset, "expected an addressable object");
     }
     if e -> kind == CRUST_E_NAME {
-        if e -> symbol -> kind == CRUST_SYM_CONST {
-            sj_constant(p, dst, script_offset(p, e -> symbol) as u64);
-        } else {
-            sj_address(p, dst, e -> symbol);
-        }
+        sj_object(p, dst, e -> symbol);
     } else if e -> kind == CRUST_E_GROUP {
         sj_place(p, dst, e -> left);
     } else if e -> kind == CRUST_E_UNARY {
@@ -57,7 +65,12 @@ fn sj_call(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
         return;
     }
     if target != null(*ScriptLabel) {
-        native_direct(p, script_displacement(p, dst), e -> loc.offset as u32, target);
+        native_direct(
+            p,
+            script_displacement(p, dst),
+            sj_site(p, e -> loc.offset),
+            target
+        );
         return;
     }
     var done: *ScriptLabel = script_label(p, 0usize);
@@ -66,11 +79,11 @@ fn sj_call(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
         p,
         script_displacement(p, dst),
         p -> module -> count as u32,
-        e -> loc.offset as u32,
+        sj_site(p, e -> loc.offset),
         signature as u32,
         done
     );
-    native_poll(p);
+    native_poll(p, sj_site(p, e -> loc.offset));
     sj_mark(p, done);
 }
 
@@ -95,7 +108,7 @@ fn sj_operands(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
 fn sj_literal(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
     var k: u32 = e -> kind;
     if k == CRUST_E_STRING {
-        sj_constant(p, dst, script_string(p, e) as u64);
+        sj_constant(p, dst, e -> integer);
     } else if k == CRUST_E_NAME {
         sj_constant(p, dst, script_offset(p, e -> symbol) as u64);
     } else if k == CRUST_E_NULL {
@@ -149,9 +162,11 @@ fn sj_statement(
             child = child -> next;
         }
     } else if s -> kind == CRUST_S_VAR {
-        script_local(p, s -> symbol);
+        if !sj_global(p, s -> symbol) {
+            script_local(p, s -> symbol);
+        }
         if !s -> uninitialized {
-            sj_address(p, 0usize, s -> symbol);
+            sj_object(p, 0usize, s -> symbol);
             sj_value(p, 1usize, s -> value);
             sj_access(p, 0usize, s -> symbol -> type, s -> loc.offset, true);
         }
@@ -185,11 +200,11 @@ fn sj_conditional(
     native_false(p, after);
     sj_statement(p, s -> body, head, done);
     if s -> kind == CRUST_S_WHILE {
-        sj_jump(p, head);
+        sj_jump(p, s -> loc.offset, head);
         sj_mark(p, after);
     } else if s -> otherwise != null(*CrustStmt) {
         var join: *ScriptLabel = script_label(p, 0usize);
-        sj_jump(p, join);
+        sj_jump(p, s -> loc.offset, join);
         sj_mark(p, after);
         sj_statement(p, s -> otherwise, head, done);
         sj_mark(p, join);
@@ -202,13 +217,15 @@ fn sj_control(p: *ScriptBuilder, s: *CrustStmt, head: *ScriptLabel, done: *Scrip
     if s -> kind == CRUST_S_LABEL {
         sj_mark(p, script_label(p, s as usize));
     } else if s -> kind == CRUST_S_GOTO {
-        sj_jump(p, script_label(p, s -> target as usize));
+        sj_jump(p, s -> loc.offset, script_label(p, s -> target as usize));
     } else if s -> kind == CRUST_S_BREAK {
-        sj_jump(p, done);
+        sj_jump(p, s -> loc.offset, done);
     } else if s -> kind == CRUST_S_CONTINUE {
-        sj_jump(p, head);
+        sj_jump(p, s -> loc.offset, head);
     } else if s -> kind == CRUST_S_TRAP {
-        native_trap(p, s -> loc.offset as u32);
+        native_trap(p, sj_site(p, s -> loc.offset));
+    } else if p -> function == p -> module -> init {
+        script_reject(p, s -> loc.offset, "return is not allowed in script initialization");
     } else {
         if s -> expr != null(*CrustExpr) {
             sj_value(p, 0usize, s -> expr);
@@ -234,20 +251,29 @@ fn sj_parameter(p: *ScriptBuilder, i: usize, param: *ScriptParam) -> unit {
     }
 }
 
-fn script_lower(p: *ScriptBuilder, d: *CrustDecl) -> unit {
+fn sj_body(p: *ScriptBuilder, s: *CrustStmt) -> usize {
     var f: *ScriptFunction = p -> function;
     native_prefix(p);
     f -> entry = p -> used;
     sj_landing(p);
-    var entry: ScriptLabel = make ScriptLabel {
-        pending: null(*ScriptFixup),
-        code: p -> used
-    };
-    native_poll(p);
-    sj_statement(p, d -> body, null(*ScriptLabel), null(*ScriptLabel));
+    var entry: usize = p -> used;
+    native_poll(p, f -> offset);
+    while s != null(*CrustStmt) && p -> ctx -> error_count == 0usize {
+        sj_statement(p, s, null(*ScriptLabel), null(*ScriptLabel));
+        s = s -> next;
+    }
     sj_constant(p, 0usize, 0u64);
     native_return(p);
     f -> bytes = (f -> bytes + 7usize) & ~7usize;
+    return entry;
+}
+
+fn script_lower(p: *ScriptBuilder, d: *CrustDecl) -> unit {
+    var f: *ScriptFunction = p -> function;
+    var entry: ScriptLabel = make ScriptLabel {
+        pending: null(*ScriptFixup),
+        code: sj_body(p, d -> body)
+    };
     sj_mark(p, script_label(p, d -> symbol as usize));
     f -> invoke = p -> used;
     native_enter(p, f -> bytes as u32);

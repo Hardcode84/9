@@ -446,7 +446,7 @@ endif
 
 LEAN ?= lean
 SCRIPT_LIBS = $(BUILD)/libcrust_script.a $(BUILD)/libcrust0.a
-SCRIPT_TESTS = $(addprefix $(BUILD)/script-test-,$(addsuffix $(EXE),integration interleave adversarial failure values boundary fenv))
+SCRIPT_TESTS = $(addprefix $(BUILD)/script-test-,$(addsuffix $(EXE),integration interleave adversarial failure values boundary fenv program))
 
 $(BUILD)/script-stage.o: $(BUILD)/crust$(EXE) FORCE
 	$(BUILD)/crust$(EXE) stages/build/emit.crs $(abspath stages/script/package.crs) $(abspath $(BUILD)/script-stage.c) $(abspath $(BUILD)/script-stage.symbols)

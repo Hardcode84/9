@@ -16,17 +16,30 @@ enum { CRUST_SCRIPT_DONE, CRUST_SCRIPT_YIELDED, CRUST_SCRIPT_TRAPPED, CRUST_SCRI
 typedef struct {
     size_t offset;
     char message[512];
+    bool in_interface;
 } CrustScriptError;
 
+/* On yield or trap, offset counts bytes from the start of the selected source. */
 typedef struct {
     uint64_t value;
     size_t offset;
     const char *reason;
+    bool in_interface;
 } CrustScriptResult;
+
+typedef struct {
+    size_t offset, size, alignment;
+} CrustScriptInput;
+
+typedef struct {
+    size_t offset;
+    bool in_interface;
+} CrustScriptLocation;
 
 /* Compilation, execution, polls and imports share the thread's floating-point environment.
  * For Crust arithmetic, use round-to-nearest with ties to even, masked exceptions and subnormals.
- * Set these controls before compile, start and resume. Restore them in callbacks that change them.
+ * Set these controls before compilation, initialization, start and resume.
+ * Restore them in callbacks that change them.
  * Save and restore exception flags in the host if necessary. */
 
 /* Polls and imports must return normally. Catch host exceptions inside the callback.
@@ -40,14 +53,22 @@ typedef struct {
     void *user;
 } CrustScriptBinding;
 
-/* The optional interface is a trusted string of extern declarations. */
+/* The trusted interface can declare imports, records, constants, helpers and inputs.
+ * Offsets are byte positions in the indicated source. */
 CrustScriptModule *crust_script_compile(const void *source, size_t length, size_t arena_size,
                                         const char *interface_source, CrustScriptError *error);
 /* On failure the caller retains the reference and can retry. */
 bool crust_script_release(CrustScriptModule *module);
 size_t crust_script_data_start(const CrustScriptModule *module);
 
-/* data_end is the exclusive end of host data. Both stacks have fixed capacities. */
+/* Query an interface input declared with var and uninit. */
+bool crust_script_input(const CrustScriptModule *module, const char *name,
+                        CrustScriptInput *layout);
+/* Get the current call site during an import callback. */
+bool crust_script_view_location(const CrustScriptView *view, CrustScriptLocation *location);
+
+/* Reserve host transfers from data_start through data_end exclusive.
+ * Both stacks have fixed capacities. */
 CrustScript *crust_script_create(CrustScriptModule *module, size_t data_end, size_t frame_count,
                                  const CrustScriptBinding *bindings, size_t binding_count,
                                  CrustScriptError *error);
@@ -55,10 +76,16 @@ CrustScript *crust_script_create(CrustScriptModule *module, size_t data_end, siz
  * If destruction fails, retain the handle and retry destruction. */
 bool crust_script_destroy(CrustScript *script);
 
+/* Only the instance write operation can update inputs. View writes require writable script data. */
 bool crust_script_write(CrustScript *script, size_t offset, const void *data, size_t length);
 bool crust_script_read(CrustScript *script, size_t offset, void *data, size_t length);
 bool crust_script_view_write(CrustScriptView *view, size_t offset, const void *data, size_t length);
 bool crust_script_view_read(CrustScriptView *view, size_t offset, void *data, size_t length);
+
+/* If the module has root statements, initialize each instance once before start.
+ * Install bindings, inputs and polling first. Resume a yielded initializer with resume. */
+bool crust_script_has_initializer(const CrustScriptModule *module);
+CrustScriptStatus crust_script_initialize(CrustScript *script, CrustScriptResult *result);
 
 /* Arguments and results are scalar bit patterns. Pass arena offsets for pointers.
  * Use a null result pointer when only the status is required. */

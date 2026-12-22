@@ -96,4 +96,23 @@ theorem functionIndex {id count stride : Nat} (word : id < 2^64)
   rw [Nat.succ_mul] at elem
   exact ⟨by omega, bound, elem, by omega⟩
 
+/-- The low word of a yield preserves the source and its byte offset. -/
+theorem yieldSite {guest api offset : Nat} (fits : guest + api < 2^32 - 1)
+    (trusted : Bool) (valid : offset < if trusted then api else guest) :
+    let site := if trusted then guest + offset else offset
+    let status := 2^32 + site
+    let low := status % 2^32
+    status / 2^32 = 1 ∧ site + 1 < 2^32 ∧
+      (low ≥ guest ↔ trusted = true) ∧ (if low ≥ guest then low - guest else low) = offset := by
+  cases trusted <;> simp at * <;> split <;> omega
+
+/-- Adding an aligned object keeps the next boundary inside a whole-word arena. -/
+theorem reserveGlobal {cursor n alignment words : Nat}
+    (align : alignment = 1 ∨ alignment = 2 ∨ alignment = 4 ∨ alignment = 8)
+    (fits : ((cursor + alignment - 1) / alignment) * alignment + n ≤ words * 8) :
+    let start := ((cursor + alignment - 1) / alignment) * alignment
+    let next := ((start + n + 7) / 8) * 8
+    cursor ≤ start ∧ start % alignment = 0 ∧ start + n ≤ next ∧ next ≤ words * 8 := by
+  rcases align with rfl | rfl | rfl | rfl <;> dsimp <;> omega
+
 end Script.Native

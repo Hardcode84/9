@@ -84,6 +84,15 @@ fn sj_initialize(p: *ScriptBuilder, e: *CrustExpr, off: usize) -> unit {
     sj_move(&p -> initial[off], (&value) as *u8, e -> type -> size as usize);
 }
 
+fn sj_name(p: *ScriptBuilder, name: *u8) -> *u8 {
+    var length: usize = sj_length(name) + 1usize;
+    var copy: *u8 = sj_persist(p, length, 1usize);
+    if copy != null(*u8) {
+        sj_move(copy, name, length);
+    }
+    return copy;
+}
+
 fn sj_declare(p: *ScriptBuilder, d: *CrustDecl, id: usize) -> bool {
     var f: *ScriptFunction = &p -> module -> functions[id - 1usize];
     var name: *u8 = d -> name -> text;
@@ -98,13 +107,11 @@ fn sj_declare(p: *ScriptBuilder, d: *CrustDecl, id: usize) -> bool {
             j = j + 1usize;
         }
     }
-    var length: usize = sj_length(name) + 1usize;
-    f -> name = sj_persist(p, length, 1usize);
+    f -> name = sj_name(p, name);
     if f -> name == null(*u8) {
         return false;
     }
-    sj_move(f -> name, name, length);
-    f -> offset = d -> loc.offset as u32;
+    f -> offset = sj_site(p, d -> loc.offset);
     f -> count = d -> type -> param_count;
     f -> result = d -> type -> base -> kind;
     f -> signature = sj_signature(p, d -> type);
@@ -140,19 +147,20 @@ fn sj_declare(p: *ScriptBuilder, d: *CrustDecl, id: usize) -> bool {
     return sj_associate(p, d -> symbol, id);
 }
 
-fn sj_declarations(p: *ScriptBuilder, api: *CrustDecl, guest: *CrustDecl) -> bool {
+fn sj_declarations(p: *ScriptBuilder, api: *ScriptUnit, guest: *ScriptUnit) -> bool {
     var m: *ScriptModule = p -> module;
-    var d: *CrustDecl = api;
+    var d: *CrustDecl = api -> items.declarations;
+    var helpers: usize = 0usize;
     while d != null(*CrustDecl) {
-        if d -> kind != CRUST_D_EXTERN {
-            script_reject(p, d -> loc.offset, "expected an extern interface");
-            return false;
+        if d -> kind == CRUST_D_EXTERN {
+            m -> imports = m -> imports + 1usize;
+        } else if d -> kind == CRUST_D_FUNCTION {
+            helpers = helpers + 1usize;
         }
-        m -> imports = m -> imports + 1usize;
         d = d -> next;
     }
-    m -> count = m -> imports;
-    d = guest;
+    m -> count = m -> imports + helpers;
+    d = guest -> items.declarations;
     while d != null(*CrustDecl) {
         if d -> kind == CRUST_D_FUNCTION {
             m -> count = m -> count + 1usize;
@@ -163,13 +171,16 @@ fn sj_declarations(p: *ScriptBuilder, api: *CrustDecl, guest: *CrustDecl) -> boo
         }
         d = d -> next;
     }
-    if m -> count == m -> imports {
-        script_reject(p, 0usize, "script has no functions");
+    if m -> count == m -> imports + helpers && guest -> actions == null(*CrustStmt) {
+        script_reject(p, 0usize, "script has no functions or statements");
         return false;
     }
     if m -> count > 0x7fffffffusize {
         script_reject(p, 0usize, "too many script functions");
         return false;
+    }
+    if m -> count == 0usize {
+        return true;
     }
     m -> functions = sj_persist(p, m -> count, sizeof(ScriptFunction)) as *ScriptFunction;
     if m -> functions == null(*ScriptFunction) {
@@ -183,12 +194,19 @@ fn sj_declarations(p: *ScriptBuilder, api: *CrustDecl, guest: *CrustDecl) -> boo
     if p -> types == null(**CrustType) {
         return false;
     }
-    return sj_declare_list(p, api, 0usize) && sj_declare_list(p, guest, m -> imports);
+    return sj_declare_list(p, api, CRUST_D_EXTERN, 0usize) && sj_declare_list(
+        p,
+        api,
+        CRUST_D_FUNCTION,
+        m -> imports
+    ) && sj_declare_list(p, guest, CRUST_D_FUNCTION, m -> imports + helpers);
 }
 
-fn sj_declare_list(p: *ScriptBuilder, d: *CrustDecl, id: usize) -> bool {
+fn sj_declare_list(p: *ScriptBuilder, program: *ScriptUnit, kind: u32, id: usize) -> bool {
+    p -> source = program -> items.source;
+    var d: *CrustDecl = program -> items.declarations;
     while d != null(*CrustDecl) {
-        if d -> kind == CRUST_D_EXTERN || d -> kind == CRUST_D_FUNCTION {
+        if d -> kind == kind {
             id = id + 1usize;
             if !sj_declare(p, d, id) {
                 return false;
@@ -199,11 +217,9 @@ fn sj_declare_list(p: *ScriptBuilder, d: *CrustDecl, id: usize) -> bool {
     return true;
 }
 
-fn sj_lower(p: *ScriptBuilder, api: *CrustDecl, guest: *CrustDecl) -> bool {
-    if !sj_declarations(p, api, guest) {
-        return false;
-    }
-    var d: *CrustDecl = guest;
+fn sj_static_data(p: *ScriptBuilder, program: *ScriptUnit) -> bool {
+    p -> source = program -> items.source;
+    var d: *CrustDecl = program -> items.declarations;
     while d != null(*CrustDecl) {
         if d -> kind == CRUST_D_CONST {
             var off: usize = sj_reserve(p, d -> type -> size as usize, d -> loc.offset);
@@ -217,8 +233,19 @@ fn sj_lower(p: *ScriptBuilder, api: *CrustDecl, guest: *CrustDecl) -> bool {
         }
         d = d -> next;
     }
+    d = program -> items.declarations;
+    while d != null(*CrustDecl) && p -> ctx -> error_count == 0usize {
+        sj_body_strings(p, d -> body);
+        d = d -> next;
+    }
+    sj_body_strings(p, program -> actions);
+    return p -> ctx -> error_count == 0usize;
+}
+
+fn sj_functions(p: *ScriptBuilder, program: *ScriptUnit) -> bool {
+    p -> source = program -> items.source;
     var m: *ScriptModule = p -> module;
-    d = guest;
+    var d: *CrustDecl = program -> items.declarations;
     while d != null(*CrustDecl) {
         if d -> kind == CRUST_D_FUNCTION {
             p -> function = &m -> functions[script_offset(p, d -> symbol) - 1usize];
@@ -229,21 +256,43 @@ fn sj_lower(p: *ScriptBuilder, api: *CrustDecl, guest: *CrustDecl) -> bool {
         }
         d = d -> next;
     }
-    if p -> initial != null(*u8) {
-        m -> initial = sj_persist(p, m -> writable, 1usize);
-        if m -> initial == null(*u8) {
-            return false;
-        }
-        sj_move(m -> initial, p -> initial, m -> writable);
-    }
     return true;
 }
 
-fn sj_check(ctx: *CrustContext, source: *CrustSource, result: **CrustUnit) -> bool {
-    return crust_read(ctx, source, result) && crust_collect_unit(ctx, *result) && crust_resolve_unit(
-        ctx,
-        *result
-    ) && crust_check_unit(ctx, *result);
+fn sj_lower(p: *ScriptBuilder, api: *ScriptUnit, guest: *ScriptUnit) -> bool {
+    var m: *ScriptModule = p -> module;
+    if !sj_declarations(p, api, guest) || !sj_static_data(p, api) || !sj_static_data(p, guest) {
+        return false;
+    }
+    m -> input_start = m -> writable;
+    if !sj_globals(p, api, m -> input_start, &m -> writable) || !sj_globals(
+        p,
+        guest,
+        m -> writable,
+        &m -> data_start
+    ) || !sj_functions(p, api) || !sj_functions(p, guest) {
+        return false;
+    }
+    if guest -> actions != null(*CrustStmt) {
+        m -> init = sj_persist(p, 1usize, sizeof(ScriptFunction)) as *ScriptFunction;
+        if m -> init == null(*ScriptFunction) {
+            return false;
+        }
+        p -> function = m -> init;
+        m -> init -> offset = guest -> actions -> loc.offset as u32;
+        sj_body(p, guest -> actions);
+        if p -> ctx -> error_count != 0usize {
+            return false;
+        }
+    }
+    if p -> initial != null(*u8) {
+        m -> initial = sj_persist(p, m -> input_start, 1usize);
+        if m -> initial == null(*u8) {
+            return false;
+        }
+        sj_move(m -> initial, p -> initial, m -> input_start);
+    }
+    return true;
 }
 
 fn sj_build(
@@ -262,21 +311,27 @@ fn sj_build(
         path: "interface",
         bytes: interface_source,
         size: 0usize,
-        identity: 2u64
+        identity: SJ_INTERFACE
     };
-    var api: *CrustDecl = null(*CrustDecl);
-    var guest: *CrustUnit = uninit;
-    var ok: bool = true;
+    var api: ScriptUnit = uninit;
+    var guest: ScriptUnit = uninit;
     if interface_source != null(*u8) {
         interface.size = sj_length(interface_source);
-        ok = sj_check(&ctx, &interface, &guest);
-        if ok {
-            api = guest -> declarations;
-        }
     }
-    ok = ok && sj_check(&ctx, source, &guest) && sj_lower(&p, api, guest -> declarations);
+    m -> source_size = source -> size;
+    if interface.size >= 0xffffffffusize - source -> size {
+        crust_set_error(&ctx, &interface, 0usize, "combined script and interface too large");
+    }
+    var ok: bool = ctx.error_count == 0usize && sj_program(&p, &interface, &api) && sj_program(
+        &p,
+        source,
+        &guest
+    ) && sj_lower(&p, &api, &guest);
     if !ok {
         sj_error(error, ctx.error_loc.offset, &ctx.error[0usize]);
+        if error != null(*CrustScriptError) {
+            error -> in_interface = ctx.error_loc.source == &interface;
+        }
     } else if !script_publish(m, p.bytes, p.used) {
         sj_error(error, 0usize, "cannot publish executable script memory");
         ok = false;

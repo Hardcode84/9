@@ -47,6 +47,8 @@ native_poll:
  mov %rdx,inst_base(%r11)
  lea 1f(%rip),%r10
  mov %r10,inst_pc(%r11)
+ mov $loc,%r10d
+ or %r10,%rax
  ret
 1:
  endbr64

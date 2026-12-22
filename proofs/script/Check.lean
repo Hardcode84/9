@@ -19,6 +19,8 @@ run_cmd do
 #check Script.Native.patchedTarget
 #check Script.Native.backwardPoll
 #check Script.Native.protectedLinks
+#check Script.Native.yieldSite
+#check Script.Native.reserveGlobal
 #check Script.Native.push
 #check Script.Native.functionIndex
 #check Script.Emission.emitted_safe

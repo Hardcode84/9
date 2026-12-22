@@ -8,17 +8,17 @@ LAYOUT = {
     "func_size": 64,
     "func_invoke": 0,
     "func_signature": 8,
-    "inst_functions": 16,
-    "inst_row": 32,
-    "inst_last": 40,
-    "inst_stride": 48,
-    "inst_pc": 56,
-    "inst_base": 64,
-    "inst_limit": 72,
-    "inst_service": 88,
-    "inst_check": 96,
-    "inst_callback": 104,
-    "inst_interrupt": 120,
+    "inst_functions": 24,
+    "inst_row": 40,
+    "inst_last": 48,
+    "inst_stride": 56,
+    "inst_pc": 64,
+    "inst_base": 72,
+    "inst_limit": 80,
+    "inst_service": 96,
+    "inst_check": 104,
+    "inst_callback": 112,
+    "inst_interrupt": 128,
 }
 
 
@@ -89,7 +89,7 @@ def check_fields(name, fields, slots, signatures, count):
 
 
 def check_function(record, vocabulary, signatures, entries, base, spans):
-    slots, _, arity, frame, invoke, *raw = record
+    slots, signature, arity, frame, invoke, *raw = record
     code = bytes(raw)
     pc, names, targets = 0, {}, []
     while pc < len(code):
@@ -120,12 +120,20 @@ def check_function(record, vocabulary, signatures, entries, base, spans):
     sequence = list(names.values())
     require(sequence[:3] == ["native_prefix", "landing", "native_poll"], "missing entry poll")
     require(sequence.count("native_prefix") == sequence.count("landing") == 1, "extra entry")
-    require(names.get(invoke) == "native_enter" and sequence[-1] == "native_jump", "bad call entry")
-    require(
-        sequence[-arity - 3 : -arity - 1] == ["native_return", "native_enter"],
-        "fallthrough into call entry",
-    )
-    require(all(op.startswith("native_param") for op in sequence[-arity - 1 : -1]), "bad prologue")
+    if signature == 0:
+        require(arity == 0 and invoke == len(code), "initializer has a call entry")
+        require(sequence[-1] == "native_return", "initializer can fall through")
+    else:
+        require(
+            names.get(invoke) == "native_enter" and sequence[-1] == "native_jump", "bad call entry"
+        )
+        require(
+            sequence[-arity - 3 : -arity - 1] == ["native_return", "native_enter"],
+            "fallthrough into call entry",
+        )
+        require(
+            all(op.startswith("native_param") for op in sequence[-arity - 1 : -1]), "bad prologue"
+        )
     boundaries = set()
     for src, dst in targets:
         i = pcs.index(src)
@@ -157,19 +165,23 @@ def check_capture(work, capture, data, span_file):
     native = list(forms(work))
     vocabulary = sorted(native + list(scalar_forms(data)), key=lambda form: -len(form[1]))
     records = [list(map(int, line.split())) for line in capture.read_text().splitlines()]
-    signatures = {record[1]: record[2] for record in records}
+    require(records and records[-1][1] == 0, "missing initializer")
+    signatures = {record[1]: record[2] for record in records[:-1]}
+    require(0 not in signatures, "initializer in function table")
     entries = {}
     bases = []
     base = 0
     for record in records:
         bases.append(base)
-        entries[base + record[4]] = record[2]
+        if record[1]:
+            entries[base + record[4]] = record[2]
         base += len(record) - 5
     covered = set()
     with span_file.open("w") as spans:
         for i, record in enumerate(records):
             try:
-                require(signatures[record[1]] == record[2], "signature arity mismatch")
+                if record[1]:
+                    require(signatures[record[1]] == record[2], "signature arity mismatch")
                 covered.update(
                     check_function(record, vocabulary, signatures, entries, bases[i], spans)
                 )
@@ -177,4 +189,4 @@ def check_capture(work, capture, data, span_file):
                 raise SystemExit(f"function {i}: {error}") from error
     missing = {name for name, _, _ in native} - covered
     require(not missing, f"uncovered native templates: {sorted(missing)}")
-    print(f"Checked {len(records)} functions and {len(native)} native templates")
+    print(f"Checked {len(entries)} functions, one initializer and {len(native)} native templates")

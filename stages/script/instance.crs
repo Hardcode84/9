@@ -3,6 +3,7 @@
 fn sj_error(error: *CrustScriptError, offset: usize, reason: *u8) -> unit {
     if error != null(*CrustScriptError) {
         error -> offset = offset;
+        error -> in_interface = false;
         var i: usize = 0usize;
         while i < 511usize && reason[i] != 0u8 {
             error -> message[i] = reason[i];
@@ -30,7 +31,22 @@ fn sj_release(m: *ScriptModule) -> bool {
 }
 
 fn sj_data_start(m: *ScriptModule) -> usize {
-    return m -> writable;
+    return m -> data_start;
+}
+
+fn sj_input(m: *ScriptModule, name: *u8, layout: *CrustScriptInput) -> bool {
+    if m == null(*ScriptModule) || name == null(*u8) || layout == null(*CrustScriptInput) {
+        return false;
+    }
+    var item: *ScriptInput = m -> inputs;
+    while item != null(*ScriptInput) {
+        if sj_compare_names(name, item -> name) == 0i32 {
+            *layout = item -> layout;
+            return true;
+        }
+        item = item -> next;
+    }
+    return false;
 }
 
 fn sj_bind(s: *ScriptInstance, bindings: *CrustScriptBinding) -> bool {
@@ -95,7 +111,7 @@ fn sj_storage(m: *ScriptModule, depth: usize) -> *ScriptInstance {
     }
     s -> last = &s -> slots[(depth - 1usize) * (m -> slots + 3usize) + 3usize];
     if m -> initial != null(*u8) {
-        sj_move(s -> view.data, m -> initial, m -> writable);
+        sj_move(s -> view.data, m -> initial, m -> input_start);
     }
     return s;
 }
@@ -108,7 +124,7 @@ fn sj_create(
     count: usize,
     error: *CrustScriptError
 ) -> *ScriptInstance {
-    if m == null(*ScriptModule) || data_end < m -> writable || data_end > m -> size || depth == 0usize || depth > (
+    if m == null(*ScriptModule) || data_end < m -> data_start || data_end > m -> size || depth == 0usize || depth > (
         ~0usize
     ) / sizeof(u64) / (m -> slots + 3usize) || (
         count != 0usize && bindings == null(*CrustScriptBinding)
@@ -126,6 +142,9 @@ fn sj_create(
         return s;
     }
     s -> limit = data_end;
+    if m -> init != null(*ScriptFunction) {
+        s -> state = SJ_PENDING_INIT;
+    }
     if !sj_bind(s, bindings) {
         sj_error(error, 0usize, "invalid or missing host operation");
         sj_free_instance(s);
@@ -148,7 +167,16 @@ fn sj_view_read(v: *ScriptView, off: usize, data: *u8, n: usize) -> bool {
 }
 
 fn sj_view_write(v: *ScriptView, off: usize, data: *u8, n: usize) -> bool {
-    if v == null(*ScriptView) || off < v -> module -> writable || off > v -> module -> size || n > v -> module -> size - off || (
+    return v != null(*ScriptView) && off >= v -> module -> writable && sj_copy_in(
+        v,
+        off,
+        data,
+        n
+    );
+}
+
+fn sj_copy_in(v: *ScriptView, off: usize, data: *u8, n: usize) -> bool {
+    if off > v -> module -> size || n > v -> module -> size - off || (
         n != 0usize && data == null(*u8)
     ) {
         return false;
@@ -198,7 +226,7 @@ fn sj_write(s: *ScriptInstance, off: usize, data: *u8, n: usize) -> bool {
     if !sj_acquire(s) {
         return false;
     }
-    var ok: bool = s -> state != CRUST_SCRIPT_TRAPPED && sj_view_write(
+    var ok: bool = s -> state != CRUST_SCRIPT_TRAPPED && off >= s -> view.module -> input_start && sj_copy_in(
         &s -> view,
         off,
         data,

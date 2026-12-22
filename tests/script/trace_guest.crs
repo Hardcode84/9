@@ -80,3 +80,9 @@ fn recurse(n: usize) -> usize {
     }
     return recurse(n - 1usize) + n;
 }
+
+var ticks: u64 = 1u64;
+while ticks < 3u64 {
+    ticks = ticks + 1u64;
+};
+var boot: f64 = scale(3f64, 2f64);

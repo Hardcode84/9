@@ -131,8 +131,9 @@ static void invalid_bindings(CrustScriptModule *m)
     CrustScriptBinding bindings[] = {{"marker", marker, NULL}, {"service.change", change, NULL}};
     CrustScriptError error;
     CHECK(!crust_script_compile(script, sizeof(script) - 1, ARENA, aliases, &error));
-    CHECK(
-        !crust_script_compile(script, sizeof(script) - 1, ARENA, "fn extra() -> unit {}", &error));
+    CHECK(!crust_script_compile(script, sizeof(script) - 1, ARENA, "fn extra() -> unit {} extra();",
+                                &error));
+    CHECK(error.in_interface);
     CHECK(!crust_script_compile(source, sizeof(source) - 1, ARENA, NULL, &error));
     CHECK(!crust_script_create(m, END, 2, bindings, 1, &error));
     CHECK(!crust_script_create(m, END, 2, bindings, 2, &error));

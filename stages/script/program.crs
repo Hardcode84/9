@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const SJ_INTERFACE: u64 = 2u64;
+
+record ScriptUnit {
+    items: CrustUnit;
+    actions: *CrustStmt;
+}
+
+fn sj_read_program(p: *ScriptBuilder, source: *CrustSource, program: *ScriptUnit) -> bool {
+    var decl: **CrustDecl = &program -> items.declarations;
+    var stmt: **CrustStmt = &program -> actions;
+    program -> items.source = source;
+    program -> items.next = null(*CrustUnit);
+    *decl = null(*CrustDecl);
+    *stmt = null(*CrustStmt);
+    var at: usize = 0usize;
+    while at < source -> size {
+        var a: CrustAction = uninit;
+        if !crust_read_one(p -> ctx, source, at, source -> size, &a) {
+            return false;
+        }
+        at = a.end;
+        if a.declaration != null(*CrustDecl) {
+            *decl = a.declaration;
+            decl = &a.declaration -> next;
+        } else if a.statement != null(*CrustStmt) {
+            *stmt = a.statement;
+            stmt = &a.statement -> next;
+        }
+    }
+    return true;
+}
+
+fn sj_check_actions(p: *ScriptBuilder, s: *CrustStmt) -> bool {
+    var scope: CrustRootScope = uninit;
+    sj_clear(&scope as *u8, 0i32, sizeof(CrustRootScope));
+    var input: bool = p -> source -> identity == SJ_INTERFACE;
+    while s != null(*CrustStmt) {
+        if input && (s -> kind != CRUST_S_VAR || !s -> uninitialized) {
+            script_reject(
+                p,
+                s -> loc.offset,
+                "expected an uninitialized interface variable or a declaration"
+            );
+            return false;
+        }
+        if !crust_check_root(p -> ctx, &scope, s) {
+            return false;
+        }
+        if s -> kind == CRUST_S_VAR {
+            if input {
+                s -> symbol -> kind = CRUST_SYM_CONST;
+            }
+            if !crust_try_map_set(
+                p -> ctx,
+                &p -> ctx -> globals,
+                s -> name as usize,
+                s -> symbol as *u8
+            ) {
+                return false;
+            }
+        }
+        s = s -> next;
+    }
+    return true;
+}
+
+fn sj_program(p: *ScriptBuilder, source: *CrustSource, program: *ScriptUnit) -> bool {
+    p -> source = source;
+    return sj_read_program(p, source, program) && crust_collect_unit(
+        p -> ctx,
+        &program -> items
+    ) && crust_resolve_unit(p -> ctx, &program -> items) && sj_check_actions(
+        p,
+        program -> actions
+    ) && crust_check_unit(p -> ctx, &program -> items);
+}
+
+// Finish the read-only prefix before assigning addresses to writable objects.
+fn sj_strings(p: *ScriptBuilder, e: *CrustExpr) -> unit {
+    if e == null(*CrustExpr) || p -> ctx -> error_count != 0usize {
+        return;
+    }
+    if e -> kind == CRUST_E_STRING {
+        e -> integer = script_string(p, e) as u64;
+        return;
+    }
+    sj_strings(p, e -> left);
+    sj_strings(p, e -> right);
+    var i: usize = 0usize;
+    while i < e -> arg_count {
+        sj_strings(p, e -> args[i]);
+        i = i + 1usize;
+    }
+    var field: *CrustInit = e -> inits;
+    while field != null(*CrustInit) {
+        sj_strings(p, field -> value);
+        field = field -> next;
+    }
+}
+
+fn sj_body_strings(p: *ScriptBuilder, s: *CrustStmt) -> unit {
+    while s != null(*CrustStmt) && p -> ctx -> error_count == 0usize {
+        sj_strings(p, s -> expr);
+        sj_strings(p, s -> value);
+        sj_body_strings(p, s -> body);
+        sj_body_strings(p, s -> otherwise);
+        s = s -> next;
+    }
+}
+
+fn sj_input_layout(p: *ScriptBuilder, s: *CrustStmt, offset: usize) -> bool {
+    var item: *ScriptInput = sj_persist(p, 1usize, sizeof(ScriptInput)) as *ScriptInput;
+    if item == null(*ScriptInput) {
+        return false;
+    }
+    item -> name = sj_name(p, s -> name -> text);
+    if item -> name == null(*u8) {
+        return false;
+    }
+    item -> layout = make CrustScriptInput {
+        offset: offset,
+        size: s -> symbol -> type -> size as usize,
+        alignment: s -> symbol -> type -> align as usize
+    };
+    item -> next = p -> module -> inputs;
+    p -> module -> inputs = item;
+    return true;
+}
+
+fn sj_globals(p: *ScriptBuilder, program: *ScriptUnit, cursor: usize, end: *usize) -> bool {
+    p -> source = program -> items.source;
+    var s: *CrustStmt = program -> actions;
+    var m: *ScriptModule = p -> module;
+    while s != null(*CrustStmt) {
+        if s -> kind == CRUST_S_VAR {
+            var n: usize = s -> symbol -> type -> size as usize;
+            var mask: usize = (s -> symbol -> type -> align as usize) - 1usize;
+            cursor = (cursor + mask) & ~mask;
+            if n > m -> size - cursor {
+                script_reject(p, s -> loc.offset, "global storage exceeds arena");
+                return false;
+            }
+            if !sj_associate(p, s -> symbol, cursor) {
+                return false;
+            }
+            if s -> symbol -> kind == CRUST_SYM_CONST && !sj_input_layout(p, s, cursor) {
+                return false;
+            }
+            cursor = cursor + n;
+        }
+        s = s -> next;
+    }
+    * end = (cursor + 7usize) & ~7usize;
+    return true;
+}

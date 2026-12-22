@@ -3,12 +3,22 @@
 extern fn host_length(text: *u8) -> usize = "strlen";
 extern fn print_line(text: *u8) -> i32 = "puts";
 
-const GUEST: *u8 = "fn compute(p: *u64) -> u64 { return adjust(p) + *p; }";
-const INTERFACE: *u8 = "extern fn adjust(p: *u64) -> u64 = \"adjust\";";
+const GUEST: *u8 = "var p:*u64=output; fn compute()->unit { *p=adjust(p)+*p; } subscribe(compute);";
+const INTERFACE: *u8 = "var output:*u64=uninit; fn dispatch(cb:fn()->unit)->unit {cb();} extern fn subscribe(handler:fn()->unit)->unit=\"subscribe\"; extern fn adjust(p:*u64)->u64=\"adjust\";";
 
 record Host {
     instance: *u8;
+    handler: u64;
     calls: usize;
+}
+
+fn subscribe(user: *u8, view: *u8, args: *u64, count: usize, result: *u64) -> bool {
+    var host: *Host = user as *Host;
+    if count != 1usize || *args == 0u64 || host -> handler != 0u64 {
+        return false;
+    }
+    host -> handler = *args;
+    return true;
 }
 
 fn poll(user: *u8) -> bool {
@@ -36,15 +46,20 @@ fn adjust(user: *u8, view: *u8, args: *u64, count: usize, result: *u64) -> bool 
     return true;
 }
 
-fn compute(host: *Host, data: usize) -> bool {
+fn compute(host: *Host, data: usize, input: *CrustScriptInput) -> bool {
     var instance: *u8 = host -> instance;
     var value: u64 = 20u64;
     if !crust_script_write(instance, data, (&value) as *u8, sizeof(u64)) {
         return false;
     }
-    var arg: u64 = data as u64;
+    if !crust_script_write(instance, input -> offset, (&data) as *u8, input -> size) {
+        return false;
+    }
     var result: CrustScriptResult = uninit;
-    if crust_script_start(instance, "compute", &arg, 1usize, &result) != CRUST_SCRIPT_YIELDED {
+    if crust_script_initialize(instance, &result) != CRUST_SCRIPT_DONE || host -> handler == 0u64 {
+        return false;
+    }
+    if crust_script_start(instance, "dispatch", &host -> handler, 1usize, &result) != CRUST_SCRIPT_YIELDED {
         return false;
     }
     if !crust_script_read(instance, data, (&value) as *u8, sizeof(u64)) || value != 21u64 {
@@ -53,7 +68,7 @@ fn compute(host: *Host, data: usize) -> bool {
     if crust_script_resume(instance, &result) != CRUST_SCRIPT_DONE {
         return false;
     }
-    return result.value == 42u64 && host -> calls == 1usize;
+    return crust_script_read(instance, data, (&value) as *u8, sizeof(u64)) && value == 42u64 && host -> calls == 1usize;
 }
 
 fn main(argc: i32, argv: **u8) -> i32 {
@@ -71,20 +86,37 @@ fn main(argc: i32, argv: **u8) -> i32 {
     }
     var host: Host = make Host {
         instance: null(*u8),
+        handler: 0u64,
         calls: 0usize
     };
-    var binding: CrustScriptBinding = make CrustScriptBinding {
-        name: "adjust",
-        call: adjust,
-        user: (&host) as *u8
+    var input: CrustScriptInput = uninit;
+    if !crust_script_has_initializer(module) || !crust_script_input(module, "output", &input) || input.size != sizeof(
+        usize
+    ) {
+        if !crust_script_release(module) {
+            return 2i32;
+        }
+        return 7i32;
+    }
+    var bindings: [CrustScriptBinding; 2] = make [CrustScriptBinding; 2] {
+        make CrustScriptBinding {
+            name: "subscribe",
+            call: subscribe,
+            user: (&host) as *u8
+        },
+        make CrustScriptBinding {
+            name: "adjust",
+            call: adjust,
+            user: (&host) as *u8
+        }
     };
     var data: usize = crust_script_data_start(module);
     host.instance = crust_script_create(
         module,
         data + sizeof(u64),
-        1usize,
-        &binding,
-        1usize,
+        2usize,
+        &bindings[0usize],
+        2usize,
         &error
     );
     if !crust_script_release(module) {
@@ -96,7 +128,8 @@ fn main(argc: i32, argv: **u8) -> i32 {
     }
     var ok: bool = crust_script_set_poll(host.instance, poll, (&host) as *u8) && compute(
         &host,
-        data
+        data,
+        &input
     );
     if !crust_script_destroy(host.instance) {
         return 4i32;

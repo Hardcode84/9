@@ -23,17 +23,25 @@ fn column(value: usize) -> bool {
 
 fn capture(m: *ScriptModule) -> bool {
     var i: usize = 0usize;
-    while i < m -> count {
-        var f: *ScriptFunction = &m -> functions[i];
+    while i <= m -> count {
+        var f: *ScriptFunction = m -> init;
+        if i < m -> count {
+            f = &m -> functions[i];
+        }
         var start: usize = f -> entry - 8usize;
         var end: usize = m -> code_size;
-        i = i + 1usize;
+        var invoke: usize = end;
         if i < m -> count {
-            end = m -> functions[i].entry - 8usize;
+            invoke = f -> invoke - (m -> code as usize);
+            end = m -> init -> entry - 8usize;
+            if i + 1usize < m -> count {
+                end = m -> functions[i + 1usize].entry - 8usize;
+            }
         }
+        i = i + 1usize;
         if start >= end || end > m -> code_size || !decimal(m -> slots) || !column(f -> signature) || !column(
             f -> count
-        ) || !column(f -> bytes) || !column(f -> invoke - (m -> code as usize) - start) {
+        ) || !column(f -> bytes) || !column(invoke - start) {
             return false;
         }
         while start < end {
@@ -68,7 +76,9 @@ fn main(argc: i32, argv: **u8) -> i32 {
         }
         return 3i32;
     }
-    var ok: bool = capture(m as *ScriptModule);
+    var ok: bool = (m as *ScriptModule) -> init != null(*ScriptFunction) && capture(
+        m as *ScriptModule
+    );
     if !crust_script_release(m) || !ok {
         return 4i32;
     }

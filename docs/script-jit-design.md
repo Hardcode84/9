@@ -40,7 +40,9 @@ build/windows/script-host.exe
 If you select a different build directory, pass its absolute path as the
 argument after `examples/script/main.crs`.
 
-The host puts 20 in the arena. The script calls a Crust callback.
+The host puts 20 in the arena and supplies its offset as an input.
+The initializer saves the offset in a global and registers a handler.
+The host calls the interface dispatcher. The handler calls a Crust callback.
 The callback adds one, writes 21 to the arena and returns 21. The host
 poll function sees the completed call and requests suspension. The host
 checks the arena and resumes the script.
@@ -65,25 +67,30 @@ The host needs no external compiler, assembler, linker, JavaScript engine,
 WebAssembly runtime, proof tools or child process.
 
 1. Call `crust_script_compile` with a source buffer, its byte count, the
-   arena size and an optional trusted interface. Use a byte count below
-   `UINT32_MAX`. Omit the final string terminator from this count.
-   A null result indicates an error. Read the byte offset and message
-   from `CrustScriptError`.
-2. Get the first writable offset with `crust_script_data_start`.
+   arena size and an optional trusted interface. Keep the combined source
+   length below `UINT32_MAX` bytes. Exclude the final string terminators.
+   A null result indicates an error. Read the source flag, byte offset
+   and message from `CrustScriptError`.
+2. Get the first free offset with `crust_script_data_start`.
+   Use `crust_script_input` to get the layout of each named input.
    Select the exclusive end of the host data and a positive frame count.
    Include the initial function in this count. Call `crust_script_create`
    for each instance. Supply one binding for each import.
    To make scheduling decisions on the execution thread, call
    `crust_script_set_poll(instance, poll, user)`. Check the Boolean result.
    See [Interrupt points](#interrupt-points).
-3. Put inputs in the arena with `crust_script_write`. Call
-   `crust_script_start` with the source name of a script function.
+3. Put inputs in the arena with `crust_script_write`. If
+   `crust_script_has_initializer(module)` is true, call
+   `crust_script_initialize(instance, result)` once. Wait for
+   `CRUST_SCRIPT_DONE` before you start a function.
+4. Call `crust_script_start` with the source name of a script or interface
+   function.
    Pass one `u64` per scalar argument. Use the low bits for narrow
    values, IEEE bits for floats and offsets for data pointers. Use
    zero or one for a Boolean. The host supplies the correct signature.
    The runtime checks the name and argument count.
-4. Pass a pointer to a `CrustScriptResult` as the last argument to
-   `crust_script_start` and `crust_script_resume`. Pass
+5. Pass a pointer to a `CrustScriptResult` as the last argument to
+   `crust_script_initialize`, `crust_script_start` and `crust_script_resume`. Pass
    `null(*CrustScriptResult)` if you need only the status.
    Check the returned `u32` status. On `CRUST_SCRIPT_DONE`,
    read the scalar bits in `value` and use
@@ -91,11 +98,102 @@ WebAssembly runtime, proof tools or child process.
    schedule a call to `crust_script_resume`. On `CRUST_SCRIPT_TRAPPED`,
    read `offset` and `reason`. A rejected API operation returns
    `CRUST_SCRIPT_INVALID` and preserves the invocation.
-5. Stop all users of an instance before you call `crust_script_destroy`.
+6. Stop all users of an instance before you call `crust_script_destroy`.
    Release the initial module reference with `crust_script_release`
    after you create the instances. Check both return values. If the
    system cannot release a published mapping, the caller retains the
    reference or instance and can try again.
+
+## Script programs
+
+A script can contain declarations and root statements. End each root
+statement with a semicolon. Include the semicolon after a root block,
+`if` or `while`. Use labels and jumps inside a block. Use `return` only
+in a function.
+
+Each top-level `var` reserves storage for the life of one instance.
+Block variables use the current call frame. A name cannot hide a visible
+name. Records, constants and functions are visible throughout the script.
+A root statement can refer directly to earlier variables. A function can
+refer to all script globals, including those declared after its body.
+
+The initializer executes root statements once in source order. The arena
+starts with zero bytes in the global region. An initializer can call a
+function that reads a later global. The function sees its current bytes.
+A declaration with `uninit` leaves those bytes unchanged.
+
+The initializer has no name or function index. It uses one call frame
+and has the same polls and traps as a function. Resume a suspended
+initializer with `crust_script_resume`. A second initialization request
+returns `CRUST_SCRIPT_INVALID`. A script with only declarations starts
+ready and rejects initialization. After a trap, create a new instance
+to try again. Keep registrations and other host changes pending until
+initialization succeeds.
+
+### Named inputs and handlers
+
+Use a trusted interface to define shared types, constants, inputs,
+operations and functions. For example, the host can supply this interface.
+
+```crust
+record Sample {
+    step: u64;
+    time: f64;
+}
+var sample: Sample = uninit;
+extern fn subscribe(handler: fn() -> unit) -> unit = "subscribe";
+fn dispatch(handler: fn() -> unit) -> unit {
+    handler();
+}
+```
+
+The script can register a handler during initialization.
+
+```crust
+var count: u64 = sample.step;
+fn update() -> unit {
+    count = count + 1u64;
+}
+subscribe(update);
+```
+
+Declare each interface input with `var` and `uninit`. The compiler rejects
+other interface statements. Interface functions can use only interface
+names and local names. They execute with the same permissions as the script.
+
+Call `crust_script_input(module, "sample", &layout)` before you release the
+module. Check the return value. Compare `size`, `alignment` and the field
+offsets with your host type. The [program test](../tests/script/program.c)
+uses `offsetof` for the field check. Copy the input to `layout.offset`
+before initialization and before each call that needs new data. The
+script can read the input. Direct assignments fail during checking.
+Stores through an alias trap. A pointer field can still refer to writable
+data. Use only arena offsets in such fields.
+
+In the registration callback, check the phase and reject a null handler.
+Keep the opaque function value with the instance. Pass it as one argument
+to `crust_script_start` with the name `dispatch`. Interface functions
+precede script functions in the lookup table. The number of script
+functions cannot increase the lookup work for this dispatcher.
+The indirect call accepts a script function, an interface function or
+an import with the required signature. Apply host policy on every import.
+Never use a function value as a native address or transfer it to another
+module.
+
+### Source locations
+
+On a compilation error, yield or trap, read `in_interface` and `offset`.
+A true flag selects the interface source. A false flag selects the script.
+Offsets count bytes from zero in that source. Keep both sources if you
+need line and column numbers. Rebuild hosts with the matching result
+and error records.
+
+An entry poll identifies the function declaration or the first root
+statement. A backward branch identifies the loop, `continue` or `goto`.
+A poll after an import identifies the opening parenthesis of the call.
+During the callback, use `crust_script_view_location(view, &location)`
+to copy that location. Keep the copy with any request that the host will
+check after the callback returns.
 
 ## Floating-point environment
 
@@ -106,7 +204,7 @@ Each instance uses the settings of the thread that starts or resumes it.
 For the [Crust numeric profile](crust0-spec.md#floating-point-operations),
 use round-to-nearest with ties to even. Mask floating-point exceptions
 and enable subnormal numbers. Check these settings before you compile,
-start or resume a script. An unmasked exception can interrupt the host
+initialize, start or resume a script. An unmasked exception can interrupt the host
 process before the runtime can return a status.
 
 Rounding affects decimal literals during compilation and arithmetic during
@@ -182,12 +280,14 @@ without a nonlocal jump across Crust calls. The
 [instance functions](../stages/script/instance.crs) retain the module for
 each instance and release it when the host destroys that instance.
 
-1. Read each declaration unit with `crust_read`. Run `crust_collect_unit`,
-   `crust_resolve_unit` and `crust_check_unit` in a fresh context.
-   Check the host interface before the script. Keep the host in control
-   of all inputs. Never execute a script as a compilation program.
-2. Reject a script that declares an external function. Require at least
-   one script function. Use the seed profile for records, arrays, constants,
+1. Check the interface before the script in a fresh context. The
+   [program reader](../stages/script/program.crs) uses `crust_read_one`.
+   Collect and resolve declarations. Check each root statement with
+   `crust_check_root`. Add each root variable to the global name table.
+   Check the function bodies and constants with `crust_check_unit`.
+   Never execute a script as a compilation program.
+2. Reject a script that declares an external function. Require a script
+   function or a root statement. Use the seed profile for records, arrays, constants,
    expressions and statements. Functions have scalar parameters and a
    scalar or unit result. Reject unsupported operations with a diagnostic.
 3. Assign data offsets, temporary slots and block targets. Emit bytes
@@ -242,8 +342,12 @@ Allocate all instance storage before entry. Keep three regions separate.
 Choose one power-of-two arena size `N` from 16 through 2³¹ bytes per module.
 For example, use 16 MiB. Zero the arena on creation. Copy the initial data
 into the cleared arena. Reserve offsets 0 through 7 for null. Put constants
-and strings next, then writable data. Set `data_end` between the first
-writable offset and `N`, inclusive. Allocate addressable local storage
+and strings next. Follow them with named inputs, writable script globals
+and the host transfer area, in that order. Align each object to its type.
+Start the transfer area at the next eight-byte boundary. Only
+`crust_script_write` can update the inputs. Script stores and callback
+writes must start at or above the writable region. Set `data_end` between
+`crust_script_data_start(module)` and `N`, inclusive. Allocate addressable local storage
 down from `N`. Check space above `data_end` before each frame allocation.
 Never wrap a stack cursor with the arena mask. All writable arena bytes,
 including locals in older calls, are accessible to the script.
@@ -251,7 +355,7 @@ including locals in older calls, are accessible to the script.
 Allocate one protected row per call level. Start each row with three
 eight-byte words. Store the return address, caller's arena cursor and
 result address in these words. Follow them with eight-byte temporary slots.
-Use the largest slot count for any function in the module.
+Use the largest slot count across the initializer and all functions.
 Recursion requires no host allocation.
 
 ### Pointers and memory operations
@@ -379,7 +483,7 @@ continues in generated code. A host thread can call
 An atomic exchange clears a pending request and takes priority over
 the host poll function.
 
-Use `crust_script_set_poll` on a ready or suspended instance to install
+Use `crust_script_set_poll` before initialization, between calls or during suspension to install
 a function of type `fn(*u8) -> bool`. Pass a null function to remove it.
 Keep the user pointer valid until replacement or destruction. Return
 false to continue or true to yield. Do not start or resume the same
@@ -415,6 +519,7 @@ instance, only the interrupt request may run concurrently with execution.
 
 | Initial state | Host action or execution result | Next state |
 | --- | --- | --- |
+| Pending initialization | Call `crust_script_initialize` | Running |
 | Ready | Start a script function with the correct arguments | Running |
 | Running | Return `yielded` to the host | Suspended |
 | Suspended | Resume the saved invocation | Running |
@@ -435,8 +540,8 @@ requires abnormal process termination.
 
 ## Host operations
 
-Pass a trusted, null-terminated string of `extern fn` declarations as
-`interface_source`. Bind each import by its link name. The host callback
+Pass a trusted, null-terminated string as `interface_source`. Use
+`extern fn` for each import. Bind each import by its link name. The host callback
 must implement the declared signature. Reject missing or duplicate
 bindings. Never resolve a script string as a native symbol. Keep native
 addresses and resource ownership in the host. Check every resource handle
@@ -493,6 +598,8 @@ make check-script-proof LEAN=lean
 - [Native](../proofs/script/Native.lean) proves the relative displacement
   calculation, bounds on the selected function record, separation of row
   headers, and space for the parameters and protected row after a push.
+  It also checks the arithmetic for aligned global storage and the source
+  offset in a yield result.
 
 [Generate.lean](../proofs/script/Generate.lean) writes the Crust
 [scalar templates](../stages/script/templates.crs) from the modeled
@@ -508,10 +615,11 @@ files byte for byte. It checks that only generated templates call
 It compares the scalar forms with an independent
 [assembly source](../tests/script/templates.s).
 The [capture check](../tools/script_capture.py) reads complete
-[functions](../tests/script/trace_guest.crs) from the
+[functions and an initializer](../tests/script/trace_guest.crs) from the
 [compiled library](../tests/script/trace.crs). It checks the fixed bytes,
 field offsets, jump destinations, call entries, poll sites and transfer
-bounds. It sends the scalar spans to the Lean checker.
+bounds. It excludes the initializer from the call table.
+It sends the scalar spans to the Lean checker.
 Require each native template to occur in the capture.
 
 The proof uses a restricted x86 model. It assumes correct effects for
@@ -552,7 +660,12 @@ The [timing test](../tests/script/integration.c) compares 256 calls on
 function separately. It also measures 100 module builds and 10000 empty
 calls with and without a requested yield. A separate loop calls an
 imported increment function 250000 times and checks the result and call
-count. The [interleaving test](../tests/script/interleave.c) inserts
+count. The dispatch test measures 101 batches of 600 calls after one
+warm-up batch. Each call updates an input, dispatches a typed handler,
+calls an import and updates a global. Compare an interface dispatcher
+with zero and 1000 extra functions. Compare the latter with the same
+dispatcher after the 1000 functions in the script.
+The [interleaving test](../tests/script/interleave.c) inserts
 a request after the first store in a separate executable.
 Check the numerical result before you compare times.
 

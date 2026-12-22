@@ -33,14 +33,43 @@ fn sj_report(
         *out = make CrustScriptResult {
             value: value,
             offset: offset,
-            reason: reason
+            reason: reason,
+            in_interface: false
         };
     }
     return status;
 }
 
-fn sj_trap(out: *CrustScriptResult, offset: usize, reason: *u8) -> u32 {
-    return sj_report(out, CRUST_SCRIPT_TRAPPED, 0u64, offset, reason);
+fn sj_location(m: *ScriptModule, site: u32, out: *CrustScriptLocation) -> unit {
+    out -> offset = site as usize;
+    out -> in_interface = out -> offset >= m -> source_size;
+    if out -> in_interface {
+        out -> offset = out -> offset - m -> source_size;
+    }
+}
+
+fn sj_view_location(v: *ScriptView, out: *CrustScriptLocation) -> bool {
+    if v == null(*ScriptView) || out == null(*CrustScriptLocation) {
+        return false;
+    }
+    sj_location(v -> module, v -> site, out);
+    return true;
+}
+
+fn sj_exit(
+    s: *ScriptInstance,
+    out: *CrustScriptResult,
+    status: u32,
+    site: u32,
+    reason: *u8
+) -> u32 {
+    if out != null(*CrustScriptResult) {
+        var loc: CrustScriptLocation = uninit;
+        sj_location(s -> view.module, site, &loc);
+        sj_report(out, status, 0u64, loc.offset, reason);
+        out -> in_interface = loc.in_interface;
+    }
+    return status;
 }
 
 fn sj_normalized(kind: u32, value: u64) -> u64 {
@@ -70,6 +99,7 @@ fn sj_service(s: *ScriptInstance, arg: *u64, loc: u32) -> u64 {
     var binding: *CrustScriptBinding = &s -> bindings[id];
     var callee: *ScriptFunction = &s -> functions[id];
     var result: u64 = 0u64;
+    s -> view.site = loc;
     if !binding -> call(
         binding -> user,
         (&s -> view) as *u8,
@@ -113,14 +143,20 @@ fn sj_execute(s: *ScriptInstance, out: *CrustScriptResult) -> u32 {
     if status == 0u64 {
         return sj_report(out, CRUST_SCRIPT_DONE, s -> slots[3usize], 0usize, null(*u8));
     }
-    if status == SJ_YIELD {
-        return sj_report(out, CRUST_SCRIPT_YIELDED, 0u64, 0usize, null(*u8));
-    }
     var kind: u64 = status >> 32u64;
-    if kind == 0u64 {
-        return sj_trap(out, (status - 1u64) as usize, "invalid arena access");
+    if kind == 1u64 {
+        return sj_exit(s, out, CRUST_SCRIPT_YIELDED, status as u32, null(*u8));
     }
-    return sj_trap(out, (status & 0xffffffffu64) as usize, sj_reason(kind));
+    if kind == 0u64 {
+        return sj_exit(
+            s,
+            out,
+            CRUST_SCRIPT_TRAPPED,
+            (status - 1u64) as u32,
+            "invalid arena access"
+        );
+    }
+    return sj_exit(s, out, CRUST_SCRIPT_TRAPPED, status as u32, sj_reason(kind));
 }
 
 fn sj_invalid(out: *CrustScriptResult) -> u32 {
@@ -133,6 +169,37 @@ fn sj_complete(s: *ScriptInstance, status: u32) -> u32 {
     }
     sj_unlock(s);
     return status;
+}
+
+const SJ_PENDING_INIT: u32 = 4u32;
+
+fn sj_has_init(m: *ScriptModule) -> bool {
+    return m != null(*ScriptModule) && m -> init != null(*ScriptFunction);
+}
+
+fn sj_begin_init(s: *ScriptInstance, out: *CrustScriptResult) -> u32 {
+    if !sj_acquire(s) {
+        return sj_invalid(out);
+    }
+    if s -> state != SJ_PENDING_INIT {
+        return sj_complete(s, sj_invalid(out));
+    }
+    return sj_enter(s, s -> view.module -> init, null(*u64), out);
+}
+
+fn sj_enter(
+    s: *ScriptInstance,
+    f: *ScriptFunction,
+    args: *u64,
+    out: *CrustScriptResult
+) -> u32 {
+    if !sj_push(s, f, args) {
+        return sj_complete(
+            s,
+            sj_exit(s, out, CRUST_SCRIPT_TRAPPED, f -> offset, "script stack exhausted")
+        );
+    }
+    return sj_complete(s, sj_execute(s, out));
 }
 
 fn sj_begin_call(
@@ -151,13 +218,7 @@ fn sj_begin_call(
         while i < m -> count {
             var callee: *ScriptFunction = &m -> functions[i];
             if count == callee -> count && sj_compare_names(name, callee -> name) == 0i32 {
-                if !sj_push(s, callee, args) {
-                    return sj_complete(
-                        s,
-                        sj_trap(out, callee -> offset as usize, "script stack exhausted")
-                    );
-                }
-                return sj_complete(s, sj_execute(s, out));
+                return sj_enter(s, callee, args, out);
             }
             i = i + 1usize;
         }

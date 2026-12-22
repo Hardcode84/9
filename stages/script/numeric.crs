@@ -28,7 +28,7 @@ fn sj_checked_math(p: *ScriptBuilder, e: *CrustExpr) -> unit {
     var t: *CrustType = e -> left -> type;
     var signed: bool = crust_type_signed(t);
     var bits: u32 = (8u64 * t -> size) as u32;
-    var loc: u32 = e -> loc.offset as u32;
+    var loc: u32 = sj_site(p, e -> loc.offset);
     if e -> op == CRUST_OP_SHL {
         native_shl(p, bits, loc);
     } else if e -> op == CRUST_OP_SHR {

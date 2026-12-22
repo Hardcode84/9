@@ -121,6 +121,64 @@ static void measure_import(void)
     CHECK(crust_script_destroy(s));
 }
 
+static int compare_time(const void *left, const void *right)
+{
+    uint64_t a = *(const uint64_t *)left, b = *(const uint64_t *)right;
+    return (a > b) - (a < b);
+}
+
+static void measure_dispatch(size_t helpers, bool trusted)
+{
+    const char dispatcher[] = "fn dispatch(cb:fn()->unit)->unit {cb();}";
+    const char body[] = "var counter:usize=0usize;"
+                        "fn step()->unit {if sample==counter {counter=inc(counter);}}"
+                        "fn handler()->fn()->unit {return step;}"
+                        "fn total()->usize {return counter;}";
+    char api[256] = "var sample:usize=uninit; extern fn inc(x:usize)->usize=\"inc\";";
+    char source[32768];
+    size_t i, n = 0, calls = 0, polls = 0;
+    uint64_t times[101], handler, sample = 0;
+    CrustScriptInput layout;
+    CrustScriptResult result;
+    CrustScriptBinding binding = {"inc", increment, &calls};
+    CrustScriptModule *m;
+    CrustScript *s;
+    for (i = 0; i < helpers; ++i) {
+        int bytes = snprintf(source + n, sizeof(source) - n, "fn helper%zu(x:u64)->unit {}", i);
+        CHECK(bytes > 0 && (size_t)bytes < sizeof(source) - n);
+        n += (size_t)bytes;
+    }
+    CHECK(n + sizeof(body) + sizeof(dispatcher) <= sizeof(source));
+    memcpy(source + n, body, sizeof(body));
+    strcat(trusted ? api : source, dispatcher);
+    m = crust_script_compile(source, strlen(source), 4096, api, NULL);
+    CHECK(m && crust_script_input(m, "sample", &layout) && layout.size == sizeof(sample));
+    s = crust_script_create(m, crust_script_data_start(m), 2, &binding, 1, NULL);
+    CHECK(s && crust_script_release(m));
+    CHECK(crust_script_initialize(s, NULL) == CRUST_SCRIPT_DONE);
+    CHECK(crust_script_start(s, "handler", NULL, 0, &result) == CRUST_SCRIPT_DONE);
+    handler = result.value;
+    CHECK(crust_script_set_poll(s, count_poll, &polls));
+    for (i = 0; i <= 101; ++i) {
+        uint64_t start = now();
+        size_t j;
+        for (j = 0; j < 600; ++j) {
+            CHECK(crust_script_write(s, layout.offset, &sample, sizeof(sample)));
+            CHECK(crust_script_start(s, "dispatch", &handler, 1, NULL) == CRUST_SCRIPT_DONE);
+            ++sample;
+        }
+        if (i)
+            times[i - 1] = now() - start;
+    }
+    CHECK(calls == sample && polls == 3 * sample);
+    CHECK(crust_script_start(s, "total", NULL, 0, &result) == CRUST_SCRIPT_DONE);
+    CHECK(result.value == sample && crust_script_destroy(s));
+    qsort(times, 101, sizeof(*times), compare_time);
+    printf("ns/600 calls, %zu helpers, %s dispatcher, median %llu p95 %llu\n", helpers,
+           trusted ? "interface" : "guest", (unsigned long long)times[50],
+           (unsigned long long)times[95]);
+}
+
 int main(void)
 {
     char source[4096];
@@ -143,5 +201,8 @@ int main(void)
     measure(m);
     CHECK(crust_script_release(m));
     measure_import();
+    measure_dispatch(0, true);
+    measure_dispatch(1000, true);
+    measure_dispatch(1000, false);
     return 0;
 }

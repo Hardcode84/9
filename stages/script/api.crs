@@ -8,17 +8,32 @@ const CRUST_SCRIPT_INVALID: u32 = 3u32;
 record CrustScriptError {
     offset: usize;
     message: [u8; 512];
+    in_interface: bool;
 }
 
+// On yield or trap, offset counts bytes from the start of the selected source.
 record CrustScriptResult {
     value: u64;
     offset: usize;
     reason: *u8;
+    in_interface: bool;
+}
+
+record CrustScriptInput {
+    offset: usize;
+    size: usize;
+    alignment: usize;
+}
+
+record CrustScriptLocation {
+    offset: usize;
+    in_interface: bool;
 }
 
 // Compilation, execution, polls and imports share the thread's floating-point environment.
 // For Crust arithmetic, use round-to-nearest with ties to even, masked exceptions and subnormals.
-// Set these controls before compile, start and resume. Restore them in callbacks that change them.
+// Set these controls before compilation, initialization, start and resume.
+// Restore them in callbacks that change them.
 // Save and restore exception flags in the host if necessary.
 
 // Polls and imports must return normally. Catch host exceptions inside the callback.
@@ -41,7 +56,12 @@ extern fn crust_script_compile(
 extern fn crust_script_release(module: *u8) -> bool = "crust_script_release";
 extern fn crust_script_data_start(module: *u8) -> usize = "crust_script_data_start";
 
-// Reserve offsets below data_end for constants and host data. Include the entry frame in frame_count.
+// Query a named, host-populated interface variable.
+extern fn crust_script_input(module: *u8, name: *u8, layout: *CrustScriptInput) -> bool = "crust_script_input";
+// Get the source of the current import call during a callback.
+extern fn crust_script_view_location(view: *u8, location: *CrustScriptLocation) -> bool = "crust_script_view_location";
+
+// Reserve host transfers from data_start through data_end exclusive. Include the entry frame in frame_count.
 extern fn crust_script_create(
     module: *u8,
     data_end: usize,
@@ -53,10 +73,15 @@ extern fn crust_script_create(
 // Stop all users first. If destruction fails, retain the handle and retry destruction.
 extern fn crust_script_destroy(script: *u8) -> bool = "crust_script_destroy";
 
+// Only the instance write operation can update inputs. View writes require writable script data.
 extern fn crust_script_write(script: *u8, offset: usize, data: *u8, length: usize) -> bool = "crust_script_write";
 extern fn crust_script_read(script: *u8, offset: usize, data: *u8, length: usize) -> bool = "crust_script_read";
 extern fn crust_script_view_write(view: *u8, offset: usize, data: *u8, length: usize) -> bool = "crust_script_view_write";
 extern fn crust_script_view_read(view: *u8, offset: usize, data: *u8, length: usize) -> bool = "crust_script_view_read";
+
+// If the module has root statements, initialize once after inputs and polling are ready.
+extern fn crust_script_has_initializer(module: *u8) -> bool = "crust_script_has_initializer";
+extern fn crust_script_initialize(script: *u8, result: *CrustScriptResult) -> u32 = "crust_script_initialize";
 
 // Use scalar bit patterns and arena offsets. Pass a null result if only the status is necessary.
 extern fn crust_script_start(

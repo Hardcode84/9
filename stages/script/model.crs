@@ -28,9 +28,16 @@ record ScriptFunction {
     offset: u32;
 }
 
+record ScriptInput {
+    layout: CrustScriptInput;
+    name: *u8;
+    next: *ScriptInput;
+}
+
 record ScriptModule {
     storage: CrustArena;
     functions: *ScriptFunction;
+    init: *ScriptFunction;
     code: *u8;
     initial: *u8;
     code_size: usize;
@@ -39,11 +46,16 @@ record ScriptModule {
     slots: usize;
     size: usize;
     writable: usize;
+    data_start: usize;
+    input_start: usize;
+    inputs: *ScriptInput;
+    source_size: usize;
     refs: usize;
 }
 
 record ScriptBuilder {
     ctx: *CrustContext;
+    source: *CrustSource;
     module: *ScriptModule;
     function: *ScriptFunction;
     types: **CrustType;
@@ -60,6 +72,7 @@ record ScriptBuilder {
 record ScriptView {
     data: *u8;
     module: *ScriptModule;
+    site: u32;
 }
 
 record ScriptInstance {

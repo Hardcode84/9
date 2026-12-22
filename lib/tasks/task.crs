@@ -80,7 +80,7 @@ fn ts_new_node(
     if bytes > sizeof(TsSlot) - sizeof(TsBlock) - sizeof(TsNode) {
         n -> payload = ts_alloc(1usize, bytes);
         if n -> payload == null(*u8) {
-            ts_recycle(n as *u8, ctx.worker);
+            ts_recycle(n as *u8, ctx.worker, false);
             return null(*TsNode);
         }
     } else {
@@ -95,7 +95,7 @@ fn ts_new_node(
         if bytes > sizeof(TsSlot) - sizeof(TsBlock) - sizeof(TsNode) {
             ts_free(n -> payload);
         }
-        ts_recycle(n as *u8, ctx.worker);
+        ts_recycle(n as *u8, ctx.worker, false);
         return null(*TsNode);
     }
     ts_event_init(&n -> event, p);

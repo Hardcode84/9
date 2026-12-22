@@ -68,52 +68,98 @@ fn ts_arena(ctx: *Context) -> *TsArena {
     }
     return &ctx -> scope.pool -> host;
 }
-fn ts_refill(a: *TsArena) -> unit {
-    ts_lock(&a -> lock);
-    a -> local = a -> remote;
-    a -> remote = null(*TsBlock);
-    ts_unlock(&a -> lock);
-    if a -> local != null(*TsBlock) {
+fn ts_refill(a: *TsArena, bin: *TsBin, stride: usize) -> unit {
+    ts_lock(&bin -> lock);
+    bin -> local = bin -> remote;
+    bin -> remote = null(*TsBlock);
+    ts_unlock(&bin -> lock);
+    if bin -> local != null(*TsBlock) {
         return;
     }
-    var page: *TsPage = ts_alloc(1usize, sizeof(TsPage)) as *TsPage;
+    var page: *TsPage = ts_alloc(1usize, sizeof(TsPage) + 128usize * stride) as *TsPage;
     if page == null(*TsPage) {
         return;
     }
     page -> next = a -> pages;
     a -> pages = page;
+    // Both slot layouts have word alignment, as does the page header.
+    var slots: *u8 = (page + 1isize) as *u8;
     var i: usize = 0usize;
     while i < 128usize {
-        var block: *TsBlock = &page -> slots[i].header;
-        block -> home = a;
-        block -> next = a -> local;
-        a -> local = block;
+        var block: *TsBlock = &slots[i * stride] as *TsBlock;
+        block -> home = bin;
+        block -> next = bin -> local;
+        bin -> local = block;
         i = i + 1usize;
     }
 }
 fn ts_slot(a: *TsArena, size: usize) -> *u8 {
-    if a -> local == null(*TsBlock) {
-        ts_refill(a);
+    var bin: *TsBin = &a -> nodes;
+    var stride: usize = sizeof(TsSlot);
+    if size <= sizeof(TsEdge) {
+        bin = &a -> small;
+        stride = sizeof(TsSmallSlot);
     }
-    var slot: *TsBlock = a -> local;
+    if bin -> local == null(*TsBlock) {
+        ts_refill(a, bin, stride);
+    }
+    var slot: *TsBlock = bin -> local;
     if slot == null(*TsBlock) {
         return null(*u8);
     }
-    a -> local = slot -> next;
+    bin -> local = slot -> next;
     return ts_clear((slot + 1isize) as *u8, 0i32, size);
 }
-fn ts_recycle(ptr: *u8, w: *TsWorker) -> unit {
-    var slot: *TsBlock = (ptr as *TsBlock) - 1isize;
-    var a: *TsArena = slot -> home;
-    if w != null(*TsWorker) && &w -> arena == a {
-        slot -> next = a -> local;
-        a -> local = slot;
-        return;
+fn ts_send_blocks(head: *TsBlock, tail: *TsBlock) -> unit {
+    var bin: *TsBin = head -> home;
+    ts_lock(&bin -> lock);
+    tail -> next = bin -> remote;
+    bin -> remote = head;
+    ts_unlock(&bin -> lock);
+}
+fn ts_flush(pending_returns: *TsBatch) -> unit {
+    if pending_returns -> count != 0usize {
+        ts_send_blocks(pending_returns -> head, pending_returns -> tail);
+        pending_returns -> count = 0usize;
+        pending_returns -> head = null(*TsBlock);
+        pending_returns -> tail = null(*TsBlock);
     }
-    ts_lock(&a -> lock);
-    slot -> next = a -> remote;
-    a -> remote = slot;
-    ts_unlock(&a -> lock);
+}
+// Workers return blocks only within their own pool. All bins stay live
+// until the host joins the workers, including the last flush on exit.
+fn ts_flush_worker(w: *TsWorker) -> unit {
+    ts_flush(&w -> returned_nodes);
+    ts_flush(&w -> returned_edges);
+}
+fn ts_batch(pending_returns: *TsBatch, slot: *TsBlock) -> unit {
+    if pending_returns -> count != 0usize && pending_returns -> head -> home != slot -> home {
+        ts_flush(pending_returns);
+    }
+    if pending_returns -> count == 0usize {
+        pending_returns -> tail = slot;
+    }
+    slot -> next = pending_returns -> head;
+    pending_returns -> head = slot;
+    pending_returns -> count = pending_returns -> count + 1usize;
+    if pending_returns -> count == 16usize {
+        ts_flush(pending_returns);
+    }
+}
+fn ts_recycle(ptr: *u8, w: *TsWorker, edge: bool) -> unit {
+    var slot: *TsBlock = (ptr as *TsBlock) - 1isize;
+    var bin: *TsBin = slot -> home;
+    if w == null(*TsWorker) {
+        ts_send_blocks(slot, slot);
+    } else if bin == &w -> arena.nodes || bin == &w -> arena.small {
+        slot -> next = bin -> local;
+        bin -> local = slot;
+    } else if edge {
+        // Keep edge returns separate so each task release can extend
+        // both chains. Only the block header selects the destination.
+        ts_batch(&w -> returned_edges, slot);
+    } else {
+        ts_batch(&w -> returned_nodes, slot);
+    }
 }
 fn ts_dispose(a: *TsArena) -> unit {
     var page: *TsPage = a -> pages;

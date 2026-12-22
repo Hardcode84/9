@@ -169,11 +169,13 @@ fn ts_entry(data: *u8) -> *u8 {
     while ts_read(&w -> pool -> phase) == TS_RUNNING {
         var n: *TsNode = ts_next(w);
         if n == null(*TsNode) {
+            ts_flush_worker(w);
             n = ts_park(w);
         }
         if n != null(*TsNode) {
             ts_run(n, w);
         }
     }
+    ts_flush_worker(w);
     return null(*u8);
 }

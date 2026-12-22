@@ -42,6 +42,58 @@ fn make_large() -> Large {
         m: 0u64
     };
 }
+fn wait_step(state: mut usize, ctx: read Context) -> Step {
+    state = state + 1usize;
+    return done();
+}
+fn inputs(start: read ExternalPair, count: usize) -> Dependencies {
+    var deps: Dependencies = deps_new();
+    var i: usize = 0usize;
+    while i < count {
+        if deps_add(mut deps, external_event(read start)) != TASK_OK {
+            trap;
+        }
+        i = i + 1usize;
+    }
+    return move deps;
+}
+fn check_edges(ctx: read Context) -> Task!(usize) {
+    let value(start) = external_begin(read ctx) else error(code) {
+        trap;
+    }
+    // The finish event and 120 edges leave seven slots in the first small slab.
+    var i: usize = 0usize;
+    while i < 15usize {
+        let value(t) = spawn!(usize)(read ctx, i, wait_step, inputs(read start, 8usize)) else error(
+            e
+        ) {
+            trap;
+        }
+        i = i + 1usize;
+    }
+    fail_allocation(1usize);
+    let error(r) = spawn!(usize)(read ctx, 41usize, wait_step, inputs(read start, 8usize)) else value(
+        t
+    ) {
+        trap;
+    }
+    if r.error != TASK_CAPACITY || r.state != 41usize {
+        trap;
+    }
+    // Retry without a new slab. All seven partial reservations must be available.
+    fail_allocation(1usize);
+    let value(retry) = spawn!(usize)(
+        read ctx,
+        r.state,
+        wait_step,
+        inputs(read start, 7usize)
+    ) else error(e) {
+        trap;
+    }
+    fail_allocation(0usize);
+    complete(external_completion(move start), TASK_OK);
+    return move retry;
+}
 fn check_scope(host: read TaskHost, pool: read Pool) -> unit {
     fail_allocation(2usize);
     let error(code) = scope_open(read pool) else value(s) {
@@ -53,9 +105,18 @@ fn check_scope(host: read TaskHost, pool: read Pool) -> unit {
     let value(scope) = scope_open(read pool) else error(e) {
         trap;
     }
+    var retry_task: Task!(usize) = task_empty!(usize)();
     {
         var ctx: Context = scope_context(read scope);
         fail_allocation(1usize);
+        let error(node_error) = external_begin(read ctx) else value(pair) {
+            trap;
+        }
+        if node_error != TASK_CAPACITY {
+            trap;
+        }
+        // The first allocation supplies the node slab. Fail the large payload.
+        fail_allocation(2usize);
         let error(r) = spawn!(Large)(read ctx, make_large(), large_step, deps_new()) else value(t) {
             trap;
         }
@@ -68,9 +129,10 @@ fn check_scope(host: read TaskHost, pool: read Pool) -> unit {
         ) {
             trap;
         }
+        task_replace!(usize)(mut retry_task, check_edges(read ctx));
     }
     var finish: Event = scope_finish(mut scope);
-    if event_join(read host, read finish) != TASK_OK {
+    if event_join(read host, read finish) != TASK_OK || task_take!(usize)(mut retry_task) != 42usize {
         trap;
     }
 }

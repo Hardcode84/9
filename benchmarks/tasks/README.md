@@ -46,3 +46,23 @@ start barrier and holds the lock for 100 ms. The test measures process
 CPU time and elapsed time from the barrier to the end of the sleep.
 The owner then releases the lock and waits for all eight threads.
 To compare builds, pass both library paths in the same command.
+
+## Pending dependency storage on Linux
+
+The [fan-in test](fanin.crs) submits 8,192 tasks to a four-worker pool.
+Each task waits on eight references to the same external event. The host
+completes the event after submission. All 65,536 edges are live together.
+Each extra argument repeats the batch in the same pool.
+
+```sh
+build/crust examples/tasks/main.crs -o build/fanin benchmarks/tasks/fanin.crs
+valgrind --tool=massif --time-unit=B --massif-out-file=build/fanin.massif build/fanin
+awk -F= '/^mem_heap_B=/ && $2 > peak { peak = $2 } END { print peak }' build/fanin.massif
+valgrind --leak-check=full --error-exitcode=1 build/fanin reuse repeat
+```
+
+The peak includes the pool, the slabs, and other heap allocations in the
+process. For a timing comparison, select four CPUs and run each build
+with four extra arguments. Rotate the build order over 15 trials. Compare
+median elapsed time and total process CPU time for five batches. Run
+the timing tests without Valgrind.

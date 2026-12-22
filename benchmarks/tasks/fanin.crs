@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn consume(state: mut usize, ctx: read Context) -> Step {
+    return done();
+}
+fn submit(ctx: read Context, start: read ExternalPair) -> unit {
+    var deps: Dependencies = deps_new();
+    var i: usize = 0usize;
+    while i < 8usize {
+        if deps_add(mut deps, external_event(read start)) != TASK_OK {
+            trap;
+        }
+        i = i + 1usize;
+    }
+    let value(task) = spawn!(usize)(read ctx, 0usize, consume, move deps) else error(e) {
+        trap;
+    }
+}
+fn batch(host: read TaskHost, pool: read Pool) -> unit {
+    let value(scope) = scope_open(read pool) else error(code) {
+        trap;
+    }
+    {
+        var ctx: Context = scope_context(read scope);
+        let value(start) = external_begin(read ctx) else error(code) {
+            trap;
+        }
+        var i: usize = 0usize;
+        while i < 8192usize {
+            submit(read ctx, read start);
+            i = i + 1usize;
+        }
+        complete(external_completion(move start), TASK_OK);
+    }
+    var finish: Event = scope_finish(mut scope);
+    if event_join(read host, read finish) != TASK_OK {
+        trap;
+    }
+}
+fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
+    let value(pool) = pool_open(read host, 4u32) else error(code) {
+        trap;
+    }
+    var i: i32 = 0i32;
+    while i < argc {
+        batch(read host, read pool);
+        i = i + 1i32;
+    }
+    pool_shutdown(read host, mut pool);
+    return 0i32;
+}

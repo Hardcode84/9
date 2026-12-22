@@ -8,7 +8,7 @@ fn ts_event_init(e: *TsEvent, p: *TsPool) -> unit {
 fn ts_event_release(e: *TsEvent, w: *TsWorker) -> unit {
     if ts_last(&e -> refs) {
         var p: *TsPool = e -> pool;
-        ts_recycle(e as *u8, w);
+        ts_recycle(e as *u8, w, false);
         ts_pool_release(p);
     }
 }
@@ -59,7 +59,7 @@ fn external_begin(ctx: read Context) -> Result!(ExternalPair, usize) {
     }
     var fault: usize = ts_admit(&ctx);
     if fault != TASK_OK {
-        ts_recycle(n as *u8, ctx.worker);
+        ts_recycle(n as *u8, ctx.worker, false);
         return err!(ExternalPair, usize)(fault);
     }
     n -> scope = &ctx.scope;

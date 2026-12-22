@@ -10,7 +10,7 @@ const TASK_PLATFORM: usize = 6usize;
 
 record TsBlock {
     next: *TsBlock;
-    home: *TsArena;
+    home: *TsBin;
 }
 opaque;
 record TsSlot {
@@ -19,16 +19,31 @@ record TsSlot {
     payload: [usize; 13];
 }
 opaque;
+record TsSmallSlot {
+    header: TsBlock;
+    edge: TsEdge;
+}
+opaque;
 record TsPage {
     next: *TsPage;
-    slots: [TsSlot; 128];
 }
 opaque;
 record TsArena {
     pages: *TsPage;
+    nodes: TsBin;
+    small: TsBin;
+}
+opaque;
+record TsBin {
     local: *TsBlock;
     remote: *TsBlock;
     lock: usize;
+}
+opaque;
+record TsBatch {
+    head: *TsBlock;
+    tail: *TsBlock;
+    count: usize;
 }
 opaque;
 record TsFifo {
@@ -45,6 +60,8 @@ record TsWorker {
     random: usize;
     turns: usize;
     arena: TsArena;
+    returned_nodes: TsBatch;
+    returned_edges: TsBatch;
     inbox: TsFifo;
     yields: TsFifo;
     top: usize;

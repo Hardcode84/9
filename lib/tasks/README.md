@@ -103,6 +103,26 @@ for `k` dependencies, excluding allocation and contention. A cycle can
 stall until cancellation. Events can cross scopes in one pool. Use an
 external completion to connect pools.
 
+## Task storage
+
+The host and each worker have separate [arenas](storage.crs). Each arena
+allocates slabs of 128 slots on demand. On x64, each task uses one 256-byte
+slot. This includes 104 bytes for the callback, the result flag, padding,
+and state. If the payload exceeds 104 bytes, the scheduler allocates it
+separately.
+
+Each pending input uses one 64-byte slot for its dependency edge. The
+scope finish event also uses one 64-byte slot. A task with an inline
+payload and eight pending inputs uses 768 bytes of slot storage. A
+dependency list stores its first eight event references inline. Each
+additional reference requires a separate allocation.
+
+Workers reuse local slots directly. A worker can return up to 16 slots to
+one remote free list with one lock acquisition. It sends a partial batch
+when the destination changes, before it parks, and before it exits.
+Releases without a worker context return slots immediately. The pool
+frees its slabs when the last pool reference expires.
+
 ## Observe results
 
 `event_clone` makes another observer. `event_poll` returns `TASK_PENDING`

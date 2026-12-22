@@ -83,7 +83,7 @@ fn ts_clear_edges(n: *TsNode, w: *TsWorker) -> unit {
         var edge: *TsEdge = n -> edges;
         n -> edges = edge -> sibling;
         ts_event_release(edge -> event, w);
-        ts_recycle(edge as *u8, w);
+        ts_recycle(edge as *u8, w, true);
     }
 }
 fn ts_reserve_edge(n: *TsNode, e: *TsEvent, a: *TsArena) -> bool {

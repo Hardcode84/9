@@ -7,12 +7,12 @@ const TS_STOPPED: usize = 2usize;
 fn ts_stop_pool(p: *TsPool, limit: usize) -> unit {
     ts_lock(&p -> park_lock);
     var old: usize = ts_change(&p -> phase, TS_STOPPED, TS_SEQ_CST);
+    ts_unlock(&p -> park_lock);
     if old == TS_STARTING {
         ts_wake(&p -> phase, true);
     }
-    ts_unlock(&p -> park_lock);
     while ts_read(&p -> idle) != 0usize {
-        ts_signal(p);
+        ts_wake_idle(p, null(*TsWorker));
     }
     var i: usize = 1usize;
     while i < limit {

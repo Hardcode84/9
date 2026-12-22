@@ -50,6 +50,36 @@ Alternate the builds over 11 trials per width. Compare median process
 elapsed time and voluntary context switches. The interval includes
 startup and shutdown.
 
+## Flight replay on Linux
+
+The [flight driver](flight.py) uses the separate Apsides game benchmark
+at revision `57d5514`. Use Python 3.10 or later. In the game checkout,
+build `build/scheduling-bench` with each scheduler. Keep the same compiler,
+controller, game sources and build options. Force a rebuild after you
+change the task sources. Save both executables in the game build directory.
+
+Run the driver from the game directory. Set `DRIVER` to the path of
+`benchmarks/tasks/flight.py` in this repository. Select eight physical
+cores that share an L3 cache.
+
+```sh
+taskset -c 8-15 python3 "$DRIVER" build/before build/after
+```
+
+The driver assigns the host to the first CPU and each worker to a
+different CPU during startup. It runs both builds in order and then
+in reverse order. Each replay discards one flight and measures five
+flights of 7,500 ticks. Compare the medians for one script, seven
+additional counters and seven additional compute tasks. Check the
+orbit tests and the update times at maximum warp. The CPU times and
+context switches include all cases, startup and shutdown.
+
+Use separate runs for timing and event counts. Performance counters
+can change the wake latency. For counts, run only the eight-script
+counter case. Count worker notifications, returns to idle without a
+task, kernel wake calls for workers and the parking lock, and inbox lock
+acquisitions. Divide totals by six to include the warm-up flight.
+
 ## Lock contention on Linux
 
 Select two available CPUs. The commands below use CPUs 0 and 1.

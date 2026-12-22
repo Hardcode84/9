@@ -46,9 +46,8 @@ record TsBatch {
     count: usize;
 }
 opaque;
-record TsFifo {
-    head: *TsNode;
-    tail: *TsNode;
+record TsInbox {
+    tail: usize;
     lock: usize;
 }
 opaque;
@@ -57,13 +56,15 @@ record TsWorker {
     thread: usize;
     sleeping: usize;
     idle_next: *TsWorker;
+    source: *TsWorker;
+    waking: usize;
     random: usize;
     turns: usize;
     arena: TsArena;
     returned_nodes: TsBatch;
     returned_edges: TsBatch;
-    inbox: TsFifo;
-    yields: TsFifo;
+    inbox: TsInbox;
+    yields: *TsNode;
     top: usize;
     gap: [usize; 7];
     bottom: usize;
@@ -81,6 +82,7 @@ record TsPool {
     phase: usize;
     idle: usize;
     park_lock: usize;
+    epoch: usize;
 }
 opaque;
 record TsShard {

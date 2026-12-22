@@ -127,6 +127,26 @@ iteration so that a task that yields often cannot delay device service.
 When one pool depends on a second pool, make sure that the second pool
 can run while the host waits in the first pool.
 
+## Worker notification
+
+The first task in a deque requests a worker. If a worker is already
+on its way to that deque, it checks the deque first. After a successful
+steal, the worker can request another worker before it starts the
+callback. The decision uses the remaining queue depth and the number
+of workers on their way to the deque. A burst can use all workers.
+
+External completions and overflow tasks go to shared inboxes. An empty
+inbox needs only an atomic read. The first entry requests a search.
+Each participant that takes an entry requests another search if more
+entries remain.
+
+Workers search the queues outside the parking lock. A worker records
+the notification counter before the search. It registers as idle, then
+checks the counter again. A change makes it retry. A producer releases
+the parking lock before it calls the operating system to wake a worker.
+After useful work, a worker polls its own wait word for a short time
+before it sleeps. Each failed search reduces the polling time.
+
 ## Task storage
 
 The host and each worker have separate [arenas](storage.crs). Each arena

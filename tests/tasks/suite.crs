@@ -236,7 +236,7 @@ fn overflow(host: read TaskHost, pool: read Pool) -> unit {
 }
 // One worker publishes the batch. All workers return the completed tasks
 // and dependency edges to the same host arena.
-fn shared_batch(host: read TaskHost, pool: read Pool, count: usize) -> unit {
+fn release_batch(pool: read Pool, count: usize) -> Event {
     var scope: Scope = open_scope(read pool);
     var start: ExternalPair = gate(read scope);
     var i: usize = 0usize;
@@ -246,8 +246,35 @@ fn shared_batch(host: read TaskHost, pool: read Pool, count: usize) -> unit {
     }
     var finish: Event = scope_finish(mut scope);
     complete(external_completion(move start), TASK_OK);
+    return move finish;
+}
+fn shared_batch(host: read TaskHost, pool: read Pool, count: usize) -> unit {
+    var finish: Event = release_batch(read pool, count);
     if event_join(read host, read finish) != TASK_OK {
         trap;
+    }
+}
+fn observe_batch(finish: Event) -> unit {
+    while event_poll(read finish) == TASK_PENDING {}
+    if event_poll(read finish) != TASK_OK {
+        trap;
+    }
+}
+// Keep the host out of the scheduler. Each burst has only one source
+// of work, either the host deque or an external completion in an inbox.
+fn worker_bursts(pool: read Pool) -> unit {
+    var round: usize = 0usize;
+    while round < 64usize {
+        var scope: Scope = open_scope(read pool);
+        var count: usize = 1usize + (round % 9usize);
+        var i: usize = 0usize;
+        while i < count {
+            var task: Task!(usize) = wait_for(read scope, deps_new());
+            i = i + 1usize;
+        }
+        observe_batch(scope_finish(mut scope));
+        observe_batch(release_batch(read pool, count));
+        round = round + 1usize;
     }
 }
 fn cancelled_external(host: read TaskHost, pool: read Pool) -> unit {
@@ -319,6 +346,7 @@ fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
     exercise(read host, 1u32);
     exercise(read host, 4u32);
     var pool: Pool = open_pool(read host, 8u32);
+    worker_bursts(read pool);
     shared_batch(read host, read pool, 2048usize);
     shared_batch(read host, read pool, 2047usize);
     shared_batch(read host, read pool, 17usize);

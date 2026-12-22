@@ -150,7 +150,7 @@ fn ts_yield(n: *TsNode, w: *TsWorker) -> unit {
     if w -> pool -> width > 1usize && w == &w -> pool -> workers[0usize] {
         ts_enqueue(n, null(*TsWorker));
     } else {
-        ts_fifo_push(&w -> yields, n);
+        w -> yields = ts_append(w -> yields, n);
     }
 }
 fn ts_run(n: *TsNode, w: *TsWorker) -> unit {

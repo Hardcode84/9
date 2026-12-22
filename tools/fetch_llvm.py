@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import http.client
 import json
+import os
 import platform
 import re
 import sys
@@ -20,13 +21,15 @@ API = "https://api.github.com/repos/llvm/llvm-project"
 DEFAULT_DIRECTORY = Path(__file__).resolve().parents[1] / "build/toolchains/llvm"
 
 
-def open_url(url):
+def open_url(url, *, token=None):
     request = urllib.request.Request(url, headers={"User-Agent": "crust-llvm-fetch"})
+    if token:
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
     return urllib.request.urlopen(request, timeout=60)
 
 
-def read_json(url):
-    with open_url(url) as response:
+def github_json(path):
+    with open_url(f"{API}/{path}", token=os.environ.get("GITHUB_TOKEN")) as response:
         return json.load(response)
 
 
@@ -35,7 +38,7 @@ def release_asset(profile):
     page_size = 10
     page = 1
     while True:
-        releases = read_json(f"{API}/releases?per_page={page_size}&page={page}")
+        releases = github_json(f"releases?per_page={page_size}&page={page}")
         for release in releases:
             tag = release["tag_name"]
             if release["draft"] or release["prerelease"]:
@@ -59,7 +62,7 @@ def release_asset(profile):
 
 def resolve(channel, profile="linux_x64"):
     if channel == "main":
-        revision = read_json(f"{API}/commits/main")["sha"]
+        revision = github_json("commits/main")["sha"]
         if not re.fullmatch(r"[0-9a-f]{40}", revision):
             raise ValueError("upstream main response has no full commit ID")
         return {

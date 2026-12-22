@@ -54,6 +54,10 @@ The fetch checks the archive against the SHA-256 digest from
 the GitHub release API. Python must provide `tarfile.data_filter` for safe
 archive extraction; Python 3.12 includes it.
 
+Set `GITHUB_TOKEN` to authenticate GitHub API requests for release and
+commit data. CI supplies a read-only token for the fetch step. The tool
+omits the token from archive downloads and redirected requests.
+
 The main target resolves upstream `main` to a full commit ID and downloads its
 source archive over HTTPS. It records the archive SHA-256 after download.
 This target supplies sources. It does not compile LLVM.

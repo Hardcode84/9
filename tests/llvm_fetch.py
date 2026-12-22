@@ -6,10 +6,12 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import sys
 import tarfile
 import tempfile
 import unittest
+import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
@@ -86,7 +88,7 @@ class FetchTests(unittest.TestCase):
             self.routes[RELEASES] = json.dumps([dict(newest, assets=assets), older]).encode()
             with self.assertRaisesRegex(ValueError, error):
                 FETCH.fetch("release", self.directory)
-        self.assertEqual(self.requests, [RELEASES, RELEASES])
+        self.assertEqual([r.full_url for r in self.requests], [RELEASES, RELEASES])
 
     def test_windows_archive_paths(self):
         for name in ("llvm/bin/tool:stream", "llvm/..\\escape"):
@@ -103,16 +105,37 @@ class FetchTests(unittest.TestCase):
         self.directory = Path(self.work.name)
         self.routes = {}
         self.requests = []
-        self.network = patch.object(FETCH, "open_url", self.open_url)
+        self.network = patch("urllib.request.urlopen", self.open_url)
         self.network.start()
         self.addCleanup(self.network.stop)
 
-    def open_url(self, url):
-        self.requests.append(url)
-        value = self.routes[url]
+    def open_url(self, request, timeout):
+        self.requests.append(request)
+        value = self.routes[request.full_url]
         if isinstance(value, Exception):
             raise value
         return io.BytesIO(value)
+
+    def test_api_token_scope(self):
+        for channel, revision in (("release", "llvmorg-23.1.3"), ("main", "a" * 40)):
+            self.upstream(channel, revision)
+            self.requests.clear()
+            with patch.dict(os.environ, GITHUB_TOKEN="test-token"):
+                FETCH.fetch(channel, self.directory)
+            metadata, download = self.requests
+            self.assertEqual(metadata.get_header("Authorization"), "Bearer test-token")
+            self.assertFalse(download.has_header("Authorization"))
+            redirect = urllib.request.HTTPRedirectHandler().redirect_request(
+                metadata, None, 302, "Found", {}, "https://example.org/redirect"
+            )
+            self.assertFalse(redirect.has_header("Authorization"))
+
+    def test_anonymous_fetch(self):
+        self.upstream("release", "llvmorg-23.1.3")
+        with patch.dict(os.environ):
+            os.environ.pop("GITHUB_TOKEN", None)
+            FETCH.fetch("release", self.directory)
+        self.assertFalse(any(r.has_header("Authorization") for r in self.requests))
 
     def upstream(self, channel, revision, payload=None, profile="linux_x64"):
         data = archive(channel, profile=profile) if payload is None else payload

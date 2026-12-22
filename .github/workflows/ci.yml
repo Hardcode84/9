@@ -97,11 +97,6 @@ jobs:
             mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-python-pip
             mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-compiler-rt
             mingw-w64-ucrt-x86_64-rust mingw-w64-ucrt-x86_64-sqlite3 curl unzip tar zstd
-      - name: Fetch LLVM for Windows
-        if: runner.os == 'Windows' && (matrix.suite.name == 'llvm')
-        run: |
-          llvm_directory=$(python3 tools/fetch_llvm.py release --profile windows_x64)
-          echo "CRUST_LLVM_DIRECTORY=$llvm_directory" >> "$GITHUB_ENV"
       - name: Install shared validation dependencies
         if: runner.os == 'Windows'
         run: |
@@ -150,9 +145,12 @@ jobs:
           test -f "$icd"
           echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
       - name: Fetch the latest released LLVM
-        if: runner.os == 'Linux' && (matrix.suite.name == 'llvm')
+        if: matrix.suite.name == 'llvm'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          llvm_directory=$(python3 tools/fetch_llvm.py release)
+          set -e
+          llvm_directory=$(python3 tools/fetch_llvm.py release --profile "$PROFILE")
           echo "CRUST_LLVM_DIRECTORY=$llvm_directory" >> "$GITHUB_ENV"
       - name: Restore SPIR-V tools with resource name metadata
         if: matrix.suite.name == 'llvm'

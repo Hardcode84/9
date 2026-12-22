@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn integrate(positions: *f64, velocities: *f64, count: usize, dt: f64) -> unit {
+    var i: usize = 0usize;
+    while i < count {
+        positions[i] = positions[i] + velocities[i] * dt;
+        i = i + 1usize;
+    }
+}

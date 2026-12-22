@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const SJ_COPY: u32 = 9u32;
+const SJ_LOAD: u32 = 0u32;
+const SJ_STORE: u32 = 1u32;
+const SJ_PACK: u32 = 2u32;
+const SJ_FIELD: u32 = 3u32;
+const SJ_ELEMENT: u32 = 4u32;
+
+extern fn script_copy(p: *u8, op: u32, total: u64, pos: u64, part: *CrustType) -> unit = "script_copy";
+
+fn sj_transfer(
+    p: *u8,
+    dst: usize,
+    op: u32,
+    total: u64,
+    pos: u64,
+    part: *CrustType,
+    offset: usize
+) -> unit {
+    sj_end(p, SJ_COPY, null(*u8), dst, offset, null(*CrustExpr));
+    script_copy(p, op, total, pos, part);
+    sj_start(p, null(*u8));
+}
+
+fn sj_slots(t: *CrustType) -> usize {
+    return ((t -> size + 7u64) / 8u64) as usize;
+}
+
+fn sj_construct(p: *u8, dst: usize, e: *CrustExpr) -> unit {
+    var tmp: usize = dst + sj_slots(e -> type);
+    var field: *CrustInit = e -> inits;
+    while field != null(*CrustInit) {
+        sj_value(p, tmp, field -> value);
+        sj_transfer(
+            p,
+            dst,
+            SJ_PACK,
+            e -> type -> size,
+            field -> field -> offset,
+            field -> value -> type,
+            e -> loc.offset
+        );
+        field = field -> next;
+    }
+    var i: usize = 0usize;
+    while i < e -> arg_count {
+        var item: *CrustExpr = e -> args[i];
+        sj_value(p, tmp, item);
+        sj_transfer(
+            p,
+            dst,
+            SJ_PACK,
+            e -> type -> size,
+            (i as u64) * item -> type -> size,
+            item -> type,
+            e -> loc.offset
+        );
+        i = i + 1usize;
+    }
+}
+
+fn sj_extract(p: *u8, dst: usize, e: *CrustExpr) -> unit {
+    var t: *CrustType = e -> left -> type;
+    sj_value(p, dst, e -> left);
+    if e -> kind == CRUST_E_INDEX {
+        sj_value(p, dst + sj_slots(t), e -> right);
+        sj_transfer(p, dst, SJ_ELEMENT, t -> size, 0u64, e -> type, e -> loc.offset);
+    } else {
+        sj_transfer(
+            p,
+            dst,
+            SJ_FIELD,
+            t -> size,
+            e -> field -> offset,
+            e -> type,
+            e -> loc.offset
+        );
+    }
+}

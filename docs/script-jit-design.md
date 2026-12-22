@@ -2,8 +2,8 @@
 
 # In-process script JIT
 
-Design proposal, 2026-12-22. The first target is Linux x86-64 with the
-System V host ABI. The current [seed](bootstrap.md) and
+Use the [script library](../stages/script/script.h) on Linux x86-64
+with the System V ABI. The [seed](bootstrap.md) and
 [source runner](source-runner.md) keep their execution contracts.
 
 Use a **trusted code generator with constrained emission**. Compile a script
@@ -15,7 +15,51 @@ resume the first one.
 The host selects when to request an interrupt. There is no instruction
 counter, execution budget, or automatic time limit.
 
-## First application
+## Build and run
+
+Build the library and a [sample host](../tests/script/runner.c) from
+the repository root. The host reads a script from standard input.
+It calls `main` with two zero arguments and prints the result.
+
+```sh
+make script
+cc -std=c99 -Istages/script tests/script/runner.c build/libcrust_script.a build/libcrust0.a -lm -o build/script-host
+echo 'fn main(argc: i32, argv: **u8) -> i32 { return 42i32; }' | build/script-host
+```
+
+The build uses the Crust package tools, a C compiler with
+`<stdatomic.h>` support in C99 mode and GNU binutils.
+The host needs no external compiler, assembler, linker, JavaScript engine,
+WebAssembly runtime, proof tools or child process.
+
+1. Call `crust_script_compile` with a source buffer, its byte count, the
+   arena size and an optional trusted interface. Use a byte count below
+   `UINT32_MAX`. Omit the final string terminator from this count.
+   A null result indicates an error. Read the byte offset and message
+   from `CrustScriptError`.
+2. Get the first writable offset with `crust_script_data_start`.
+   Select the exclusive end of the host data and a positive frame count.
+   Include the initial function in this count. Call `crust_script_create`
+   for each instance. Supply one binding for each import.
+3. Put inputs in the arena with `crust_script_write`. Call
+   `crust_script_start` with the source name of a script function.
+   Pass one `uint64_t` per scalar argument. Use the low bits for narrow
+   values, IEEE bits for floats and offsets for data pointers. Use
+   zero or one for a Boolean. The host supplies the correct signature.
+   The runtime checks the name and argument count.
+4. Check `status` in the returned `CrustScriptResult`. On
+   `CRUST_SCRIPT_DONE`, read the scalar bits in `value` and use
+   `crust_script_read` for output data. On `CRUST_SCRIPT_YIELDED`,
+   schedule a call to `crust_script_resume`. On `CRUST_SCRIPT_TRAPPED`,
+   read `offset` and `reason`. A rejected API operation returns
+   `CRUST_SCRIPT_INVALID` and preserves the invocation.
+5. Stop all users of an instance before you call `crust_script_destroy`.
+   Release the initial module reference with `crust_script_release`
+   after you create the instances. Check both return values. If the
+   system cannot release a published mapping, the caller retains the
+   reference or instance and can try again.
+
+## Simulation example
 
 A simulation host updates two independent sets of positions. It loads the
 same script for both sets. The host copies each set into its own instance
@@ -61,34 +105,40 @@ A host that never requests an interrupt can wait forever.
 
 ## Compile and publish a module
 
-Link the [frontend](../include/crust0.h), a trusted Crust backend built
-with the application, and a small platform adapter into the host. Keep
-the backend separate from the C99 seed. Execution requires no external
-assembler, linker, JavaScript engine, WebAssembly runtime, or child process.
+The [Crust package](../stages/script/package.crs) contains the
+[lowering pass](../stages/script/lower.crs), [x86-64 emitter](../stages/script/x64.crs),
+[aggregate operations](../stages/script/aggregate.crs) and
+[numeric helpers](../stages/script/numeric.crs). Build this package into
+the host library. The [C adapter](../stages/script/compile.c) owns the
+frontend context, storage, symbol tables, constant layout and module lifetime.
 
-1. Read a declaration unit with `crust_read`. Run `crust_collect`,
-   `crust_resolve`, and `crust_check` in a fresh context. Keep the host in
-   control of all inputs. Never execute a script as a compilation program.
-2. Check the selected script profile. Reject unsupported operations and
-   imports outside the host interface with a source location.
-3. Plan the data layout, frame slots, branch labels, and interrupt points.
-   Emit machine instructions into a private writable, non-executable mapping.
-   Resolve all labels. Check buffer capacity and relative branch ranges.
-4. Seal the code as read-only and executable. Keep no writable alias.
-   Require the platform adapter to enforce these permissions. For Linux,
-   see [mprotect(2)](https://man7.org/linux/man-pages/man2/mprotect.2.html).
-   On failure, release the mapping and report the error.
+1. Read each declaration unit with `crust_read`. Run `crust_collect_unit`,
+   `crust_resolve_unit` and `crust_check_unit` in a fresh context.
+   Check the host interface before the script. Keep the host in control
+   of all inputs. Never execute a script as a compilation program.
+2. Reject a script that declares an external function. Require at least
+   one script function. Use the seed profile for records, arrays, constants,
+   expressions and statements. Functions have scalar parameters and a
+   scalar or unit result. Reject unsupported operations with a diagnostic.
+3. Assign data offsets, temporary slots and block targets. Emit bytes
+   into a private buffer. Resolve script control flow in the module tables.
+   Only the fixed templates contain native branch displacements.
+4. Use the [Linux adapter](../stages/script/platform_linux.c) to copy the
+   bytes to a private, writable mapping. Reject `READ_IMPLIES_EXEC`.
+   Seal the mapping with [mprotect(2)](https://man7.org/linux/man-pages/man2/mprotect.2.html)
+   for read and execute access. Keep no writable alias.
 5. Publish the immutable module only after all steps succeed. Retain its
-   layout, initial data, entry points, resume targets, and source locations.
+   layout, initial data, entry points, resume targets and source locations.
    Copy all required data before the frontend context is destroyed.
 
-Bound source nesting during parsing and traversal. Check all size
-calculations before allocation. On any failure, release all resources
-of the incomplete module and return a diagnostic to the host.
+Apply the frontend depth limits to source nesting. Check sizes before
+allocation. On failure, release the incomplete module and report a
+diagnostic. If the kernel also rejects the release of an incomplete mapping,
+the diagnostic identifies this failure. The kernel retains the mapping.
 
 A live instance holds a reference to its module, including while suspended.
 Release the code only after the last reference is gone. Reject external
-machine code, cached code images, and script-supplied backend operations.
+machine code, cached code images and script-supplied backend operations.
 
 The current [assembly stage](../stages/asm/README.md) emits text for native
 programs. Its [emitter](../stages/asm/emit.crs) can take a native stack
@@ -106,14 +156,18 @@ Allocate all instance storage before entry. Keep three regions separate.
 | Data arena | Constants, host input and output, script objects, addressable locals | Script offsets and checked host copies |
 | Protected instance storage | Arena base, frame stack, resume state, interrupt flag, import bindings | Runtime and fixed emitter operations only |
 
-Choose one power-of-two arena size `N` per module. For example, use 16 MiB.
-Zero the arena before its first use and before reuse by another instance.
-Copy the module's initial data into the cleared arena.
-Reserve a low interval for null. Put constants and strings next, then
-writable data. Allocate addressable local storage down from the high end.
-Fix the lower limit for this stack when the host sets up the data area.
-Keep the cursor and its saved values in protected storage. Check space
-before each frame allocation. Never wrap a stack cursor with the arena mask.
+Choose one power-of-two arena size `N` from 16 through 2³¹ bytes per module.
+For example, use 16 MiB. Zero the arena on creation. Copy the initial data
+into the cleared arena. Reserve offsets 0 through 7 for null. Put constants
+and strings next, then writable data. Set `data_end` between the first
+writable offset and `N`, inclusive. Allocate addressable local storage
+down from `N`. Check space above `data_end` before each frame allocation.
+Never wrap a stack cursor with the arena mask. All writable arena bytes,
+including locals in older calls, are accessible to the script.
+
+Allocate one protected frame and one row of temporary slots per call level.
+Each slot uses eight bytes. The row width is the largest slot count for
+any function in the module. Recursion requires no host allocation.
 
 ### Pointers and memory operations
 
@@ -122,7 +176,8 @@ A data pointer contains an unsigned byte offset. Null is zero. Pointer
 comparison and casts to and from `usize` use the stored bits. Taking an
 address produces an offset. Only a memory operation forms a native address.
 
-For each nonempty access, apply these steps as one emission template.
+Use these steps for a nonempty access. Each scalar access uses one
+emission template. The dispatcher checks complete aggregate spans.
 
 1. Compute the complete effective offset, including scaled indices and field
    offsets. Use unsigned 64-bit arithmetic for the machine calculation.
@@ -153,26 +208,43 @@ operations. Use fixed instruction forms and a fixed set of scratch registers.
 Encode literal values only in designated data fields. Provide no raw byte,
 arbitrary native address, or inline assembly operation to the script.
 
-- Reserve `r15` for the arena base and `r12` for protected instance state.
-  Only the entry stub loads them. Keep the host stack pointer under the
-  control of the stub and the host ABI.
-- Bind direct branches to labels that the emitter creates at operation
-  boundaries. Never expose a target inside an access, poll, or call sequence.
+The [dispatcher](../stages/script/run.c) calls a native leaf block at a
+time. Each block starts with `ENDBR64`. It returns zero on success or
+the source byte offset plus one on an access trap. These are the registers
+at entry and during the call.
+
+| Register | Use |
+| --- | --- |
+| `rdi` | Base of the active temporary row |
+| `rsi` | Arena base |
+| `rdx` | Guest frame offset |
+| `rcx` | Arena mask |
+| `r8` | First writable offset |
+| `r9d` | Trap code set before each access |
+| `rax`, `r10`, `r11`, `xmm0`, `xmm1` | Temporary values |
+
+- Keep the first five registers fixed. Use aligned, nonnegative
+  displacements for temporary slots. Keep the host stack pointer under
+  the control of the host ABI.
+- Bind script branches to block descriptors. Never expose a target
+  inside an access, poll or call sequence.
 - Represent a function value by a module table index. Before an indirect
   call, check the index, entry kind, and exact function type. Use the target
-  from the immutable table. Keep return and resume targets in separate
-  protected tables.
+  from the immutable table. Index zero is invalid. Keep return and
+  resume targets in protected frames.
 - Check integer divisors, signed division overflow, and shift counts before
   the corresponding instructions. Route failures and explicit `trap`
   statements to the common trap exit.
-- Use scalar SSE2 operations for the example. Follow the
+- Use scalar SSE2 operations for `f32` and `f64`. Follow the
   [numeric profile](crust0-spec.md#floating-point-operations) on each entry
   and resume. Restore the host floating-point environment on each exit.
 
 ## Calls and suspension
 
-Use one native entry from the host for each run or resume. Implement script
-calls as jumps between generated functions.
+The native return address belongs to the dispatcher call. The generated
+block has no operation to address that stack. Each block returns to
+the dispatcher before the dispatcher changes the script call stack. A script call
+uses a protected block descriptor as its continuation.
 
 1. Evaluate the callee and arguments once. Check both stack capacities
    before changing either cursor. Stack exhaustion traps.
@@ -184,8 +256,8 @@ calls as jumps between generated functions.
 
 Keep all addressable script objects in the arena. Use fixed protected slots
 for compiler temporaries and saved values. A saved script value remains
-untrusted. Only the emitter can write a continuation slot. Recursion consumes
-instance storage without growing the native call stack.
+untrusted. Only the dispatcher changes the saved block and frame cursor.
+Recursion consumes instance storage without growing the native call stack.
 
 ### Interrupt points
 
@@ -196,23 +268,21 @@ layout. Include `continue`, `goto`, and loops that the emitter creates.
 Every cycle must pass a poll. Keep each poll outside host callbacks and
 outside the sequence from an address check to its memory access.
 
-Use a per-instance interrupt bit in protected memory. The platform adapter
-defines the atomic operations for the host and the generated code. A host
-thread sets the bit with an atomic store. Repeated requests can coalesce.
+Use a per-instance interrupt bit in protected memory. The runtime uses
+atomic operations for the host request and dispatcher poll. A host
+thread calls `crust_script_interrupt` to set the bit. Repeated requests can coalesce.
 On the common path, load the bit atomically and branch only if it is set.
 Keep the load at every poll even if the script never writes the bit.
 
 When the bit is set, clear it with an atomic exchange and take these steps.
 
-1. Save all live values, including floating-point values, in the current
-   protected frame. Save the ID of the next operation. For a taken edge,
-   save the destination after the branch decision. At a function entry,
-   save the start of the body after frame setup and the entry poll.
-2. Return `yielded` through the normal exit stub. Restore the host registers
-   and floating-point environment. Keep both instance stacks intact.
-3. On resume, load the instance registers, restore the live values, and
-   jump to the recorded target in the same module. Never repeat a completed
-   operation or re-evaluate a condition.
+1. Keep the live values, including floating-point values, in the protected
+   row. Save the destination after the branch decision. At a function
+   entry, keep the first block after frame setup and the entry poll.
+2. Return `CRUST_SCRIPT_YIELDED` through the host ABI. Restore the host
+   floating-point environment. Keep both instance stacks intact.
+3. On resume, enter the recorded block in the same module. Never repeat
+   a completed operation or re-evaluate a condition.
 
 A request after the exchange remains pending for the next poll. The bit
 belongs to the instance. A request that arrives after the last poll can
@@ -232,7 +302,7 @@ instance, only the interrupt request may run concurrently with execution.
 
 | Initial state | Host action or execution result | Next state |
 | --- | --- | --- |
-| Ready | Start an exported function with checked arguments | Running |
+| Ready | Start a script function with the correct arguments | Running |
 | Running | Return `yielded` to the host | Suspended |
 | Suspended | Resume the saved invocation | Running |
 | Running | Return `done` and the result | Ready |
@@ -247,15 +317,23 @@ delay a switch. There is no maximum interrupt latency.
 The host can discard any instance that is not running. Release its resources
 without executing script cleanup. A trap is terminal for that instance.
 Do not roll back earlier stores or host effects. This trap policy is specific
-to the proposed embedding API. The [seed contract](crust0-spec.md#9-evaluation-and-control-flow)
+to the embedding API. The [seed contract](crust0-spec.md#9-evaluation-and-control-flow)
 requires abnormal process termination.
 
 ## Host operations
 
-Bind each import by name and exact signature to a host-approved operation
-for that instance. Reject missing bindings. Never resolve a script string
-as a native symbol. Keep native addresses and resource ownership in the
-host. Check every resource handle against the grants of the calling instance.
+Pass a trusted, null-terminated string of `extern fn` declarations as
+`interface_source`. Bind each import by its link name. The host callback
+must implement the declared signature. Reject missing or duplicate
+bindings. Never resolve a script string as a native symbol. Keep native
+addresses and resource ownership in the host. Check every resource handle
+against the grants of the calling instance.
+
+The callback borrows the argument array and a `CrustScriptView`.
+Use `crust_script_view_read` and `crust_script_view_write` only during
+that call. Set the result bits and return true for success. Return false
+for a trap. Keep the user data live for the lifetime of the instance.
+See the [callback tests](../tests/script/boundary.c).
 
 Pass scalars and explicit byte spans through a trusted adapter. For a host
 copy, require a canonical offset in the arena and check the complete span
@@ -268,14 +346,63 @@ On success, restore the script environment and record the result before the
 poll. On failure, trap after the callback returns. Never suspend inside a
 callback or retain a borrowed arena pointer across a yield.
 
-## First implementation gate
+## Proof boundary
 
-Start with the example, scalar arguments, direct script calls, and no
-imports. Reject all operations outside this subset. Run through the actual
+Use Lean 4.19.0 for the proof checks. Only the checks require Lean.
+
+```sh
+make check-script
+make check-script-proof LEAN=lean
+```
+
+- [Memory](../proofs/script/Memory.lean) interprets the bytes of each
+  guarded load and store. `confinement` proves that every input offset
+  gives the specified trap or the exact masked address and width.
+- [Blocks](../proofs/script/Blocks.lean) and [Emission](../proofs/script/Emission.lean)
+  prove bounds for every sequence of the typed operations. This includes
+  immediate data, signed slot displacements and the trap code.
+  [Isolation](../proofs/script/Isolation.lean) proves that each modeled
+  block preserves every byte outside the writable arena and the active
+  temporary row. Place the native return address, frame links, other
+  instances and module tables outside both regions.
+- [Control](../proofs/script/Control.lean) proves call and return order,
+  single use of a saved continuation, isolation of instance state and
+  poll coverage for the dispatcher model. Between polls, forward edges
+  reduce the number of remaining blocks and returns reduce the call depth.
+- [Transfers](../proofs/script/Transfers.lean) proves span and value
+  properties for aggregate copies and argument rows. Function resolution
+  requires an in-range index and an exact signature. The proof assumes
+  that equal signature IDs imply equal arity.
+
+[Generate.lean](../proofs/script/Generate.lean) writes the Crust
+[instruction templates](../stages/script/templates.crs) from the modeled
+encodings. After an encoding change, run
+`python3 tools/check_script_proof.py --regenerate` and repeat both checks.
+The [proof check](../tools/check_script_proof.py) compares the generated
+file byte for byte, checks dispatcher tags and rejects raw emission in
+other stage sources. It checks the proof dependencies for extra axioms.
+It compares each instruction form with an independent
+[assembly source](../tests/script/templates.s) built with GNU `as`.
+It runs the proved block check on a [native capture](../tests/script/trace.c)
+from the compiled library.
+
+The proof uses a restricted x86 model. It assumes correct effects for
+register instructions, normal user mode, stable mappings, disjoint
+allocations and the host ABI. Arithmetic results can be arbitrary in the
+confinement proof. The control proof assumes exclusive instance ownership
+and atomic interrupt operations. The proofs cover the models. To establish
+the same theorem for the linked library, verify the correspondence of
+the instruction model with the full ISA and the compiled emitter and
+dispatcher with the Lean transitions. The capture checks specific outputs.
+The frontend, build tools, host callbacks and operating system remain trusted.
+
+## Acceptance checks
+
+Use the [simulation program](../tests/script/integrate.crs) through the
 embedding API. Use the C backend on the same valid program as the reference.
 
 - Compare the final host arrays for uninterrupted and interleaved runs.
-  Request a yield at each poll in separate runs. Repeat with the update
+  Request a yield at each poll. Repeat with the update
   inside a called function and a live `f64` value in its caller. Check
   requests before entry, after the last poll, and while suspended.
 - Request a yield from another thread during an infinite loop. Run B on
@@ -284,12 +411,17 @@ embedding API. Use the C backend on the same valid program as the reference.
   pointer bits, null aliases, read-only writes, and both stack limits.
   Check that a trap in A leaves B and host sentinel bytes unchanged.
 - Inspect emitted instructions and mapping permissions. Force allocation,
-  fixup, and publication failures. Check release on every exit path.
+  publication and release failures. Check release on every exit path.
 - Measure frontend time, emission and publication time, steady execution,
   and yield and resume cost separately. Compare the same arrays and update
   counts with the native C build. Report the no-request path separately.
 
+The [timing test](../tests/script/integration.c) compares 256 calls on
+4096 elements at `-O2`. It also measures 100 module builds and 10000 empty
+calls with and without a requested yield. The [interleaving test](../tests/script/interleave.c)
+inserts a request after the first store in a separate executable.
+Check the numerical result before you compare times.
+
 Stop if any result differs, a switch repeats an effect, a cycle misses its
-poll, or any access can leave the instance. Review the evidence before
-adding imports, indirect calls, or aggregate copies. For each extension,
-test its rejection paths and suspension behavior before enabling it.
+poll or any access can leave the instance. For each extension, test its
+rejection paths and suspension behavior before you enable it.

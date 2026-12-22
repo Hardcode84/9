@@ -1,0 +1,301 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+#include "script.h"
+
+#include <fenv.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(condition) check((condition), #condition, __LINE__)
+
+enum { ARENA = 4096, END = 512, OUT = 256 };
+
+typedef struct {
+    CrustScript *active;
+    uint64_t value;
+    unsigned calls;
+    bool yield;
+    bool fail;
+} Host;
+
+static const char interface[] =
+    "extern fn change(tag: *u8, out: *u8, value: i8) -> i8 = \"service.change\";"
+    "extern fn marker() -> u32 = \"service.marker\";";
+
+static const char source[] =
+    "const message: *u8 = \"A\\0B\";"
+    "const cb: fn(*u8, *u8, i8) -> i8 = change;"
+    "fn run(p: *u8) -> i64 { return cb(message, p, -1i8) as i64; }"
+    "fn ratio(p: *u8) -> f64 { change(message, p, -1i8); return 1f64 / 10f64; }"
+    "fn signedDiv(p: *u8) -> i8 { return -128i8 / change(message, p, -1i8); }"
+    "fn dispatch(f: fn(*u8, *u8, i8) -> i8, p: *u8) -> i8 { return f(message, p, -1i8); }"
+    "fn getHost() -> fn(*u8, *u8, i8) -> i8 { return cb; }"
+    "fn other(tag: *u8, out: *u16, value: i8) -> i8 { return value; }"
+    "fn getOther() -> fn(*u8, *u16, i8) -> i8 { return other; }"
+    "fn local(tag: *u8, out: *u8, value: i8) -> i8 { return value + 3i8; }"
+    "fn getLocal() -> fn(*u8, *u8, i8) -> i8 { return local; }"
+    "fn stamp() -> u32 { return marker(); }";
+
+static void check(bool passed, const char *expression, int line)
+{
+    if (!passed) {
+        fprintf(stderr, "boundary.c:%d: %s failed\n", line, expression);
+        exit(EXIT_FAILURE);
+    }
+}
+
+static CrustScriptModule *compile(const char *text, const char *api)
+{
+    CrustScriptError error;
+    CrustScriptModule *m = crust_script_compile(text, strlen(text), ARENA, api, &error);
+    if (!m) {
+        fprintf(stderr, "compile failed at byte %zu: %s\n", error.offset, error.message);
+        exit(EXIT_FAILURE);
+    }
+    return m;
+}
+
+static uint64_t call(CrustScript *s, const char *name, const uint64_t *args, size_t count)
+{
+    CrustScriptResult result = crust_script_start(s, name, args, count);
+    CHECK(result.status == CRUST_SCRIPT_DONE);
+    return result.value;
+}
+
+static void host_environment(void)
+{
+    CHECK(fegetround() == FE_UPWARD);
+    CHECK(fetestexcept(FE_ALL_EXCEPT) == FE_INVALID);
+}
+
+static bool change(void *user, CrustScriptView *v, const uint64_t *args, size_t count,
+                   uint64_t *result)
+{
+    Host *host = user;
+    unsigned char bytes[4];
+    host_environment();
+    CHECK(count == 3 && args[1] == OUT && args[2] == 255);
+    CHECK(crust_script_view_read(v, args[0], bytes, sizeof(bytes)));
+    CHECK(memcmp(bytes, "A\0B", sizeof(bytes)) == 0);
+    CHECK(!crust_script_view_write(v, args[0], bytes, 1));
+    CHECK(!crust_script_view_read(v, ARENA + args[0], bytes, 1));
+    CHECK(!crust_script_view_write(v, SIZE_MAX, bytes, 2));
+    CHECK(!crust_script_view_write(v, args[1], bytes, SIZE_MAX));
+    CHECK(!crust_script_read(host->active, OUT, bytes, 1));
+    CHECK(!crust_script_write(host->active, OUT, bytes, 1));
+    CHECK(!crust_script_destroy(host->active));
+    CHECK(crust_script_resume(host->active).status == CRUST_SCRIPT_INVALID);
+    CHECK(crust_script_start(host->active, "stamp", NULL, 0).status == CRUST_SCRIPT_INVALID);
+    CHECK(crust_script_view_write(v, args[1], bytes, sizeof(bytes)));
+    CHECK(fesetround(FE_TOWARDZERO) == 0);
+    CHECK(feraiseexcept(FE_OVERFLOW) == 0);
+    ++host->calls;
+    *result = host->value;
+    if (host->yield)
+        crust_script_interrupt(host->active);
+    return !host->fail;
+}
+
+static bool marker(void *user, CrustScriptView *view, const uint64_t *args, size_t count,
+                   uint64_t *result)
+{
+    (void)user;
+    (void)view;
+    (void)args;
+    CHECK(count == 0);
+    *result = UINT64_C(0xdeadbeef00000123);
+    return true;
+}
+
+static CrustScript *instance(CrustScriptModule *m, Host *host)
+{
+    const CrustScriptBinding bindings[] = {{"service.marker", marker, NULL},
+                                           {"service.change", change, host}};
+    CrustScriptError error;
+    host->active = crust_script_create(m, END, 2, bindings, 2, &error);
+    CHECK(host->active != NULL);
+    return host->active;
+}
+
+static void invalid_bindings(CrustScriptModule *m)
+{
+    const char script[] = "fn get() -> unit {}";
+    const char aliases[] =
+        "extern fn one() -> unit = \"shared\"; extern fn two() -> u8 = \"shared\";";
+    CrustScriptBinding bindings[] = {{"marker", marker, NULL}, {"service.change", change, NULL}};
+    CrustScriptError error;
+    CHECK(!crust_script_compile(script, sizeof(script) - 1, ARENA, aliases, &error));
+    CHECK(
+        !crust_script_compile(script, sizeof(script) - 1, ARENA, "fn extra() -> unit {}", &error));
+    CHECK(!crust_script_compile(source, sizeof(source) - 1, ARENA, NULL, &error));
+    CHECK(!crust_script_create(m, END, 2, bindings, 1, &error));
+    CHECK(!crust_script_create(m, END, 2, bindings, 2, &error));
+    bindings[0] = bindings[1];
+    CHECK(!crust_script_create(m, END, 2, bindings, 2, &error));
+    bindings[0].name = "service.marker";
+    bindings[0].call = NULL;
+    CHECK(!crust_script_create(m, END, 2, bindings, 2, &error));
+}
+
+static void callbacks(CrustScriptModule *m)
+{
+    const uint64_t arg = OUT;
+    Host a = {NULL, UINT64_C(0xdeadbeef00000080), 0, true, false};
+    Host b = {NULL, 23, 0, false, false};
+    CrustScript *first = instance(m, &a);
+    CrustScript *second = instance(m, &b);
+    CrustScriptResult result;
+    unsigned char bytes[4];
+    CHECK(crust_script_start(first, "marker", NULL, 0).status == CRUST_SCRIPT_INVALID);
+    CHECK(crust_script_start(first, "service.marker", NULL, 0).status == CRUST_SCRIPT_INVALID);
+    CHECK(call(first, "stamp", NULL, 0) == 0x123);
+    CHECK(crust_script_start(first, "run", &arg, 1).status == CRUST_SCRIPT_YIELDED);
+    CHECK(a.calls == 1 && b.calls == 0);
+    host_environment();
+    CHECK(crust_script_read(first, OUT, bytes, 4) && memcmp(bytes, "A\0B", 4) == 0);
+    CHECK(crust_script_read(second, OUT, bytes, 4) && memcmp(bytes, "\0\0\0", 4) == 0);
+    CHECK(call(second, "run", &arg, 1) == 23);
+    result = crust_script_resume(first);
+    CHECK(result.status == CRUST_SCRIPT_DONE && result.value == UINT64_MAX - 127);
+    CHECK(a.calls == 1 && b.calls == 1);
+    CHECK(call(second, "ratio", &arg, 1) == UINT64_C(0x3fb999999999999a));
+    host_environment();
+    a.fail = true;
+    CHECK(crust_script_start(first, "run", &arg, 1).status == CRUST_SCRIPT_TRAPPED);
+    host_environment();
+    CHECK(crust_script_resume(first).status == CRUST_SCRIPT_INVALID);
+    b.value = UINT64_C(0xdeadbeef000000ff);
+    CHECK(crust_script_start(second, "signedDiv", &arg, 1).status == CRUST_SCRIPT_TRAPPED);
+    host_environment();
+    CHECK(crust_script_destroy(first));
+    CHECK(crust_script_destroy(second));
+}
+
+static void indirect(CrustScriptModule *m)
+{
+    Host host = {NULL, 11, 0, false, false};
+    CrustScript *s = instance(m, &host);
+    uint64_t args[] = {call(s, "getLocal", NULL, 0), OUT};
+    const uint64_t wrong[] = {0, UINT64_MAX, call(s, "getOther", NULL, 0)};
+    size_t i;
+    CHECK(call(s, "dispatch", args, 2) == 2);
+    CHECK(host.calls == 0);
+    args[0] = call(s, "getHost", NULL, 0);
+    CHECK(call(s, "dispatch", args, 2) == 11);
+    CHECK(host.calls == 1);
+    CHECK(crust_script_destroy(s));
+    for (i = 0; i < sizeof(wrong) / sizeof(*wrong); ++i) {
+        s = instance(m, &host);
+        args[0] = wrong[i];
+        CHECK(crust_script_start(s, "dispatch", args, 2).status == CRUST_SCRIPT_TRAPPED);
+        CHECK(host.calls == 1);
+        CHECK(crust_script_destroy(s));
+    }
+}
+
+static void readonly_data(void)
+{
+    CrustScriptModule *m = compile("const key: u64 = 123456u64;"
+                                   "fn keyAddress() -> *u64 { return &key; }"
+                                   "fn text() -> *u8 { return \"hello\"; }"
+                                   "fn overwrite(p: *u8) -> unit { *p = 255u8; }",
+                                   NULL);
+    const char *getters[] = {"keyAddress", "text"};
+    const uint64_t key = 123456;
+    const size_t start = crust_script_data_start(m);
+    size_t i;
+    for (i = 0; i < 2; ++i) {
+        CrustScript *s = crust_script_create(m, END, 1, NULL, 0, NULL);
+        uint64_t off;
+        uint64_t bytes = 0;
+        CHECK(s != NULL);
+        off = call(s, getters[i], NULL, 0);
+        CHECK(off >= 8 && off < start);
+        CHECK(crust_script_write(s, start, &key, sizeof(key)));
+        CHECK(!crust_script_write(s, start - 1, &key, sizeof(key)));
+        CHECK(!crust_script_write(s, off, &bytes, 1));
+        off += ARENA;
+        CHECK(crust_script_start(s, "overwrite", &off, 1).status == CRUST_SCRIPT_TRAPPED);
+        CHECK(crust_script_read(s, off - ARENA, &bytes, sizeof(bytes)));
+        if (i == 0)
+            CHECK(bytes == key);
+        else
+            CHECK(memcmp(&bytes, "hello", 6) == 0);
+        CHECK(crust_script_destroy(s));
+    }
+    CHECK(crust_script_release(m));
+}
+
+static void truncated(CrustScriptModule *m, const char *name, size_t offset)
+{
+    const uint64_t marker_value = 65537;
+    uint64_t after = 0;
+    CrustScript *s = crust_script_create(m, END, 1, NULL, 0, NULL);
+    CHECK(s != NULL);
+    CHECK(crust_script_write(s, offset, &marker_value, sizeof(marker_value)));
+    CHECK(crust_script_start(s, name, NULL, 0).status == CRUST_SCRIPT_TRAPPED);
+    CHECK(crust_script_read(s, offset, &after, sizeof(after)) && after == marker_value);
+    CHECK(crust_script_destroy(s));
+}
+
+static void aggregates(void)
+{
+    CrustScriptModule *m =
+        compile("record Pair { x: u64; y: u64; }"
+                "record Flags { first: bool; second: bool; }"
+                "fn field() -> bool { return (make Flags {first:false, second:true}).first; }"
+                "const values: Pair = make Pair { y: 22u64, x: 11u64 };"
+                "fn copy(p: *Pair, q: *Pair) -> unit { *p = *q; }"
+                "fn address() -> *Pair { return &values; }"
+                "fn cutStore() -> unit { *(4088usize as *Pair) = values; }"
+                "fn cutLoad() -> unit { *(256usize as *Pair) = *(4088usize as *Pair); }"
+                "fn select(i: usize) -> bool { return make [bool; 2] { false, true }[i]; }",
+                NULL);
+    CrustScript *s = crust_script_create(m, END, 1, NULL, 0, NULL);
+    const uint64_t index[] = {0, 1};
+    uint64_t pair[3] = {0};
+    uint64_t args[2];
+    CHECK(s != NULL);
+    args[0] = OUT;
+    args[1] = call(s, "address", NULL, 0);
+    CHECK(call(s, "copy", args, 2) == 0);
+    args[0] = OUT + 8;
+    args[1] = OUT;
+    CHECK(call(s, "copy", args, 2) == 0);
+    CHECK(crust_script_read(s, OUT, pair, sizeof(pair)));
+    CHECK(pair[0] == 11 && pair[1] == 11 && pair[2] == 22);
+    args[0] = call(s, "address", NULL, 0);
+    CHECK(crust_script_start(s, "copy", args, 2).status == CRUST_SCRIPT_TRAPPED);
+    CHECK(crust_script_read(s, args[0], pair, 16));
+    CHECK(pair[0] == 11 && pair[1] == 22);
+    CHECK(crust_script_destroy(s));
+    truncated(m, "cutStore", ARENA - 8);
+    truncated(m, "cutLoad", OUT);
+    s = crust_script_create(m, END, 1, NULL, 0, NULL);
+    CHECK(s != NULL);
+    CHECK(call(s, "select", &index[1], 1) == 1);
+    CHECK(call(s, "select", &index[0], 1) == 0);
+    CHECK(call(s, "field", NULL, 0) == 0);
+    CHECK(crust_script_destroy(s));
+    CHECK(crust_script_release(m));
+}
+
+int main(void)
+{
+    CrustScriptModule *m = compile(source, interface);
+    fenv_t saved;
+    invalid_bindings(m);
+    CHECK(fegetenv(&saved) == 0);
+    CHECK(fesetenv(FE_DFL_ENV) == 0);
+    CHECK(fesetround(FE_UPWARD) == 0);
+    CHECK(feraiseexcept(FE_INVALID) == 0);
+    callbacks(m);
+    indirect(m);
+    CHECK(fesetenv(&saved) == 0);
+    CHECK(crust_script_release(m));
+    readonly_data();
+    aggregates();
+    puts("script: binding, callback, suspension, function type, and read-only checks passed");
+    return EXIT_SUCCESS;
+}

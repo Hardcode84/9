@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+
+stage_api(stage, "crust0.crs");
+stage_source(stage, "templates.crs");
+stage_source(stage, "x64.crs");
+stage_source(stage, "aggregate.crs");
+stage_source(stage, "lower.crs");
+stage_export(stage, "script_lower");
+stage_source(stage, "numeric.crs");
+stage_export(stage, "script_width");
+stage_export(stage, "script_integer");
+stage_export(stage, "script_convert");

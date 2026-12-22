@@ -133,7 +133,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential libffi-dev curl unzip
+          sudo apt-get install -y build-essential libffi-dev curl unzip zstd
           python -m pip install lizard==1.21.6
       - name: Free runner space for the LLVM distribution
         if: runner.os == 'Linux' && (matrix.suite.name == 'llvm')
@@ -205,6 +205,14 @@ jobs:
           python3 benchmarks/resources/verify.py
       - name: Build seed
         run: make -j"$(nproc)" all
+      - name: Check script execution and proofs
+        if: runner.os == 'Linux' && matrix.suite.name == 'core'
+        run: |
+          archive="$RUNNER_TEMP/lean.tar.zst"
+          curl -fL --retry 3 https://github.com/leanprover/lean4/releases/download/v4.19.0/lean-4.19.0-linux.tar.zst -o "$archive"
+          printf '%s  %s\n' 6fe3ce97a58f44e2b3567d455b994eacec5bfe9ae7774f2a573444480ba813fe "$archive" | sha256sum -c -
+          tar --zstd -C "$RUNNER_TEMP" -xf "$archive"
+          make -j"$(nproc)" check-script check-script-proof LEAN="$RUNNER_TEMP/lean-4.19.0-linux/bin/lean"
       - name: Run suite
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then

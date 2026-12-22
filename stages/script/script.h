@@ -1,0 +1,67 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#ifndef CRUST_SCRIPT_H
+#define CRUST_SCRIPT_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct CrustScriptModule CrustScriptModule;
+typedef struct CrustScript CrustScript;
+typedef struct CrustScriptView CrustScriptView;
+
+typedef enum {
+    CRUST_SCRIPT_DONE,
+    CRUST_SCRIPT_YIELDED,
+    CRUST_SCRIPT_TRAPPED,
+    CRUST_SCRIPT_INVALID
+} CrustScriptStatus;
+
+typedef struct {
+    size_t offset;
+    char message[512];
+} CrustScriptError;
+
+typedef struct {
+    uint64_t value;
+    size_t offset;
+    const char *reason;
+    CrustScriptStatus status;
+} CrustScriptResult;
+
+/* A callback borrows the view and arguments until it returns. Return false to trap. */
+typedef bool (*CrustScriptCallback)(void *user, CrustScriptView *view, const uint64_t *args,
+                                    size_t count, uint64_t *result);
+
+typedef struct {
+    const char *name;
+    CrustScriptCallback call;
+    void *user;
+} CrustScriptBinding;
+
+/* The optional interface is a trusted string of extern declarations. */
+CrustScriptModule *crust_script_compile(const void *source, size_t length, size_t arena_size,
+                                        const char *interface_source, CrustScriptError *error);
+/* On failure the caller retains the reference and can retry. */
+bool crust_script_release(CrustScriptModule *module);
+size_t crust_script_data_start(const CrustScriptModule *module);
+
+/* data_end is the exclusive end of host data. Both stacks have fixed capacities. */
+CrustScript *crust_script_create(CrustScriptModule *module, size_t data_end, size_t frame_count,
+                                 const CrustScriptBinding *bindings, size_t binding_count,
+                                 CrustScriptError *error);
+/* Stop all users, including interrupt senders, before destruction.
+ * On failure the instance remains live. */
+bool crust_script_destroy(CrustScript *script);
+
+bool crust_script_write(CrustScript *script, size_t offset, const void *data, size_t length);
+bool crust_script_read(CrustScript *script, size_t offset, void *data, size_t length);
+bool crust_script_view_write(CrustScriptView *view, size_t offset, const void *data, size_t length);
+bool crust_script_view_read(CrustScriptView *view, size_t offset, void *data, size_t length);
+
+/* Arguments and results are scalar bit patterns. Pass arena offsets for pointers. */
+CrustScriptResult crust_script_start(CrustScript *script, const char *function,
+                                     const uint64_t *args, size_t count);
+CrustScriptResult crust_script_resume(CrustScript *script);
+void crust_script_interrupt(CrustScript *script);
+#endif

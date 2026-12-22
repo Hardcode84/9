@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const SJ_NEXT: u32 = 0u32;
+const SJ_JUMP: u32 = 1u32;
+const SJ_FALSE: u32 = 2u32;
+const SJ_TRUE: u32 = 3u32;
+const SJ_CALL: u32 = 4u32;
+const SJ_RETURN: u32 = 5u32;
+const SJ_TRAP: u32 = 6u32;
+const SJ_INTEGER: u32 = 7u32;
+const SJ_CONVERT: u32 = 8u32;
+
+extern fn script_reject(p: *u8, offset: usize, reason: *u8) -> unit = "script_reject";
+extern fn script_label(p: *u8, key: *CrustStmt) -> *u8 = "script_label";
+extern fn script_enter(p: *u8, block: *u8) -> unit = "script_enter";
+extern fn script_exit(
+    p: *u8,
+    kind: u32,
+    target: *u8,
+    slot: usize,
+    offset: usize,
+    expr: *CrustExpr
+) -> unit = "script_exit";
+extern fn script_local(p: *u8, symbol: *CrustSymbol) -> unit = "script_local";
+extern fn script_string(p: *u8, expr: *CrustExpr) -> usize = "script_string";
+extern fn script_offset(p: *u8, symbol: *CrustSymbol) -> usize = "script_offset";
+
+fn sj_mark(p: *u8, block: *u8) -> unit {
+    sj_end(p, SJ_NEXT, null(*u8), 0usize, 0usize, null(*CrustExpr));
+    sj_start(p, block);
+}
+
+fn sj_jump(p: *u8, kind: u32, target: *u8, slot: usize) -> unit {
+    sj_end(p, kind, target, slot, 0usize, null(*CrustExpr));
+    sj_start(p, null(*u8));
+}
+
+fn sj_place(p: *u8, dst: usize, e: *CrustExpr) -> unit {
+    if !e -> place {
+        script_reject(p, e -> loc.offset, "expected an addressable object");
+    }
+    if e -> kind == CRUST_E_NAME {
+        if e -> symbol -> kind == CRUST_SYM_CONST {
+            sj_constant(p, dst, script_offset(p, e -> symbol) as u64);
+        } else {
+            sj_address(p, dst, e -> symbol);
+        }
+    } else if e -> kind == CRUST_E_GROUP {
+        sj_place(p, dst, e -> left);
+    } else if e -> kind == CRUST_E_UNARY {
+        sj_value(p, dst, e -> left);
+    } else if e -> kind == CRUST_E_FIELD {
+        sj_place(p, dst, e -> left);
+        sj_add_offset(p, dst, e -> field -> offset);
+    } else if e -> kind == CRUST_E_INDEX {
+        if e -> left -> type -> kind == CRUST_T_ARRAY {
+            sj_place(p, dst, e -> left);
+        } else {
+            sj_value(p, dst, e -> left);
+        }
+        sj_value(p, dst + 1usize, e -> right);
+        sj_index(p, dst, e -> type -> size);
+    } else {
+        script_reject(p, e -> loc.offset, "unsupported place");
+    }
+}
+
+fn sj_call(p: *u8, dst: usize, e: *CrustExpr) -> unit {
+    var i: usize = 0usize;
+    sj_value(p, dst, e -> left);
+    while i < e -> arg_count {
+        sj_value(p, dst + i + 1usize, e -> args[i]);
+        i = i + 1usize;
+    }
+    sj_end(p, SJ_CALL, null(*u8), dst, e -> loc.offset, e);
+    sj_start(p, null(*u8));
+}
+
+fn sj_operands(p: *u8, dst: usize, e: *CrustExpr) -> unit {
+    sj_value(p, dst, e -> left);
+    if e -> op == CRUST_OP_AND || e -> op == CRUST_OP_OR {
+        var done: *u8 = script_label(p, null(*CrustStmt));
+        var mode: u32 = SJ_FALSE;
+        if e -> op == CRUST_OP_OR {
+            mode = SJ_TRUE;
+        }
+        sj_jump(p, mode, done, dst);
+        sj_value(p, dst, e -> right);
+        sj_mark(p, done);
+    } else {
+        sj_value(p, dst + 1usize, e -> right);
+        sj_binary(p, dst, e);
+    }
+}
+
+fn sj_literal(p: *u8, dst: usize, e: *CrustExpr) -> unit {
+    var k: u32 = e -> kind;
+    if k == CRUST_E_STRING {
+        sj_constant(p, dst, script_string(p, e) as u64);
+    } else if k == CRUST_E_NAME {
+        sj_constant(p, dst, script_offset(p, e -> symbol) as u64);
+    } else if k == CRUST_E_NULL {
+        sj_constant(p, dst, 0u64);
+    } else if k == CRUST_E_BOOL || k == CRUST_E_INTEGER || k == CRUST_E_FLOAT || k == CRUST_E_SIZEOF || k == CRUST_E_ALIGNOF || k == CRUST_E_OFFSETOF {
+        sj_constant(p, dst, e -> integer);
+    } else {
+        script_reject(p, e -> loc.offset, "unsupported expression in script");
+    }
+}
+
+fn sj_value(p: *u8, dst: usize, e: *CrustExpr) -> unit {
+    if e -> place {
+        sj_place(p, dst, e);
+        sj_access(p, dst, e -> type, e -> loc.offset, false);
+    } else if e -> kind == CRUST_E_GROUP {
+        sj_value(p, dst, e -> left);
+    } else if e -> kind == CRUST_E_ARRAY || e -> kind == CRUST_E_RECORD {
+        sj_construct(p, dst, e);
+    } else if e -> kind == CRUST_E_INDEX || e -> kind == CRUST_E_FIELD {
+        sj_extract(p, dst, e);
+    } else if e -> kind == CRUST_E_CALL {
+        sj_call(p, dst, e);
+    } else if e -> kind == CRUST_E_BINARY {
+        sj_operands(p, dst, e);
+    } else if e -> kind == CRUST_E_CAST {
+        sj_value(p, dst, e -> left);
+        sj_cast(p, dst, e);
+    } else if e -> kind == CRUST_E_UNARY {
+        if e -> op == CRUST_OP_ADDRESS {
+            sj_place(p, dst, e -> left);
+        } else {
+            sj_value(p, dst, e -> left);
+            sj_unary(p, dst, e);
+        }
+    } else {
+        sj_literal(p, dst, e);
+    }
+}
+
+fn sj_statement(p: *u8, s: *CrustStmt, head: *u8, done: *u8) -> unit {
+    if s -> kind == CRUST_S_BLOCK {
+        var child: *CrustStmt = s -> body;
+        while child != null(*CrustStmt) {
+            sj_statement(p, child, head, done);
+            child = child -> next;
+        }
+    } else if s -> kind == CRUST_S_VAR {
+        script_local(p, s -> symbol);
+        if !s -> uninitialized {
+            sj_address(p, 0usize, s -> symbol);
+            sj_value(p, 1usize, s -> value);
+            sj_access(p, 0usize, s -> symbol -> type, s -> loc.offset, true);
+        }
+    } else if s -> kind == CRUST_S_ASSIGN {
+        sj_place(p, 0usize, s -> expr);
+        sj_value(p, 1usize, s -> value);
+        sj_access(p, 0usize, s -> expr -> type, s -> loc.offset, true);
+    } else if s -> kind == CRUST_S_EXPR {
+        sj_value(p, 0usize, s -> expr);
+    } else if s -> kind == CRUST_S_IF || s -> kind == CRUST_S_WHILE {
+        sj_conditional(p, s, head, done);
+    } else {
+        sj_control(p, s, head, done);
+    }
+}
+
+fn sj_conditional(p: *u8, s: *CrustStmt, head: *u8, done: *u8) -> unit {
+    var after: *u8 = script_label(p, null(*CrustStmt));
+    if s -> kind == CRUST_S_WHILE {
+        head = script_label(p, null(*CrustStmt));
+        sj_mark(p, head);
+        done = after;
+    }
+    sj_value(p, 0usize, s -> expr);
+    sj_jump(p, SJ_FALSE, after, 0usize);
+    sj_statement(p, s -> body, head, done);
+    if s -> kind == CRUST_S_WHILE {
+        sj_end(p, SJ_JUMP, head, 0usize, 0usize, null(*CrustExpr));
+        sj_start(p, after);
+    } else if s -> otherwise != null(*CrustStmt) {
+        var join: *u8 = script_label(p, null(*CrustStmt));
+        sj_end(p, SJ_JUMP, join, 0usize, 0usize, null(*CrustExpr));
+        sj_start(p, after);
+        sj_statement(p, s -> otherwise, head, done);
+        sj_mark(p, join);
+    } else {
+        sj_mark(p, after);
+    }
+}
+
+fn sj_control(p: *u8, s: *CrustStmt, head: *u8, done: *u8) -> unit {
+    if s -> kind == CRUST_S_LABEL {
+        sj_mark(p, script_label(p, s));
+    } else if s -> kind == CRUST_S_GOTO {
+        sj_jump(p, SJ_JUMP, script_label(p, s -> target), 0usize);
+    } else if s -> kind == CRUST_S_BREAK {
+        sj_jump(p, SJ_JUMP, done, 0usize);
+    } else if s -> kind == CRUST_S_CONTINUE {
+        sj_jump(p, SJ_JUMP, head, 0usize);
+    } else {
+        var kind: u32 = SJ_RETURN;
+        if s -> kind == CRUST_S_TRAP {
+            kind = SJ_TRAP;
+        } else if s -> expr != null(*CrustExpr) {
+            sj_value(p, 0usize, s -> expr);
+        } else {
+            sj_constant(p, 0usize, 0u64);
+        }
+        sj_end(p, kind, null(*u8), 0usize, s -> loc.offset, null(*CrustExpr));
+        sj_start(p, null(*u8));
+    }
+}
+
+fn script_lower(p: *u8, body: *CrustStmt) -> unit {
+    sj_start(p, null(*u8));
+    sj_statement(p, body, null(*u8), null(*u8));
+    sj_constant(p, 0usize, 0u64);
+    sj_end(p, SJ_RETURN, null(*u8), 0usize, body -> loc.offset, null(*CrustExpr));
+}

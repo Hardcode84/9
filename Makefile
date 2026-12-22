@@ -436,3 +436,45 @@ check-native: $(BUILD)/windows_process.exe
 check-cache: $(BUILD)/windows_process.exe $(BUILD)/windows_cache_fixture.exe $(BUILD)/windows_cache_fixture.dll
 check-format check-asm check-llvm: $(BUILD)/windows_library.dll
 endif
+
+ifeq ($(PROFILE),linux_x64)
+SCRIPT_OBJECTS = $(addprefix $(BUILD)/script-,compile.o run.o platform_linux.o stage.o)
+LEAN ?= lean
+SCRIPT_LIBS = $(BUILD)/libcrust_script.a $(BUILD)/libcrust0.a
+SCRIPT_TESTS = $(addprefix $(BUILD)/script-test-,integration interleave adversarial failure values boundary)
+
+$(BUILD)/script-%.o: stages/script/%.c stages/script/internal.h stages/script/script.h include/crust0.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(STRICT) -fPIC -c $< -o $@
+
+$(BUILD)/script-stage.o: $(BUILD)/crust FORCE
+	$(BUILD)/crust stages/build/emit.crs $(abspath stages/script/package.crs) $(abspath $(BUILD)/script-stage.c) $(abspath $(BUILD)/script-stage.symbols)
+	$(CC) $(CFLAGS) -std=c99 -pedantic-errors -fPIC -c $(BUILD)/script-stage.c -o $(BUILD)/script-stage.input.o
+	objcopy -w -G 'script_*' @$(BUILD)/script-stage.symbols $(BUILD)/script-stage.input.o $@
+
+$(BUILD)/libcrust_script.a: $(SCRIPT_OBJECTS)
+	$(AR) rcs $@ $^
+
+$(BUILD)/script-test-%: tests/script/%.c $(SCRIPT_LIBS)
+	$(CC) $(CPPFLAGS) -Istages/script $(CFLAGS) $(STRICT) $(filter-out %.h,$^) $(LDFLAGS) -lm -pthread -o $@
+
+$(BUILD)/script-test-failure: private override LDFLAGS += -Wl,--wrap=malloc,--wrap=free,--wrap=calloc,--wrap=mmap,--wrap=mprotect,--wrap=munmap
+
+$(BUILD)/script-integrate.o: tests/script/integrate.crs $(BUILD)/crust-c
+	$(BUILD)/crust-c --object --library --export integrate --cflag=-O2 -o $@ $<
+
+$(BUILD)/script-test-interleave: private override LDFLAGS += -Wl,--wrap=script_run_block
+$(BUILD)/script-test-interleave $(BUILD)/script-test-integration: tests/script/integration.h
+
+$(BUILD)/script-test-integration: tests/script/integration.c $(BUILD)/script-integrate.o $(SCRIPT_LIBS)
+	$(CC) $(CPPFLAGS) -Istages/script $(CFLAGS) $(STRICT) $(filter-out %.h,$^) $(LDFLAGS) -Wl,--wrap=script_publish,--wrap=crust_run_stage -lm -o $@
+
+.PHONY: script check-script check-script-proof
+script: $(SCRIPT_LIBS)
+
+check-script: $(SCRIPT_TESTS) $(BUILD)/script-test-runner
+	@set -e; for test in $(SCRIPT_TESTS); do "$$test"; done
+	python3 tests/script_semantics.py $(BUILD)/script-test-runner
+
+check-script-proof: $(BUILD)/script-test-trace
+	python3 tools/check_script_proof.py --lean "$(LEAN)" --build "$(BUILD)"
+endif

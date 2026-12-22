@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn sj_constant(p: *u8, dst: usize, value: u64) -> unit {
+    sj_immediate(p, value);
+    sj_put(p, dst);
+}
+
+fn sj_address(p: *u8, dst: usize, symbol: *CrustSymbol) -> unit {
+    sj_immediate(p, script_offset(p, symbol) as u64);
+    sj_add_frame(p);
+    sj_put(p, dst);
+}
+
+fn sj_add_offset(p: *u8, dst: usize, offset: u64) -> unit {
+    sj_immediate(p, offset);
+    sj_add_slot(p, dst);
+    sj_put(p, dst);
+}
+
+fn sj_scaled_operands(p: *u8, dst: usize, width: u64) -> unit {
+    sj_immediate(p, width);
+    sj_rhs(p, dst);
+    sj_scale(p);
+    sj_get(p, dst);
+}
+fn sj_access(p: *u8, dst: usize, t: *CrustType, offset: usize, store: bool) -> unit {
+    if !crust_type_scalar(t) {
+        var op: u32 = SJ_LOAD;
+        if store {
+            op = SJ_STORE;
+        }
+        sj_transfer(p, dst, op, t -> size, 0u64, t, offset);
+        return;
+    }
+    sj_get(p, dst);
+    if store {
+        if t -> size == 1u64 {
+            sj_store1(p, offset, dst);
+        } else if t -> size == 2u64 {
+            sj_store2(p, offset, dst);
+        } else if t -> size == 4u64 {
+            sj_store4(p, offset, dst);
+        } else {
+            sj_store8(p, offset, dst);
+        }
+    } else {
+        if t -> size == 1u64 {
+            sj_load1(p, offset);
+        } else if t -> size == 2u64 {
+            sj_load2(p, offset);
+        } else if t -> size == 4u64 {
+            sj_load4(p, offset);
+        } else {
+            sj_load8(p, offset);
+        }
+        if t -> kind == CRUST_T_BOOL {
+            sj_bool(p);
+        }
+        sj_put(p, dst);
+    }
+}
+
+fn sj_truncate(p: *u8, size: u64) -> unit {
+    if size == 1u64 {
+        sj_zero8(p);
+    }
+    if size == 2u64 {
+        sj_zero16(p);
+    }
+    if size == 4u64 {
+        sj_zero32(p);
+    }
+}
+
+fn sj_bool(p: *u8) -> unit {
+    sj_test(p);
+    sj_ne(p);
+    sj_zero8(p);
+}
+
+fn sj_extend(p: *u8, size: u64) -> unit {
+    if size == 1u64 {
+        sj_extend8(p);
+    }
+    if size == 2u64 {
+        sj_extend16(p);
+    }
+    if size == 4u64 {
+        sj_extend32(p);
+    }
+}
+
+fn sj_cast(p: *u8, dst: usize, e: *CrustExpr) -> unit {
+    if crust_type_float(e -> left -> type) || crust_type_float(e -> type) {
+        sj_end(p, SJ_CONVERT, null(*u8), dst, e -> loc.offset, e);
+        sj_start(p, null(*u8));
+        return;
+    }
+    sj_get(p, dst);
+    if e -> type -> kind == CRUST_T_BOOL {
+        sj_bool(p);
+    } else {
+        if crust_type_signed(e -> left -> type) {
+            sj_extend(p, e -> left -> type -> size);
+        }
+        sj_truncate(p, e -> type -> size);
+    }
+    sj_put(p, dst);
+}
+
+fn sj_unary(p: *u8, dst: usize, e: *CrustExpr) -> unit {
+    sj_get(p, dst);
+    if crust_type_float(e -> type) {
+        if e -> type -> kind == CRUST_T_F64 {
+            sj_negate64f(p);
+        } else {
+            sj_negate32f(p);
+        }
+    } else if e -> op == CRUST_OP_NEG {
+        sj_negate(p);
+    } else if e -> op == CRUST_OP_NOT {
+        sj_invert_bool(p);
+    } else {
+        sj_invert(p);
+    }
+    sj_truncate(p, e -> type -> size);
+    sj_put(p, dst);
+}
+
+fn sj_signed_compare(p: *u8, op: u32) -> unit {
+    if op == CRUST_OP_LT {
+        sj_lt(p);
+    }
+    if op == CRUST_OP_GT {
+        sj_gt(p);
+    }
+    if op == CRUST_OP_LE {
+        sj_le(p);
+    }
+    if op == CRUST_OP_GE {
+        sj_ge(p);
+    }
+}
+
+fn sj_compare(p: *u8, op: u32, signed: bool) -> unit {
+    if op == CRUST_OP_EQ {
+        sj_eq(p);
+    } else if op == CRUST_OP_NE {
+        sj_ne(p);
+    } else if signed {
+        sj_signed_compare(p, op);
+    } else if op == CRUST_OP_LT {
+        sj_below(p);
+    } else if op == CRUST_OP_GT {
+        sj_above(p);
+    } else if op == CRUST_OP_LE {
+        sj_below_equal(p);
+    } else if op == CRUST_OP_GE {
+        sj_above_equal(p);
+    }
+}
+
+fn sj_int(p: *u8, op: u32, t: *CrustType) -> unit {
+    if op == CRUST_OP_ADD {
+        sj_add(p);
+    } else if op == CRUST_OP_SUB {
+        sj_sub(p);
+    } else if op == CRUST_OP_MUL {
+        sj_mul(p);
+    } else if op == CRUST_OP_BIT_AND {
+        sj_and(p);
+    } else if op == CRUST_OP_BIT_OR {
+        sj_or(p);
+    } else if op == CRUST_OP_BIT_XOR {
+        sj_xor(p);
+    } else {
+        if crust_type_signed(t) {
+            if t -> size == 1u64 {
+                sj_cmp8(p);
+            }
+            if t -> size == 2u64 {
+                sj_cmp16(p);
+            }
+            if t -> size == 4u64 {
+                sj_cmp32(p);
+            }
+            if t -> size == 8u64 {
+                sj_cmp64(p);
+            }
+        } else {
+            sj_cmp64(p);
+        }
+        sj_compare(p, op, crust_type_signed(t));
+    }
+}
+
+fn sj_float_compare(p: *u8, op: u32, wide: bool) -> unit {
+    if op == CRUST_OP_LT || op == CRUST_OP_LE {
+        if wide {
+            sj_double_rev(p);
+        } else {
+            sj_single_rev(p);
+        }
+        if op == CRUST_OP_LT {
+            op = CRUST_OP_GT;
+        } else {
+            op = CRUST_OP_GE;
+        }
+    } else {
+        if wide {
+            sj_double_cmp(p);
+        } else {
+            sj_single_cmp(p);
+        }
+    }
+    sj_compare(p, op, false);
+    if op == CRUST_OP_EQ {
+        sj_ordered(p);
+        sj_and_low(p);
+    }
+    if op == CRUST_OP_NE {
+        sj_unordered(p);
+        sj_or_low(p);
+    }
+}
+
+fn sj_float(p: *u8, op: u32, wide: bool) -> unit {
+    sj_left_fp(p);
+    sj_right_fp(p);
+    if op >= CRUST_OP_EQ {
+        sj_float_compare(p, op, wide);
+        return;
+    }
+    if op == CRUST_OP_ADD {
+        if wide {
+            sj_add64f(p);
+        } else {
+            sj_add32f(p);
+        }
+    }
+    if op == CRUST_OP_SUB {
+        if wide {
+            sj_sub64f(p);
+        } else {
+            sj_sub32f(p);
+        }
+    }
+    if op == CRUST_OP_MUL {
+        if wide {
+            sj_mul64f(p);
+        } else {
+            sj_mul32f(p);
+        }
+    }
+    if op == CRUST_OP_DIV {
+        if wide {
+            sj_div64f(p);
+        } else {
+            sj_div32f(p);
+        }
+    }
+    sj_fp_result(p);
+}
+
+fn sj_binary(p: *u8, dst: usize, e: *CrustExpr) -> unit {
+    var t: *CrustType = e -> left -> type;
+    var op: u32 = e -> op;
+    if !crust_type_float(t) && op >= CRUST_OP_DIV && op <= CRUST_OP_SHR {
+        sj_end(p, SJ_INTEGER, null(*u8), dst, e -> loc.offset, e);
+        sj_start(p, null(*u8));
+        return;
+    }
+    if t -> kind == CRUST_T_POINTER && op <= CRUST_OP_SUB {
+        sj_scaled_operands(p, dst, t -> base -> size);
+    } else {
+        sj_get(p, dst);
+        sj_rhs(p, dst);
+    }
+    if crust_type_float(t) {
+        sj_float(p, op, t -> kind == CRUST_T_F64);
+    } else {
+        sj_int(p, op, t);
+    }
+    sj_truncate(p, e -> type -> size);
+    sj_put(p, dst);
+}
+
+fn sj_index(p: *u8, dst: usize, size: u64) -> unit {
+    sj_scaled_operands(p, dst, size);
+    sj_add(p);
+    sj_put(p, dst);
+}

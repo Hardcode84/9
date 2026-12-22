@@ -6,6 +6,23 @@ const SJ_PACK: u32 = 2u32;
 const SJ_FIELD: u32 = 3u32;
 const SJ_ELEMENT: u32 = 4u32;
 
+fn sj_arena_copy(p: *ScriptBuilder, store: bool, slot: u32, width: u32) -> unit {
+    if (width as usize) <= SJ_PADDING + 1usize {
+        if store {
+            native_write(p, slot, width);
+        } else {
+            native_read(p, slot, width);
+        }
+        return;
+    }
+    var limit: u32 = (p -> module -> size + SJ_PADDING - (width as usize)) as u32;
+    if store {
+        native_write_large(p, limit, slot, width);
+    } else {
+        native_read_large(p, limit, slot, width);
+    }
+}
+
 fn sj_transfer(
     p: *ScriptBuilder,
     dst: usize,
@@ -26,11 +43,11 @@ fn sj_transfer(
     var width: u32 = part -> size as u32;
     if op == SJ_LOAD {
         sj_get(p, dst);
-        native_read(p, width, sj_site(p, offset), slot);
+        sj_arena_copy(p, false, slot, width);
     } else if op == SJ_STORE {
         script_displacement(p, end);
         sj_get(p, dst);
-        native_write(p, width, sj_site(p, offset), slot + 8u32);
+        sj_arena_copy(p, true, slot + 8u32, width);
     } else if op == SJ_PACK {
         script_displacement(p, end + sj_slots(part) - 1usize);
         native_copy(p, script_displacement(p, end), slot + (pos as u32), width);

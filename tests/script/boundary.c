@@ -82,6 +82,8 @@ static bool change(void *user, void *v, void *input, size_t count, void *output)
     CHECK(memcmp(bytes, "A\0B", sizeof(bytes)) == 0);
     CHECK(!crust_script_view_write(v, args[0], bytes, 1));
     CHECK(!crust_script_view_read(v, ARENA + args[0], bytes, 1));
+    CHECK(!crust_script_view_read(v, ARENA - 1, bytes, 2));
+    CHECK(!crust_script_view_write(v, ARENA - 1, bytes, 2));
     CHECK(!crust_script_view_write(v, SIZE_MAX, bytes, 2));
     CHECK(!crust_script_view_write(v, args[1], bytes, SIZE_MAX));
     CHECK(!crust_script_read(host->active, OUT, bytes, 1));
@@ -202,7 +204,7 @@ static void indirect(CrustScriptModule *m)
     }
 }
 
-static void readonly_data(void)
+static void private_data(void)
 {
     CrustScriptModule *m = compile("const key: u64 = 123456u64;"
                                    "fn keyAddress() -> *u64 { return &key; }"
@@ -223,28 +225,50 @@ static void readonly_data(void)
         CHECK(crust_script_write(s, start, &key, sizeof(key)));
         CHECK(!crust_script_write(s, start - 1, &key, sizeof(key)));
         CHECK(!crust_script_write(s, off, &bytes, 1));
-        off += ARENA;
-        CHECK(crust_script_start(s, "overwrite", &off, 1, NULL) == CRUST_SCRIPT_TRAPPED);
-        CHECK(crust_script_read(s, off - ARENA, &bytes, sizeof(bytes)));
+        CHECK(crust_script_read(s, off, &bytes, sizeof(bytes)));
         if (i == 0)
             CHECK(bytes == key);
         else
             CHECK(memcmp(&bytes, "hello", 6) == 0);
+        off += ARENA;
+        CHECK(call(s, "overwrite", &off, 1) == 0);
+        CHECK(crust_script_read(s, off - ARENA, &bytes, 1) && (bytes & 255) == 255);
         CHECK(crust_script_destroy(s));
     }
     CHECK(crust_script_release(m));
 }
 
-static void truncated(CrustScriptModule *m, const char *name, size_t offset)
+static void large_copy(unsigned width)
 {
-    const uint64_t marker_value = 65537;
-    uint64_t after = 0;
-    CrustScript *s = crust_script_create(m, END, 1, NULL, 0, NULL);
+    enum { CAPACITY = 8192, SOURCE = 16 };
+    char text[512];
+    const unsigned start = CAPACITY + 4096 - width;
+    int len = snprintf(text, sizeof(text),
+                       "fn save() -> unit { *(~0usize as *[u8; %u]) = *(16usize as *[u8; %u]); }"
+                       "fn load() -> unit { *(16usize as *[u8; %u]) = *(~0usize as *[u8; %u]); }",
+                       width, width, width, width);
+    unsigned char data[4098], result[4098], edge[2] = {23, 0};
+    CrustScriptModule *m;
+    CrustScript *s;
+    CHECK(len > 0 && (size_t)len < sizeof(text));
+    m = crust_script_compile(text, (size_t)len, CAPACITY, NULL, NULL);
+    CHECK(m != NULL);
+    s = crust_script_create(m, CAPACITY, 1, NULL, 0, NULL);
     CHECK(s != NULL);
-    CHECK(crust_script_write(s, offset, &marker_value, sizeof(marker_value)));
-    CHECK(crust_script_start(s, name, NULL, 0, NULL) == CRUST_SCRIPT_TRAPPED);
-    CHECK(crust_script_read(s, offset, &after, sizeof(after)) && after == marker_value);
+    memset(data, 0xa5, width);
+    data[width - 1] = 87;
+    CHECK(crust_script_write(s, SOURCE, data, width));
+    CHECK(crust_script_write(s, start - 1, edge, sizeof(edge)));
+    CHECK(call(s, "save", NULL, 0) == 0);
+    CHECK(crust_script_read(s, start - 1, edge, sizeof(edge)));
+    CHECK(edge[0] == 23 && edge[1] == data[0]);
+    CHECK(!crust_script_read(s, start, result, width));
+    memset(result, 0, width);
+    CHECK(crust_script_write(s, SOURCE, result, width));
+    CHECK(call(s, "load", NULL, 0) == 0);
+    CHECK(crust_script_read(s, SOURCE, result, width) && memcmp(result, data, width) == 0);
     CHECK(crust_script_destroy(s));
+    CHECK(crust_script_release(m));
 }
 
 static void aggregates(void)
@@ -274,14 +298,15 @@ static void aggregates(void)
     CHECK(crust_script_read(s, OUT, pair, sizeof(pair)));
     CHECK(pair[0] == 11 && pair[1] == 11 && pair[2] == 22);
     args[0] = call(s, "address", NULL, 0);
-    CHECK(crust_script_start(s, "copy", args, 2, NULL) == CRUST_SCRIPT_TRAPPED);
+    CHECK(call(s, "copy", args, 2) == 0);
     CHECK(crust_script_read(s, args[0], pair, 16));
-    CHECK(pair[0] == 11 && pair[1] == 22);
-    CHECK(crust_script_destroy(s));
-    truncated(m, "cutStore", ARENA - 8);
-    truncated(m, "cutLoad", OUT);
-    s = crust_script_create(m, END, 1, NULL, 0, NULL);
-    CHECK(s != NULL);
+    CHECK(pair[0] == 11 && pair[1] == 11);
+    CHECK(call(s, "cutStore", NULL, 0) == 0);
+    memset(pair, 0, sizeof(pair));
+    CHECK(crust_script_write(s, OUT, pair, 16));
+    CHECK(call(s, "cutLoad", NULL, 0) == 0);
+    CHECK(crust_script_read(s, OUT, pair, 16));
+    CHECK(pair[0] == 11 && pair[1] == 11);
     CHECK(call(s, "select", &index[1], 1) == 1);
     CHECK(call(s, "select", &index[0], 1) == 0);
     CHECK(call(s, "field", NULL, 0) == 0);
@@ -302,8 +327,10 @@ int main(void)
     indirect(m);
     CHECK(fesetenv(&saved) == 0);
     CHECK(crust_script_release(m));
-    readonly_data();
+    private_data();
     aggregates();
-    puts("script: binding, callback, suspension, function type, and read-only checks passed");
+    large_copy(4097);
+    large_copy(4098);
+    puts("script: binding, callback, suspension, function type, and private arena checks passed");
     return EXIT_SUCCESS;
 }

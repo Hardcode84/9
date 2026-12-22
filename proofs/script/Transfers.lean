@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 
-import Std
+import Memory
 
 /-!
 The compiler takes byte counts and field layouts from the checker. A
@@ -68,30 +68,23 @@ theorem reserved (p : Plan c start count) :
   unfold fits reserve words at *
   split at issued <;> simp_all <;> omega
 
-/-- The bounds cover the checked access and every rejected candidate. -/
-theorem maskedSpan {n raw floor size off : Nat}
-    (pow : ∃ k, n = 2^k)
-    (masked : off = raw &&& (n - 1)) :
-    (floor ≤ off ∧ off ≤ n ∧ size ≤ n - off) ↔
-      (floor ≤ raw % n ∧ raw % n + size ≤ n) := by
-  obtain ⟨k, rfl⟩ := pow
-  rw [masked, Nat.and_two_pow_sub_one_eq_mod]
-  omega
+open Script.Memory in
+def spanStart (n raw size : Nat) : Nat :=
+  let off := raw &&& (n - 1)
+  if size ≤ padding + 1 then off else min off (n + padding - size)
 
-theorem arenaSpan {base n raw floor size : Nat}
-    (pool : base + n ≤ 2^64) (pow : ∃ k, n = 2^k)
-    (accepted : let off := raw &&& (n - 1)
-                floor ≤ off ∧ off ≤ n ∧ size ≤ n - off) :
-    let addr := base + (raw &&& (n - 1))
-    addr = base + raw % n ∧ base + floor ≤ addr ∧ addr + size ≤ base + n ∧
-    addr + size ≤ 2^64 := by
-  have ok := (maskedSpan (raw := raw) (floor := floor) (size := size) pow rfl).mp accepted
-  have exactOffset : raw &&& (n - 1) = raw % n := by
-    obtain ⟨k, rfl⟩ := pow
-    exact Nat.and_two_pow_sub_one_eq_mod raw k
-  clear accepted
-  simp only [exactOffset]
-  exact ⟨trivial, Nat.add_le_add_left ok.1 base, by omega, by omega⟩
+open Script.Memory in
+theorem arenaSpan {base n raw size : Nat}
+    (pool : base + n + padding ≤ 2^64) (pow : ∃ k, n = 2^k)
+    (cap : n ≤ 2^31) (fitsArena : size ≤ n) :
+    let addr := base + spanStart n raw size
+    (raw % n + size ≤ n + padding → addr = base + raw % n) ∧
+    base ≤ addr ∧ addr < base + n ∧ addr + size ≤ base + n + padding ∧
+    addr + size ≤ 2^64 ∧ n + padding - size < 2^32 := by
+  obtain ⟨k, rfl⟩ := pow
+  have lt := Nat.mod_lt raw (Nat.pow_pos (by decide : 0 < 2) (n := k))
+  simp only [spanStart, Nat.and_two_pow_sub_one_eq_mod, padding] at *
+  split <;> omega
 
 theorem snapshot (p : Plan c start count) (_op : c.op = .load) :
     fits start count 0 8 ∧ fits start count 0 c.size := by

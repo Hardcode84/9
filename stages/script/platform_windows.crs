@@ -98,7 +98,6 @@ extern fn sj_windows_enter(
     arena: *u8,
     base: usize,
     mask: usize,
-    writable: usize,
     instance: *ScriptInstance
 ) -> u64 = "crust_sj_enter";
 extern fn sj_windows_service(s: *ScriptInstance, arg: *u64, loc: u32) -> u64 = "crust_sj_import";
@@ -117,7 +116,6 @@ fn script_run(s: *ScriptInstance) -> u64 {
         s -> view.data,
         s -> base,
         m -> size - 1usize,
-        m -> writable,
         s
     );
 }

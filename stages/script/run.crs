@@ -147,15 +147,6 @@ fn sj_execute(s: *ScriptInstance, out: *CrustScriptResult) -> u32 {
     if kind == 1u64 {
         return sj_exit(s, out, CRUST_SCRIPT_YIELDED, status as u32, null(*u8));
     }
-    if kind == 0u64 {
-        return sj_exit(
-            s,
-            out,
-            CRUST_SCRIPT_TRAPPED,
-            (status - 1u64) as u32,
-            "invalid arena access"
-        );
-    }
     return sj_exit(s, out, CRUST_SCRIPT_TRAPPED, status as u32, sj_reason(kind));
 }
 

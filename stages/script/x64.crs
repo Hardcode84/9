@@ -32,27 +32,26 @@ fn sj_access(p: *ScriptBuilder, dst: usize, t: *CrustType, offset: usize, store:
         sj_transfer(p, dst, op, t -> size, 0u64, t, offset);
         return;
     }
-    offset = sj_site(p, offset) as usize;
     sj_get(p, dst);
     if store {
         if t -> size == 1u64 {
-            sj_store1(p, offset, dst);
+            sj_store1(p, dst);
         } else if t -> size == 2u64 {
-            sj_store2(p, offset, dst);
+            sj_store2(p, dst);
         } else if t -> size == 4u64 {
-            sj_store4(p, offset, dst);
+            sj_store4(p, dst);
         } else {
-            sj_store8(p, offset, dst);
+            sj_store8(p, dst);
         }
     } else {
         if t -> size == 1u64 {
-            sj_load1(p, offset);
+            sj_load1(p);
         } else if t -> size == 2u64 {
-            sj_load2(p, offset);
+            sj_load2(p);
         } else if t -> size == 4u64 {
-            sj_load4(p, offset);
+            sj_load4(p);
         } else {
-            sj_load8(p, offset);
+            sj_load8(p);
         }
         if t -> kind == CRUST_T_BOOL {
             sj_bool(p);

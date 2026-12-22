@@ -1,25 +1,25 @@
 # SPDX-License-Identifier: Apache-2.0
 # Fixed x86-64 templates. The only variable fields are the object relocations.
 # rdi = protected row, rsi = arena, rdx = guest frame, rcx = mask,
-# r8 = writable offset, 8(%rsp) = protected instance.
+# 8(%rsp) = protected instance.
 .text
 .macro save
  push %rdi
  push %rsi
  push %rdx
  push %rcx
- push %r8
+ sub $8,%rsp # Keep the caller stack aligned.
  mov %r11,%rdi
 .endm
 .macro restore
- pop %r8
+ add $8,%rsp
  pop %rcx
  pop %rdx
  pop %rsi
  pop %rdi
 .endm
 
-# A nonzero high word selects an exit. Scalar access faults use low word only.
+# A nonzero high word selects an exit.
 .macro fault reason
  mov $\reason,%r11d
  shl $32,%r11
@@ -312,32 +312,30 @@ native_to_unsigned:
  pop %rdi
  pop %rsi
 .endm
-.macro span store
+.macro arena_copy store,large
  and %rcx,%rax
- .if \store
- cmp %r8,%rax
- .else
- cmp $8,%rax
+ .if \large
+ mov $limit,%r11d
+ cmp %r11,%rax
+ cmova %r11,%rax
  .endif
- jb 1f
- mov $width,%r9d
- lea -1(%rax,%r9),%r11
- cmp %rcx,%r11
- jbe 2f
-1:
- fault 8
-2:
-.endm
-native_read:
- span 0
- add %rsi,%rax
- lea slot(%rdi),%r10
- copy_bytes
-native_write:
- span 1
+ .if \store
  lea (%rsi,%rax),%r10
  lea slot(%rdi),%rax
+ .else
+ add %rsi,%rax
+ lea slot(%rdi),%r10
+ .endif
  copy_bytes
+.endm
+native_read:
+ arena_copy 0,0
+native_write:
+ arena_copy 1,0
+native_read_large:
+ arena_copy 0,1
+native_write_large:
+ arena_copy 1,1
 native_copy:
  lea source(%rdi),%rax
  lea slot(%rdi),%r10

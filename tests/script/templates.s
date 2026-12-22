@@ -15,36 +15,22 @@ op mov rax, [rdi + 0x12348]
 op mov r10, [rdi + 0x12348]
 op mov [rdi + 0x12348], rax
 op add rax, [rdi + 0x12348]
-op mov r9d, 0x12345678
 
-.macro access write, width, insn:vararg
+.macro access insn:vararg
     .byte 9f - . - 1
     and rax, rcx
-    .if \write
-        cmp rax, r8
-    .else
-        cmp rax, 8
-    .endif
-    jb 1f
-    {disp8} lea r11, [rax + \width - 1]
-    cmp r11, rcx
-    jbe 2f
-1:
-    mov eax, r9d
-    ret
-2:
     \insn
 9:
 .endm
 
-access 0, 1, movzx eax, byte ptr [rsi + rax]
-access 0, 2, movzx eax, word ptr [rsi + rax]
-access 0, 4, mov eax, [rsi + rax]
-access 0, 8, mov rax, [rsi + rax]
-access 1, 1, mov [rsi + rax], r10b
-access 1, 2, mov [rsi + rax], r10w
-access 1, 4, mov [rsi + rax], r10d
-access 1, 8, mov [rsi + rax], r10
+access movzx eax, byte ptr [rsi + rax]
+access movzx eax, word ptr [rsi + rax]
+access mov eax, [rsi + rax]
+access mov rax, [rsi + rax]
+access mov [rsi + rax], r10b
+access mov [rsi + rax], r10w
+access mov [rsi + rax], r10d
+access mov [rsi + rax], r10
 
 op add rax, rdx
 op imul r10, rax

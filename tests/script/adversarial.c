@@ -121,9 +121,13 @@ static void span_edges(unsigned width)
     const int size =
         snprintf(program, sizeof(program),
                  "fn roundtrip() -> u%u { *(%uusize as *u%u) = 77u%u; return *(%uusize as *u%u); }"
-                 "fn load(p: *u%u) -> u%u { return *p; }"
-                 "fn store(p: *u%u) -> unit { *p = 9u%u; }",
-                 bits, last, bits, bits, last, bits, bits, bits, bits, bits);
+                 "fn edge() -> u%u { *(0usize as *u8) = 42u8;"
+                 " *(~0usize as *u%u) = ~0u%u; return *(%uusize as *u%u); }"
+                 "fn zero() -> u8 { return *(%uusize as *u8); }"
+                 "fn low() -> u%u { *(7usize as *u%u) = 9u%u; return *(%uusize as *u%u); }"
+                 "fn tail() -> u%u { return *(~0usize as *u%u); }",
+                 bits, last, bits, bits, last, bits, bits, bits, bits, ARENA - 1, bits, ARENA, bits,
+                 bits, bits, ARENA + 7, bits, bits, bits);
     CrustScriptModule *module;
     CrustScript *script;
     CrustScriptResult result;
@@ -140,13 +144,19 @@ static void span_edges(unsigned width)
     CHECK(!crust_script_write(script, last + 1, &value, width));
     CHECK(!crust_script_write(script, SIZE_MAX - 1, &value, sizeof(value)));
     CHECK(!crust_script_read(script, 8, &value, SIZE_MAX));
+    CHECK(crust_script_start(script, "edge", NULL, 0, &result) == CRUST_SCRIPT_DONE &&
+          result.value == (UINT64_MAX >> (64 - bits)));
+    CHECK(crust_script_start(script, "zero", NULL, 0, &result) == CRUST_SCRIPT_DONE &&
+          result.value == 42);
+    CHECK(crust_script_start(script, "low", NULL, 0, &result) == CRUST_SCRIPT_DONE &&
+          result.value == 9);
+    CrustScript *other = instance(module, DATA_END, 1);
+    CHECK(crust_script_start(other, "tail", NULL, 0, &result) == CRUST_SCRIPT_DONE &&
+          result.value == 0);
+    CHECK(crust_script_start(script, "tail", NULL, 0, &result) == CRUST_SCRIPT_DONE &&
+          result.value == (UINT64_MAX >> (64 - bits)));
+    CHECK(crust_script_destroy(other));
     CHECK(crust_script_destroy(script));
-    trap_once(module, "load", last + 1);
-    trap_once(module, "store", last + 1);
-    trap_once(module, "load", 0);
-    trap_once(module, "store", 7);
-    trap_once(module, "load", ARENA + 7);
-    trap_once(module, "store", UINT64_MAX - ARENA + 1);
     CHECK(crust_script_release(module));
 }
 

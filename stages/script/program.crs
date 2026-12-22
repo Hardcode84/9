@@ -77,7 +77,7 @@ fn sj_program(p: *ScriptBuilder, source: *CrustSource, program: *ScriptUnit) -> 
     ) && crust_check_unit(p -> ctx, &program -> items);
 }
 
-// Finish the read-only prefix before assigning addresses to writable objects.
+// Keep strings and constants below the first host write offset.
 fn sj_strings(p: *ScriptBuilder, e: *CrustExpr) -> unit {
     if e == null(*CrustExpr) || p -> ctx -> error_count != 0usize {
         return;

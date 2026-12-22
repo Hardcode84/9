@@ -184,9 +184,9 @@ static void controllers(void)
     CHECK(crust_script_write(s, a.input, &f, sizeof(f)));
     CHECK(crust_script_start(s, "dispatch", &a.tick, 1, NULL) == CRUST_SCRIPT_DONE);
     CHECK(query(s, "counter") == 50 && query(t, "counter") == 4);
-    CHECK(crust_script_start(s, "overwrite", NULL, 0, &r) == CRUST_SCRIPT_TRAPPED);
-    CHECK(!r.in_interface && r.offset == site(guest, "*p=99"));
-    CHECK(crust_script_read(s, a.input, &f, sizeof(f)) && f.step == 4);
+    CHECK(crust_script_start(s, "overwrite", NULL, 0, &r) == CRUST_SCRIPT_DONE);
+    CHECK(crust_script_read(s, a.input, &f, sizeof(f)) && f.step == 99);
+    CHECK(crust_script_read(t, b.input, &f, sizeof(f)) && f.step == 4);
     CHECK(crust_script_start(t, "dispatch", &bad, 1, &r) == CRUST_SCRIPT_TRAPPED);
     CHECK(r.in_interface && r.offset == site(api, "cb();") + 2);
     CHECK(crust_script_destroy(s) && crust_script_destroy(t));

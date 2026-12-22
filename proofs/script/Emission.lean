@@ -4,9 +4,7 @@ import Blocks
 
 /-!
 Each instruction in a scalar span comes from the fixed vocabulary. Every displacement
-denotes an allocated temporary slot. A source location fits after the
-addition of one for the trap status. Neither a bound on the number of
-operations nor a restriction on guest values is required.
+denotes an allocated temporary slot. Guest values are arbitrary.
 -/
 
 namespace Script.Emission
@@ -28,29 +26,26 @@ structure Slot (count : Nat) where
   index : Fin count
   signed : 8 * index.val < 2^31
 
-abbrev Offset := Fin (2^32 - 1)
 abbrev RegisterOp := { b : Bytes // b ∈ pureOps }
 
 inductive Op (count : Nat) where
   | reg (op : RegisterOp)
   | slot (mode : Mode) (s : Slot count)
   | literal (v : UInt64)
-  | load (offset : Offset) (width : Width)
-  | store (offset : Offset) (width : Width) (rhs : Option (Slot count))
+  | load (width : Width)
+  | store (width : Width) (rhs : Option (Slot count))
 
 def slotBytes (m : Mode) (s : Slot count) := m.op ++ le32 (8 * s.index.val)
 
 def literal (v : UInt64) := [0x48, 0xb8] ++ le32 v.toNat ++ le32 (v.toNat / 2^32)
 
-def location (off : Offset) := [0x41, 0xb9] ++ le32 (off.val + 1)
-
 def encode : Op count → Bytes
   | .reg b => b.val
   | .slot m s => slotBytes m s
   | .literal v => literal v
-  | .load off w => location off ++ template false w
-  | .store off w none => location off ++ template true w
-  | .store off w (some s) => location off ++ slotBytes .rhs s ++ template true w
+  | .load w => template false w
+  | .store w none => template true w
+  | .store w (some s) => slotBytes .rhs s ++ template true w
 
 def body : List (Op count) → Bytes
   | [] => []
@@ -76,14 +71,6 @@ private theorem slotDecode (m : Mode) (s : Slot count) (t : Bytes) :
       .slot (decode32 (le32 (8 * s.index.val) ++ t)) t by cases m <;> rfl).trans
     (congrArg (fun d => Kind.slot d t) read)
 
-private theorem locFits (off : Offset) : off.val + 1 < 2^32 := by
-  have := off.isLt
-  omega
-
-private theorem locDecode (off : Offset) (t : Bytes) :
-    classify (location off ++ t) = .location (off.val + 1) t := by
-  exact congrArg (fun n => Kind.location n t) (decoded (locFits off) t)
-
 private theorem regBounds (b : RegisterOp) :
     0 < b.val.length ∧ b.val.all (· < 256) = true := by
   have h : pureOps.all (fun op => !op.isEmpty && op.all (· < 256)) = true := by decide
@@ -103,20 +90,20 @@ theorem bytesFit (op : Op count) : (encode op).all (· < 256) = true := by
   | reg b => exact (regBounds b).2
   | slot m s => exact slotFits m s
   | literal v => simp [encode, literal, le32Fits]
-  | load off w => simp [encode, location, le32Fits, fits]
-  | store off w rhs => cases rhs <;> simp [encode, location, le32Fits, slotFits, fits]
+  | load w => simp [encode, fits]
+  | store w rhs => cases rhs <;> simp [encode, slotFits, fits]
 
-private def Ready (count loc : Nat) (code : Bytes) :=
-  ∀ k, code.length < k → accept count k loc code = true
+private def Ready (count : Nat) (code : Bytes) :=
+  ∀ k, code.length < k → accept count k code = true
 
 private theorem next {b t : Bytes} {k : Nat}
     (size : (b ++ t).length < k + 1) (pos : 0 < b.length) : t.length < k := by
   rw [List.length_append] at size
   omega
 
-private theorem regReady {b t : Bytes} {loc : Nat} (positive : 0 < b.length)
-    (decode : classify (b ++ t) = .alu t) (tail : Ready count loc t) :
-    Ready count loc (b ++ t) := by
+private theorem regReady {b t : Bytes} (positive : 0 < b.length)
+    (decode : classify (b ++ t) = .alu t) (tail : Ready count t) :
+    Ready count (b ++ t) := by
   intro k len
   cases k with
   | zero => rw [List.length_append] at len; omega
@@ -124,8 +111,8 @@ private theorem regReady {b t : Bytes} {loc : Nat} (positive : 0 < b.length)
     rw [accept, decode]
     exact tail k (next len positive)
 
-private theorem slotReady (m : Mode) (s : Slot count) {t : Bytes} {loc : Nat}
-    (tail : Ready count loc t) : Ready count loc (slotBytes m s ++ t) := by
+private theorem slotReady (m : Mode) (s : Slot count) {t : Bytes}
+    (tail : Ready count t) : Ready count (slotBytes m s ++ t) := by
   have pos : 0 < (slotBytes m s).length := by cases m <;> simp [slotBytes, Mode.op]
   intro k len
   cases k with
@@ -136,9 +123,9 @@ private theorem slotReady (m : Mode) (s : Slot count) {t : Bytes} {loc : Nat}
     have index := s.index.isLt
     exact ⟨⟨⟨s.signed, by omega⟩, by omega⟩, tail k (next len pos)⟩
 
-private theorem memReady (off : Offset) (write : Bool) (w : Width) {t : Bytes}
-    (tail : Ready count (off.val + 1) t) :
-    Ready count (off.val + 1) (template write w ++ t) := by
+private theorem memReady (write : Bool) (w : Width) {t : Bytes}
+    (tail : Ready count t) :
+    Ready count (template write w ++ t) := by
   have pos : 0 < (template write w).length := by cases write <;> cases w <;> decide
   intro k len
   cases k with
@@ -146,20 +133,10 @@ private theorem memReady (off : Offset) (write : Bool) (w : Width) {t : Bytes}
   | succ k =>
     rw [accept, memDecode]
     simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.take_left, List.drop_left]
-    exact ⟨⟨⟨by omega, locFits off⟩, trivial⟩, tail k (next len pos)⟩
+    exact ⟨trivial, tail k (next len pos)⟩
 
-private theorem locReady (off : Offset) (loc : Nat) {t : Bytes}
-    (tail : Ready count (off.val + 1) t) : Ready count loc (location off ++ t) := by
-  have pos : 0 < (location off).length := by simp [location]
-  intro k len
-  cases k with
-  | zero => rw [List.length_append] at len; omega
-  | succ k =>
-    rw [accept, locDecode]
-    exact tail k (next len pos)
-
-private theorem ready (ops : List (Op count)) (loc : Nat) : Ready count loc (body ops) := by
-  induction ops generalizing loc with
+private theorem ready (ops : List (Op count)) : Ready count (body ops) := by
+  induction ops with
   | nil =>
     intro k len
     cases k with
@@ -168,31 +145,27 @@ private theorem ready (ops : List (Op count)) (loc : Nat) : Ready count loc (bod
   | cons op ops ih =>
     rw [body]
     cases op with
-    | reg b => exact regReady (regBounds b).1 (regDecode _ b.val b.property) (ih loc)
-    | literal v => exact regReady (b := literal v) (by simp [literal]) (by rfl) (ih loc)
-    | slot m s => exact slotReady m s (ih loc)
-    | load off w =>
-      rw [encode, List.append_assoc]
-      exact locReady off loc (memReady off false w (ih _))
-    | store off w rhs =>
+    | reg b => exact regReady (regBounds b).1 (regDecode _ b.val b.property) ih
+    | literal v => exact regReady (b := literal v) (by simp [literal]) (by rfl) ih
+    | slot m s => exact slotReady m s ih
+    | load w => exact memReady false w ih
+    | store w rhs =>
       cases rhs with
-      | none =>
-        rw [encode, List.append_assoc]
-        exact locReady off loc (memReady off true w (ih _))
+      | none => exact memReady true w ih
       | some s =>
-        rw [encode, List.append_assoc, List.append_assoc]
-        exact locReady off loc (slotReady .rhs s (memReady off true w (ih _)))
+        rw [encode, List.append_assoc]
+        exact slotReady .rhs s (memReady true w ih)
 
 theorem emitted_audits (ops : List (Op count)) : audit count (body ops) = true := by
   have bounded : (body ops).all (· < 256) = true := by
     induction ops with
     | nil => rfl
     | cons op ops ih => simp only [body, List.all_append, bytesFit, ih, Bool.and_self]
-  exact Bool.and_eq_true_iff.mpr ⟨bounded, ready ops 0 _ (Nat.lt_succ_self _)⟩
+  exact Bool.and_eq_true_iff.mpr ⟨bounded, ready ops _ (Nat.lt_succ_self _)⟩
 
 theorem emitted_safe (s : Slots) {i : Inputs} {n : Nat} (valid : Layout i n)
     (ops : List (Op s.count)) :
-    Safe s i n ((body ops).length + 1) 0 (body ops) :=
+    Safe s i n ((body ops).length + 1) (body ops) :=
   audit_safe s valid (emitted_audits ops)
 
 end Script.Emission

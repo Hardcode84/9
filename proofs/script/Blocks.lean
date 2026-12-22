@@ -70,7 +70,6 @@ inductive Kind where
   | done
   | alu (tail : Bytes)
   | slot (disp : Nat) (tail : Bytes)
-  | location (loc : Nat) (tail : Bytes)
   | memory (store : Bool) (w : Width)
 
 def slotKind (code : Bytes) : Kind :=
@@ -88,60 +87,58 @@ def classify (code : Bytes) : Kind :=
   | 0x48 :: 0x89 :: 0x87 :: t
   | 0x4c :: 0x8b :: 0x97 :: t
   | 0x48 :: 0x03 :: 0x87 :: t => slotKind t
-  | 0x41 :: 0xb9 :: t => .location (decode32 t) (t.drop 4)
   | 0x48 :: 0xb8 :: _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ :: t => .alu t
-  | 0x48 :: 0x21 :: 0xc8 :: 0x48 :: _ => memoryKind false code
-  | 0x48 :: 0x21 :: 0xc8 :: 0x4c :: _ => memoryKind true code
+  | 0x48 :: 0x21 :: 0xc8 :: _ =>
+    match memoryKind false code with
+    | .invalid => memoryKind true code
+    | other => other
   | _ =>
     match pureOps.find? (fun op => op.isPrefixOf code) with
     | some op => .alu (code.drop op.length)
     | none => .invalid
 
-def accept (count : Nat) : Nat → Nat → Bytes → Bool
-  | 0, _, _ => false
-  | k+1, loc, code =>
+def accept (count : Nat) : Nat → Bytes → Bool
+  | 0, _ => false
+  | k+1, code =>
     match classify code with
     | .invalid => false
     | .done => true
-    | .alu t => accept count k loc t
+    | .alu t => accept count k t
     | .slot d t =>
-      d < 2^31 && d % 8 == 0 && d + 8 ≤ 8 * count && accept count k loc t
-    | .location n t => accept count k n t
+      d < 2^31 && d % 8 == 0 && d + 8 ≤ 8 * count && accept count k t
     | .memory store w =>
       let op := template store w
-      0 < loc && loc < 2^32 && code.take op.length == op &&
-        accept count k loc (code.drop op.length)
+      code.take op.length == op &&
+        accept count k (code.drop op.length)
 
 def audit (count : Nat) (bytes : Bytes) : Bool :=
-  bytes.all (· < 256) && accept count (bytes.length + 1) 0 bytes
+  bytes.all (· < 256) && accept count (bytes.length + 1) bytes
 
 def signedAddress (base disp : Nat) : Nat :=
   (base + (if disp < 2^31 then disp else disp + 2^64 - 2^32)) % 2^64
 
 /-- A scalar span ends at the next native control or transfer template. -/
-def Safe (s : Slots) (i : Inputs) (n : Nat) : Nat → Nat → Bytes → Prop
-  | 0, _, _ => False
-  | k+1, loc, code =>
+def Safe (s : Slots) (i : Inputs) (n : Nat) : Nat → Bytes → Prop
+  | 0, _ => False
+  | k+1, code =>
     match classify code with
     | .invalid => False
     | .done => True
-    | .alu t => Safe s i n k loc t
+    | .alu t => Safe s i n k t
     | .slot d t =>
       let addr := signedAddress s.rdi d
-      s.rdi ≤ addr ∧ addr + 8 ≤ s.rdi + 8 * s.count ∧ Safe s i n k loc t
-    | .location m t => Safe s i n k m t
+      s.rdi ≤ addr ∧ addr + 8 ≤ s.rdi + 8 * s.count ∧ Safe s i n k t
     | .memory _ _ =>
       ∀ r : Scratch,
-        match run { i with r9d := loc } 8 r code with
+        match run i 2 r code with
         | .invalid => False
-        | .trap reason => reason = loc ∧ reason ≠ 0
-        | .access store size addr t =>
-          i.rsi + first i store ≤ addr ∧ addr + size ≤ i.rsi + n ∧ Safe s i n k loc t
+        | .access _ size addr t =>
+          i.rsi ≤ addr ∧ addr + size ≤ i.rsi + n + padding ∧ Safe s i n k t
 
 theorem accepted_safe (s : Slots) {i : Inputs} {n : Nat} (valid : Layout i n)
-    (k loc : Nat) (code : Bytes) (ok : accept s.count k loc code = true) :
-    Safe s i n k loc code := by
-  induction k generalizing loc code with
+    (k : Nat) (code : Bytes) (ok : accept s.count k code = true) :
+    Safe s i n k code := by
+  induction k generalizing code with
   | zero => contradiction
   | succ k ih =>
     rw [accept] at ok
@@ -149,8 +146,7 @@ theorem accepted_safe (s : Slots) {i : Inputs} {n : Nat} (valid : Layout i n)
     cases h : classify code <;> rw [h] at ok
     case invalid => contradiction
     case done => trivial
-    case alu => exact ih _ _ ok
-    case location => exact ih _ _ ok
+    case alu => exact ih _ ok
     case slot d t =>
       simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at ok
       obtain ⟨⟨⟨small, _⟩, cap⟩, tail⟩ := ok
@@ -159,26 +155,23 @@ theorem accepted_safe (s : Slots) {i : Inputs} {n : Nat} (valid : Layout i n)
         unfold signedAddress
         rw [if_pos small, Nat.mod_eq_of_lt (by omega : s.rdi + d < 2^64)]
       simp only [eq]
-      exact ⟨by omega, by omega, ih _ _ tail⟩
+      exact ⟨by omega, by omega, ih _ tail⟩
     case memory store w =>
       simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at ok
-      obtain ⟨⟨⟨pos, bound⟩, bytes⟩, tail⟩ := ok
-      have here : Valid {i with r9d := loc} n :=
-        ⟨⟨valid.power, valid.size, valid.mask, valid.region, valid.writable⟩, ⟨pos, bound⟩⟩
+      obtain ⟨bytes, tail⟩ := ok
       have parts : template store w ++ code.drop (template store w).length = code := by
         simpa only [bytes] using List.take_append_drop (template store w).length code
       intro r
-      have step := confinement here r store w (code.drop (template store w).length)
+      have step := confinement valid r store w (code.drop (template store w).length)
       rw [parts] at step
-      split at step <;> rw [step]
-      · simp only [first] at *
-        exact ⟨by omega, by omega, ih _ _ tail⟩
-      · exact ⟨rfl, Nat.ne_of_gt pos⟩
+      rw [step]
+      obtain ⟨lo, _, hi, _⟩ := access_span valid r w
+      exact ⟨lo, hi, ih _ tail⟩
 
 theorem audit_safe (s : Slots) {i : Inputs} {n : Nat} (valid : Layout i n)
     {bytes : Bytes} (ok : audit s.count bytes = true) :
-    Safe s i n (bytes.length + 1) 0 bytes :=
-  accepted_safe s valid _ _ _ (Bool.and_eq_true_iff.mp ok).2
+    Safe s i n (bytes.length + 1) bytes :=
+  accepted_safe s valid _ _ (Bool.and_eq_true_iff.mp ok).2
 
 /-- Check each scalar span. Each line gives the slot count followed by unsigned decimal bytes. -/
 def checkFile (path : String) : IO Unit := do

@@ -76,7 +76,8 @@ CrustScript *crust_script_create(CrustScriptModule *module, size_t data_end, siz
  * If destruction fails, retain the handle and retry destruction. */
 bool crust_script_destroy(CrustScript *script);
 
-/* Only the instance write operation can update inputs. View writes require writable script data. */
+/* Host copies must fit the logical arena. Only instance writes can set inputs from the host.
+ * A script can change all arena bytes, including inputs and constants, through aliases. */
 bool crust_script_write(CrustScript *script, size_t offset, const void *data, size_t length);
 bool crust_script_read(CrustScript *script, size_t offset, void *data, size_t length);
 bool crust_script_view_write(CrustScriptView *view, size_t offset, const void *data, size_t length);

@@ -29,8 +29,8 @@ def require(ok, message):
 
 def scalar_forms(data):
     code = data.read_bytes()
-    # The first seven forms have fixed positions in Check.lean.
-    args = [{}, {2: "lo", 6: "hi"}, *[{3: "disp"}] * 4, {2: "loc"}]
+    # The first six forms have fixed positions in Check.lean.
+    args = [{}, {2: "lo", 6: "hi"}, *[{3: "disp"}] * 4]
     i = 0
     while code:
         n = code[0]
@@ -61,7 +61,7 @@ def decode(code, pc, vocabulary):
     raise ValueError(f"unrecognized instruction at {pc}: {code[pc:pc+16].hex()}")
 
 
-def check_fields(name, fields, slots, signatures, count):
+def check_fields(name, fields, slots, signatures, count, arena):
     for key, value in fields.items():
         if key.startswith(("inst_", "func_")):
             require(value == LAYOUT[key], f"wrong offset for {key}")
@@ -77,6 +77,12 @@ def check_fields(name, fields, slots, signatures, count):
         width = fields["width"]
         offset = fields["slot"]
         require(0 < width <= 2**31 and offset + width <= slots * 8, "copy row overflow")
+        if name.startswith(("native_read", "native_write")):
+            require(width <= arena, "copy exceeds arena")
+            if name.endswith("_large"):
+                require(fields["limit"] == arena + 4096 - width, "wrong copy limit")
+            else:
+                require(width <= 4097, "copy exceeds padding at final byte")
         if name == "native_copy":
             require(offset <= fields["source"] <= slots * 8 - width, "invalid forward copy")
         if name == "native_element":
@@ -89,13 +95,13 @@ def check_fields(name, fields, slots, signatures, count):
 
 
 def check_function(record, vocabulary, signatures, entries, base, spans):
-    slots, signature, arity, frame, invoke, *raw = record
+    slots, signature, arity, frame, invoke, arena, *raw = record
     code = bytes(raw)
     pc, names, targets = 0, {}, []
     while pc < len(code):
         name, fields, end = decode(code, pc, vocabulary)
         names[pc] = name
-        check_fields(name, fields, slots, signatures, len(entries))
+        check_fields(name, fields, slots, signatures, len(entries), arena)
         if name == "native_direct":
             callee = entries.get(base + fields["destination"])
             require(callee is not None, "direct call outside entry table")
@@ -175,7 +181,7 @@ def check_capture(work, capture, data, span_file):
         bases.append(base)
         if record[1]:
             entries[base + record[4]] = record[2]
-        base += len(record) - 5
+        base += len(record) - 6
     covered = set()
     with span_file.open("w") as spans:
         for i, record in enumerate(records):

@@ -19,8 +19,7 @@ crust_sj_enter:
  mov %r8,%rsi
  mov %r9,%rdx
  mov 80(%rsp),%rcx
- mov 88(%rsp),%r8
- mov 96(%rsp),%r9
+ mov 88(%rsp),%r9
  mov %r9,(%rsp)
  # R12 anchors the guest return address across temporary pushes and callbacks.
  lea -8(%rsp),%r12

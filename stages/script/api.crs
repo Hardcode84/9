@@ -73,7 +73,8 @@ extern fn crust_script_create(
 // Stop all users first. If destruction fails, retain the handle and retry destruction.
 extern fn crust_script_destroy(script: *u8) -> bool = "crust_script_destroy";
 
-// Only the instance write operation can update inputs. View writes require writable script data.
+// Host copies must fit the logical arena. Only instance writes can set inputs from the host.
+// A script can change all arena bytes, including inputs and constants, through aliases.
 extern fn crust_script_write(script: *u8, offset: usize, data: *u8, length: usize) -> bool = "crust_script_write";
 extern fn crust_script_read(script: *u8, offset: usize, data: *u8, length: usize) -> bool = "crust_script_read";
 extern fn crust_script_view_write(view: *u8, offset: usize, data: *u8, length: usize) -> bool = "crust_script_view_write";

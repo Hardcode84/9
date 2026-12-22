@@ -58,15 +58,8 @@ fn script_run(s: *ScriptInstance) -> u64 {
     var run: fn(*u64, *u8, usize, usize, usize, usize, *ScriptInstance) -> u64 = *(
         (&entry) as *fn(*u64, *u8, usize, usize, usize, usize, *ScriptInstance) -> u64
     );
-    return run(
-        s -> row,
-        s -> view.data,
-        s -> base,
-        m -> size - 1usize,
-        m -> writable,
-        0usize,
-        s
-    );
+    // The two unused arguments put the instance at 8(%rsp) on entry.
+    return run(s -> row, s -> view.data, s -> base, m -> size - 1usize, 0usize, 0usize, s);
 }
 
 fn script_unmap(m: *ScriptModule) -> bool {

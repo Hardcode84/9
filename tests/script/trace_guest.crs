@@ -86,3 +86,7 @@ while ticks < 3u64 {
     ticks = ticks + 1u64;
 };
 var boot: f64 = scale(3f64, 2f64);
+
+fn bigCopy(dst: *[u8; 5000], src: *[u8; 5000]) -> unit {
+    *dst = *src;
+}

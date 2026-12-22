@@ -98,7 +98,7 @@ fn sj_storage(m: *ScriptModule, depth: usize) -> *ScriptInstance {
     s -> stride = (m -> slots + 3usize) * sizeof(u64);
     script_services(s);
     s -> view.module = m;
-    s -> view.data = sj_calloc(m -> size, 1usize);
+    s -> view.data = sj_calloc(m -> size + SJ_PADDING, 1usize);
     s -> slots = sj_calloc(depth, s -> stride) as *u64;
     if m -> imports != 0usize {
         s -> bindings = sj_calloc(m -> imports, sizeof(CrustScriptBinding)) as *CrustScriptBinding;

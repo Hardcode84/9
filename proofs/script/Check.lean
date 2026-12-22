@@ -23,6 +23,9 @@ run_cmd do
 #check Script.Native.reserveGlobal
 #check Script.Native.push
 #check Script.Native.functionIndex
+#check Script.Memory.confinement
+#check Script.Memory.access_span
+#check Script.Transfers.arenaSpan
 #check Script.Emission.emitted_safe
 #check Script.Isolation.progress
 #check Script.Isolation.preserved
@@ -37,8 +40,7 @@ def checkAssembly (file : String) : IO Unit := do
   let memory := [false, true].flatMap fun store =>
     [Width.byte, .word, .dword, .qword].map (template store)
   let forms := [landing, literal 0x1122334455667788,
-      slotBytes .get slot, slotBytes .rhs slot, slotBytes .put slot, slotBytes .add slot,
-      location ⟨0x12345677, by decide⟩] ++ memory ++ pureOps
+      slotBytes .get slot, slotBytes .rhs slot, slotBytes .put slot, slotBytes .add slot] ++ memory ++ pureOps
   let actual ← IO.FS.readBinFile file
   let mut offset := 0
   for form in forms, index in [:forms.length] do

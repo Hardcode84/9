@@ -166,9 +166,9 @@ module. Check the return value. Compare `size`, `alignment` and the field
 offsets with your host type. The [program test](../tests/script/program.c)
 uses `offsetof` for the field check. Copy the input to `layout.offset`
 before initialization and before each call that needs new data. The
-script can read the input. Direct assignments fail during checking.
-Stores through an alias trap. A pointer field can still refer to writable
-data. Use only arena offsets in such fields.
+checker rejects direct assignments to inputs. A script can change its
+copy through a pointer. Keep authoritative values in the host. Use only
+arena offsets in data pointer fields.
 
 In the registration callback, check the phase and reject a null handler.
 Keep the opaque function value with the instance. Pass it as one argument
@@ -250,7 +250,7 @@ Treat the source, all script values, and every byte in the data arena as
 untrusted. Require the following properties even if the script breaks the
 [raw memory contract](crust0-spec.md#8-storage-and-raw-memory).
 
-- Script data accesses stay inside the current arena.
+- Script data accesses stay inside the current instance's padded arena.
 - The emitter controls all native branch targets and protected storage
   addresses. The runtime keeps host addresses private.
 - A script can use only the host operations that its instance grants.
@@ -261,7 +261,8 @@ each granted host operation. A defect in any of them can compromise the
 process. The runtime accepts only code that this generator produces in
 the current process. There is no independent machine-code verifier.
 
-The script can corrupt its own writable data. Confinement gives no guarantee
+The script can corrupt all its data, including constants, strings and
+input copies. Confinement gives no guarantee
 of object bounds, ownership, or lifetime. The design also excludes timing
 and speculative side channels, resource exhaustion, and guaranteed progress.
 A host that never requests an interrupt can wait forever.
@@ -336,21 +337,25 @@ Allocate all instance storage before entry. Keep three regions separate.
 | Region | Contents | Access |
 | --- | --- | --- |
 | Module | Code and immutable tables | Shared by instances of this module |
-| Data arena | Constants, host input and output, script objects, addressable locals | Script offsets and checked host copies |
+| Data arena | Constants, host input and output, script objects, addressable locals and padding | Script offsets and checked host copies |
 | Protected instance storage | Arena base, frame stack, resume state, interrupt flag, import bindings | Runtime and fixed emitter operations only |
 
 Choose one power-of-two arena size `N` from 16 through 2³¹ bytes per module.
-For example, use 16 MiB. Zero the arena on creation. Copy the initial data
-into the cleared arena. Reserve offsets 0 through 7 for null. Put constants
-and strings next. Follow them with named inputs, writable script globals
-and the host transfer area, in that order. Align each object to its type.
-Start the transfer area at the next eight-byte boundary. Only
-`crust_script_write` can update the inputs. Script stores and callback
-writes must start at or above the writable region. Set `data_end` between
+For each instance, allocate and clear `N + 4096` bytes. The last 4096 bytes
+form one private page of writable padding. Keep the logical size at `N`.
+Copy the initial data into the cleared arena. Start object allocation at
+offset 8 to keep zero available for null. Put constants and strings first.
+Follow them with named inputs, script globals and the host transfer area.
+Align each object to its type. Start the transfer area at the next
+eight-byte boundary.
+
+Host reads start at offset 8 or above. Host writes with `crust_script_write`
+can start at the first input. Callback view writes must start after all
+inputs. Keep all host copies within the first `N` bytes. Set `data_end` between
 `crust_script_data_start(module)` and `N`, inclusive. Allocate addressable local storage
 down from `N`. Check space above `data_end` before each frame allocation.
-Never wrap a stack cursor with the arena mask. All writable arena bytes,
-including locals in older calls, are accessible to the script.
+Never wrap a stack cursor with the arena mask. The script can change
+every byte in the arena, including locals in older calls.
 
 Allocate one protected row per call level. Start each row with three
 eight-byte words. Store the return address, caller's arena cursor and
@@ -365,31 +370,29 @@ A data pointer contains an unsigned byte offset. Null is zero. Pointer
 comparison and casts to and from `usize` use the stored bits. Taking an
 address produces an offset. Only a memory operation forms a native address.
 
-Use these steps for a nonempty access. Each scalar access uses one
-emission template. The aggregate templates check the complete arena span
-before a copy. Use forward copies within a row only when the destination
-starts at or below the source.
+For a script access of width `w`, reject aggregates larger than `N` at
+compile time. Use these steps in the generated code.
 
 1. Compute the complete effective offset, including scaled indices and field
    offsets. Use unsigned 64-bit arithmetic for the machine calculation.
 2. Set `o = effective & (N - 1)`. This gives the unsigned remainder modulo `N`.
-3. Trap if `o` is in the null interval. For a write, also trap if `o` is
-   below the first writable offset.
-4. For a width of `w` bytes, require `w <= N` and `o <= N - w`.
-   Perform the subtraction only after the first check succeeds.
-5. Access exactly `w` bytes at `base + o`. Add no further displacement.
+3. Only for aggregates larger than 4097 bytes, use an unsigned conditional
+   move to set `o = min(o, N + 4096 - w)`.
+4. Access exactly `w` bytes at `base + o`. Add no further displacement.
 
-An eight-byte store at `N - 1` would write seven bytes beyond the arena
-with a start mask alone. Trap before the store. Use the same rule for
-scalars and blocks. This avoids extra tail storage and gives the host one
-rule for the last legal byte. The mask confines invalid pointer arithmetic.
-The language rules for valid pointer arithmetic still apply.
+Each scalar template has one mask instruction and one load or store.
+An eight-byte store at `N - 1` writes one byte in the logical arena and
+seven bytes in the padding. The bytes at the start of the arena stay
+unchanged. Even a 4097-byte copy at that offset fits. The language
+rules for valid pointer arithmetic still apply.
 
-Check both spans of a block copy before the first write. A zero-byte copy
-accesses no memory. Preserve left-to-right evaluation and take a snapshot
-of an aggregate value before a store can overwrite its source. Use private
-temporary storage for snapshots. Never copy native pointers, saved registers,
-or uninitialized host padding into the arena.
+A zero-byte copy accesses no memory. Use forward copies within a protected
+row only when the destination starts at or below the source. Check each
+dynamic index into a temporary array before the copy. Preserve left-to-right
+evaluation and take a snapshot of an aggregate value before a store can
+overwrite its source. Use private temporary storage for snapshots. Never
+copy native pointers, saved registers, or uninitialized host padding into
+the arena.
 
 ## Constrained emission
 
@@ -424,11 +427,9 @@ Keep these register assignments at the boundaries of scalar sequences.
 | `rsi` | Arena base |
 | `rdx` | Guest frame offset |
 | `rcx` | Arena mask |
-| `r8` | First writable offset |
-| `r9d` | Trap code before each scalar access |
-| `rax`, `r10`, `r11`, `xmm0`, `xmm1` | Temporary values |
+| `rax`, `r9`, `r10`, `r11`, `xmm0`, `xmm1` | Temporary values |
 
-- Preserve the first five registers across host calls. Change the row and
+- Preserve the first four registers across host calls. Change the row and
   frame cursor only on a script call or return. Use aligned, nonnegative
   displacements for scalar slots. Restore the host stack pointer before
   each exit.
@@ -578,13 +579,14 @@ make check-script-proof LEAN=lean
 ```
 
 - [Memory](../proofs/script/Memory.lean) interprets the bytes of each
-  guarded load and store. `confinement` proves that every input offset
-  gives the specified trap or the exact masked address and width.
+  scalar load and store. `confinement` proves the exact masked address and
+  width for every input offset. `access_span` proves that the access
+  fits in the padded allocation.
 - [Blocks](../proofs/script/Blocks.lean) and [Emission](../proofs/script/Emission.lean)
   prove bounds for every sequence of the typed operations. This includes
-  immediate data, signed slot displacements and the trap code.
+  immediate data and signed slot displacements.
   [Isolation](../proofs/script/Isolation.lean) proves that each modeled
-  scalar span preserves every byte outside the writable arena and the active
+  scalar span preserves every byte outside the padded arena and the active
   temporary row. Place the native return address, frame links, other
   instances and module tables outside both regions.
 - [Control](../proofs/script/Control.lean) proves call and return order,
@@ -592,9 +594,11 @@ make check-script-proof LEAN=lean
   poll coverage for the native control model. Between polls, forward edges
   reduce the number of remaining blocks and returns reduce the call depth.
 - [Transfers](../proofs/script/Transfers.lean) proves span and value
-  properties for aggregate copies and argument rows. Function resolution
-  requires an in-range index and an exact signature. The proof assumes
-  that equal signature IDs imply equal arity.
+  properties for aggregate copies and argument rows. `arenaSpan` proves
+  that the start offset stays unchanged when the masked span fits in the
+  allocation. It proves that all transfers fit after the limit applies.
+  Function resolution requires an in-range index and an exact signature.
+  The proof assumes that equal signature IDs imply equal arity.
 - [Native](../proofs/script/Native.lean) proves the relative displacement
   calculation, bounds on the selected function record, separation of row
   headers, and space for the parameters and protected row after a push.
@@ -646,8 +650,9 @@ embedding API. Use the C backend on the same valid program as the reference.
   requests before entry, after the last poll, and while suspended.
 - Request a yield from another thread during an infinite loop. Run B on
   the same execution thread. Resume A, interrupt it again, and discard it.
-- Test the last legal and first illegal start for each access width, high
-  pointer bits, null aliases, read-only writes, and both stack limits.
+- Test each scalar width at the last byte. Test copies of 4097 and 4098
+  bytes, high pointer bits, null aliases, writes to input copies and
+  constants, host copy bounds and both stack limits.
   Check that a trap in A leaves B and host sentinel bytes unchanged.
 - Inspect emitted instructions and mapping permissions. Force allocation,
   publication and release failures. Check release on every exit path.

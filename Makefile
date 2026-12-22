@@ -89,7 +89,10 @@ check-llvm-fetch:
 test-tools: $(BUILD)/crust$(EXE) $(BUILD)/libcrust0.a $(BUILD)/libcrust0_host.a $(BUILD)/libcrust0_run.a
 	python3 tests/prepare.py --build $(BUILD) --cflags='$(CFLAGS)' --ldflags='$(LDFLAGS)'
 
+# Give prepared outputs an explicit recipe. On a later Windows build, Make's
+# implicit C rule would overwrite the ASM object and discard its symbol map.
 $(BUILD)/crust-c$(EXE) $(BUILD)/crust-c-seed$(EXE) $(BUILD)/crust-highlight$(EXE) $(BUILD)/crust-ccn$(EXE) $(BUILD)/crust-resource$(EXE) $(BUILD)/crust-overload$(EXE) $(BUILD)/crust-overload-resource$(EXE) $(BUILD)/crust-asm-library.o: test-tools
+	@test -s '$@' || { echo 'test-tools failed to produce $@' >&2; exit 1; }
 
 $(API_GENERATED) &: tools/api.py $(API_HEADERS)
 	python3 tools/api.py --profile $(PROFILE) --output-root $(API_ROOT)

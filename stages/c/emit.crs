@@ -695,7 +695,17 @@ fn c_binary_checks(
 }
 
 fn c_call(stage: *CStage, input: *CrustExpr) -> usize {
-    var callee: usize = c_expression(stage, (*input).left);
+    var target: *CrustExpr = (*input).left;
+    while (*target).kind == CRUST_E_GROUP {
+        target = (*target).left;
+    }
+    // Foreign pointer parameters use the target ABI. A function pointer
+    // temporary would give a named call the erased Crust function type.
+    var direct: bool = (*target).kind == CRUST_E_NAME && (*(*target).symbol).kind == CRUST_SYM_FUNCTION;
+    var callee: usize = 0usize;
+    if !direct {
+        callee = c_expression(stage, target);
+    }
     var arguments: *usize = c_alloc(
         &(*stage).status,
         (*input).arg_count * sizeof(usize),
@@ -714,7 +724,11 @@ fn c_call(stage: *CStage, input: *CrustExpr) -> usize {
         result = c_temp(stage, (*input).type);
         c_text(stage, "=");
     }
-    c_value(stage, callee);
+    if direct {
+        c_global(stage, (*(*target).symbol).decl);
+    } else {
+        c_value(stage, callee);
+    }
     c_text(stage, "(");
     index = 0usize;
     while index < (*input).arg_count {

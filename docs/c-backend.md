@@ -237,8 +237,10 @@ The default GCC arguments are `-std=c99 -pedantic-errors -O2 -g0
 string literals longer than the 4,095-byte minimum required by C99. Such
 strings are valid Crust0 input.
 
-The emitter captures operands in order. It captures the callee and each
-argument before a C call. Logical operations use conditional blocks. Aggregate
+The emitter captures operands in order. It calls a named function directly.
+For a computed callee, it saves the function value before it evaluates
+the arguments. It captures each argument before the call.
+Logical operations use conditional blocks. Aggregate
 values are copied before later stores, including overlapping assignment.
 Record fields and array wrappers use checked sizes and offsets. Generated
 C declarations check these layouts during GCC compilation.

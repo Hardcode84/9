@@ -456,6 +456,16 @@ def main():
     native = work / "native.o"
     command([*cc, *STRICT, "-O2", "-c", "tests/native.c", "-o", native])
     command([executable("runtime", inputs=["tests/runtime.crs"], libraries=[native])])
+    if args.backend == "c":
+        foreign = (
+            'extern fn count(text:*u8)->usize="strlen";'
+            'fn main(argc:i32,argv:**u8)->i32{return ((count))("abc") as i32 - 3i32;}'
+        )
+        command([executable("foreign-direct", foreign)])
+        emitted = command([compiler, "--emit", work / "foreign-direct.crs"]).stdout
+        # A typed C function can have a different pointer signature from its Crust declaration.
+        symbol = re.search(rb"extern uintptr_t (\w+)\(", emitted)
+        assert symbol and re.search(rb"=\s*" + symbol[1] + rb"\(", emitted), emitted
     for name, kind in (("float", b"f32"), ("double", b"f64")):
         path = f"tests/{name}.crs"
         if args.backend == "c" or WINDOWS:

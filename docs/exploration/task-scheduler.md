@@ -114,23 +114,39 @@ An empty wait yields. A successful wait schedules the next invocation.
 The first unsuccessful input observed supplies the cause. Skip the next
 invocation and propagate that outcome. Concurrent causes have no fixed order.
 
-Example of a parent with two children, in pseudocode.
+### Spawn from a running task
+
+Every step can call `spawn` with its borrowed `Context`. The child belongs
+to the same scope and receives its own context when it runs. This rule
+also applies to resumed steps and to all descendants. The host can call
+`scope_finish` before the first step runs. Only root admission closes.
+
+Push a ready child onto the current worker's deque. A peer can steal it
+before `spawn` returns. Never invoke the child on the parent's call stack.
+With one worker, the parent must return a step before the child can run.
+
+For example, split an input into two owned parts and combine the results.
+In this pseudocode, `?` handles rejection by releasing the returned input
+and returning `fail(cause)`.
 
 ```text
-start
-    spawn left and right with owned inputs
-    save both task handles in state
-    set phase to combine
-    return await_tasks(events of left and right)
-combine
-    take both completed states
-    write the combined value into state
+parent_step(state: mut Parent, ctx: read Context) -> Step
+    if state.phase == start
+        left, right = split_input(mut state)
+        a = spawn!(Part)(read ctx, move left, part_step, deps_new())?
+        b = spawn!(Part)(read ctx, move right, part_step, deps_new())?
+        save both handles in state and set state.phase to combine
+        return await_tasks(events of both saved handles)
+    take both completed states and combine their values into state
     return done()
 ```
 
-If a spawn fails, recover the rejected input and fail the parent. The scope
-still accounts for any accepted child. A parent can also finish immediately
-after it spawns a child. Only an explicit dependency delays the parent.
+If the second spawn fails, the scope still accounts for the first child.
+A parent that needs no result can drop the child handle and return `done()`.
+The parent event can then signal before the child event. The scope finish
+event must wait for both.
+
+### Wait across scopes
 
 Allow events from another scope of the same pool. Reject foreign pool events
 before registration. Bridge separate pools through an external operation.
@@ -268,6 +284,12 @@ No destructor may block waiting for an external callback.
 - Run the frame test first. Compare with Spinward at matched input, worker
   count, compiler flags, and output. Record event order constraints, final
   frame bytes, resource lifetimes, throughput, and median and p99 latency.
+- With one worker, submit a parent behind an external event. Call
+  `scope_finish` and then signal the event. Have the parent spawn and await
+  a child. Have the child spawn a grandchild and return immediately.
+  Hold the grandchild on a second external event from another scope.
+  Verify that the parent completes and the finish event stays pending.
+  Release the grandchild and verify that the scope finishes.
 - Repeat the Spinward `tests/scheduler/behaviour.crs` benchmark with one
   and four workers. Run 10,000 yields and 10,000 waits on eight copies of
   one complete event. Also test eight distinct producers, a wide fork and

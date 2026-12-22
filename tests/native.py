@@ -4,6 +4,7 @@
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -16,13 +17,15 @@ class NativeSuite:
         self.build = build.resolve()
         self.work = self.build / "native-tests"
         self.work.mkdir(exist_ok=True)
-        self.example = (ROOT / "examples/native/main.crs").read_text()
-        self.source = self.example.replace('"../../', f'"{ROOT}/').replace(
-            f'"{ROOT}/build"', string(self.work)
-        )
-        self.source = self.source.replace(
-            str(ROOT / "build/crust-asm-library.so"), str(self.build / "crust-asm-library.so")
-        )
+
+        def relocate(match):
+            path = Path(match[1] or ".")
+            if path.is_relative_to("build"):
+                return string(self.work / path.relative_to("build"))
+            return string(ROOT / path)
+
+        example = (ROOT / "examples/native/main.crs").read_text()
+        self.source = re.sub(r'"\.\./\.\.(?:/([^"]+))?"', relocate, example)
         self.checks = 0
 
     def command(self, command, expected=0, **options):
@@ -214,7 +217,7 @@ record BuildState {
 def check_failures(suite):
     suite.run(
         "missing-source",
-        suite.source.replace('"' + str(ROOT) + '/stages/c/model.crs"', '"/no-such-crust-input"'),
+        suite.source.replace(string(ROOT / "stages/c/model.crs"), '"/no-such-crust-input"'),
         expected=1,
         diagnostic=b"cannot read source input",
     )

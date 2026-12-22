@@ -9,7 +9,7 @@ fn scope_open(pool: read Pool) -> Result!(Scope, usize) {
     if s == null(*TsScope) {
         return err!(Scope, usize)(TASK_CAPACITY);
     }
-    s -> finish = ts_slot(&p -> host, sizeof(TsEvent)) as *TsEvent;
+    s -> finish = ts_slot(&p -> workers[0usize].arena, sizeof(TsEvent)) as *TsEvent;
     if s -> finish == null(*TsEvent) {
         ts_free(s as *u8);
         return err!(Scope, usize)(TASK_CAPACITY);

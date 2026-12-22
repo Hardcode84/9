@@ -39,6 +39,10 @@ CASES = [
         "incompatible type or borrow mode",
     ),
     (
+        "fn bad(ctx:read Context,p:read Pool)->bool{return pool_pump(read ctx,read p);}",
+        "incompatible type or borrow mode",
+    ),
+    (
         "fn bad(ctx:read Context)->unit{"
         "spawn!(usize)(read ctx,9usize,null(fn(mut usize,read Context)->Step),deps_new());}",
         "pointer argument",
@@ -210,7 +214,7 @@ def main():
         path.write_text(source)
         result = command([*root, "--library", "--check", path], expected=1)
         assert message in result.stderr.decode(), result.stderr
-    print(f"Tasks passed with 1, 4 and 8 workers, one contract trap and {len(CASES)+1} rejections")
+    print(f"Tasks passed at widths 1, 2, 4 and 8, one contract trap and {len(CASES)+1} rejections")
 
 
 if __name__ == "__main__":

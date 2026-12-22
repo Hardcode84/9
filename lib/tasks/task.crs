@@ -70,7 +70,8 @@ fn ts_new_node(
         return null(*TsNode);
     }
     * fault = TASK_CAPACITY;
-    var a: *TsArena = ts_arena(&ctx);
+    var w: *TsWorker = ts_participant(&ctx);
+    var a: *TsArena = &w -> arena;
     var n: *TsNode = ts_slot(a, sizeof(TsNode)) as *TsNode;
     if n == null(*TsNode) {
         return n;
@@ -80,7 +81,7 @@ fn ts_new_node(
     if bytes > sizeof(TsSlot) - sizeof(TsBlock) - sizeof(TsNode) {
         n -> payload = ts_alloc(1usize, bytes);
         if n -> payload == null(*u8) {
-            ts_recycle(n as *u8, ctx.worker, false);
+            ts_recycle(n as *u8, w, false);
             return null(*TsNode);
         }
     } else {
@@ -91,11 +92,11 @@ fn ts_new_node(
         *fault = ts_admit(&ctx);
     }
     if *fault != TASK_OK {
-        ts_clear_edges(n, ctx.worker);
+        ts_clear_edges(n, w);
         if bytes > sizeof(TsSlot) - sizeof(TsBlock) - sizeof(TsNode) {
             ts_free(n -> payload);
         }
-        ts_recycle(n as *u8, ctx.worker, false);
+        ts_recycle(n as *u8, w, false);
         return null(*TsNode);
     }
     ts_event_init(&n -> event, p);
@@ -134,7 +135,7 @@ fn spawn!(S)(
     var task: Task!(S) = make Task!(S) {
         node: n
     };
-    ts_register(n, ctx.worker);
+    ts_register(n, ts_participant(&ctx));
     return ok!(Task!(S), Rejected!(S))(move task);
 }
 fn ts_finish(n: *TsNode, status: usize, w: *TsWorker) -> unit {
@@ -143,6 +144,14 @@ fn ts_finish(n: *TsNode, status: usize, w: *TsWorker) -> unit {
     ts_notify(&n -> event, w);
     ts_owner_release(n, w);
     ts_retire(scope, status, w);
+}
+fn ts_yield(n: *TsNode, w: *TsWorker) -> unit {
+    // The host can leave after any step. Peers must be able to resume its work.
+    if w -> pool -> width > 1usize && w == &w -> pool -> workers[0usize] {
+        ts_enqueue(n, null(*TsWorker));
+    } else {
+        ts_fifo_push(&w -> yields, n);
+    }
 }
 fn ts_run(n: *TsNode, w: *TsWorker) -> unit {
     if n -> execute == null(fn(*u8, read Context) -> Step) {
@@ -172,7 +181,7 @@ fn ts_run(n: *TsNode, w: *TsWorker) -> unit {
         return;
     }
     if next_step.deps.count == 0usize && next_step.deps.fault == 0usize {
-        ts_fifo_push(&w -> yields, n);
+        ts_yield(n, w);
         return;
     }
     var status: usize = ts_dep_error(read next_step.deps, w -> pool);
@@ -183,7 +192,7 @@ fn ts_run(n: *TsNode, w: *TsWorker) -> unit {
         n -> fault = status;
     }
     if n -> edges == null(*TsEdge) {
-        ts_fifo_push(&w -> yields, n);
+        ts_yield(n, w);
     } else {
         ts_register(n, w);
     }

@@ -9,7 +9,7 @@ make all
 ```
 
 The [task example](tasks/program.crs) spawns a child and resumes its parent
-on one worker. See the [task library guide](../lib/tasks/README.md).
+on the host thread. See the [task library guide](../lib/tasks/README.md).
 
 On Linux x86-64, the [script host](script/host.crs) compiles and runs a
 script in the same process. See the [build and run instructions](../docs/script-jit-design.md#build-and-run)

@@ -62,11 +62,11 @@ fn ts_retain(addr: *usize) -> unit {
 fn ts_last(addr: *usize) -> bool {
     return ts_sub(addr, 1usize, TS_ACQ_REL) == 1usize;
 }
-fn ts_arena(ctx: *Context) -> *TsArena {
+fn ts_participant(ctx: *Context) -> *TsWorker {
     if ctx -> worker != null(*TsWorker) {
-        return &ctx -> worker -> arena;
+        return ctx -> worker;
     }
-    return &ctx -> scope.pool -> host;
+    return &ctx -> scope.pool -> workers[0usize];
 }
 fn ts_refill(a: *TsArena, bin: *TsBin, stride: usize) -> unit {
     ts_lock(&bin -> lock);
@@ -178,7 +178,6 @@ fn ts_pool_release(pool: *TsPool) -> unit {
         ts_dispose(&pool -> workers[i].arena);
         i = i + 1usize;
     }
-    ts_dispose(&pool -> host);
     ts_free(pool -> workers as *u8);
     ts_free(pool as *u8);
 }

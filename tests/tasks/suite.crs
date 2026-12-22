@@ -314,6 +314,8 @@ fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
     if e != TASK_CAPACITY || sizeof(Task!(Parent)) != sizeof(usize) {
         trap;
     }
+    pump_steps(read host);
+    external_wake(read host);
     exercise(read host, 1u32);
     exercise(read host, 4u32);
     var pool: Pool = open_pool(read host, 8u32);
@@ -372,6 +374,104 @@ fn inline_completion(host: read TaskHost, pool: read Pool) -> unit {
     }
     var finish: Event = scope_finish(mut scope);
     if event_join(read host, read finish) != TASK_OK {
+        trap;
+    }
+}
+
+fn twice(state: mut usize, ctx: read Context) -> Step {
+    state = state + 1usize;
+    if state == 1usize {
+        return yield_task();
+    }
+    return done();
+}
+fn pump_steps(host: read TaskHost) -> unit {
+    var pool: Pool = open_pool(read host, 1u32);
+    var scope: Scope = open_scope(read pool);
+    var start: ExternalPair = gate(read scope);
+    var task: Task!(usize) = task_empty!(usize)();
+    {
+        var ctx: Context = scope_context(read scope);
+        let value(t) = spawn!(usize)(
+            read ctx,
+            0usize,
+            twice,
+            one_dep(external_event(read start))
+        ) else error(e) {
+            trap;
+        }
+        task_replace!(usize)(mut task, move t);
+    }
+    var finish: Event = scope_finish(mut scope);
+    if pool_pump(read host, read pool) || event_poll(read finish) != TASK_PENDING {
+        trap;
+    }
+    complete(external_completion(move start), TASK_OK);
+    // Deliver the notification, run the first step, then resume after yield.
+    var i: usize = 0usize;
+    while i < 3usize {
+        if event_poll(read finish) != TASK_PENDING || !pool_pump(read host, read pool) {
+            trap;
+        }
+        i = i + 1usize;
+    }
+    if event_poll(read finish) != TASK_OK || task_take!(usize)(mut task) != 2usize || pool_pump(
+        read host,
+        read pool
+    ) {
+        trap;
+    }
+    pool_shutdown(read host, mut pool);
+    if pool_pump(read host, read pool) || event_join(read host, read finish) != TASK_OK {
+        trap;
+    }
+}
+fn forward(token: mut Completion, ctx: read Context) -> Step {
+    return done();
+}
+fn deliver(source: mut Task!(Completion), ctx: read Context) -> Step {
+    complete(task_take!(Completion)(mut source), TASK_OK);
+    return done();
+}
+fn dispatch(scope: read Scope, token: Completion) -> unit {
+    var ctx: Context = scope_context(read scope);
+    let value(source) = spawn!(Completion)(read ctx, move token, forward, deps_new()) else error(
+        e
+    ) {
+        trap;
+    }
+    var ready: Dependencies = one_dep(task_event!(Completion)(read source));
+    let value(sender) = spawn!(Task!(Completion))(read ctx, move source, deliver, move ready) else error(
+        e
+    ) {
+        trap;
+    }
+}
+fn external_wake(host: read TaskHost) -> unit {
+    var pool: Pool = open_pool(read host, 1u32);
+    var other: Pool = open_pool(read host, 2u32);
+    var service: Scope = open_scope(read other);
+    var i: usize = 0usize;
+    while i < 100usize {
+        var scope: Scope = open_scope(read pool);
+        var pair: ExternalPair = gate(read scope);
+        var input: Event = external_event(read pair);
+        var task: Task!(usize) = wait_for(read scope, one_dep(event_clone(read input)));
+        var finish: Event = scope_finish(mut scope);
+        dispatch(read service, external_completion(move pair));
+        // Alternate direct publication and new work as the only wake source.
+        if (i & 1usize) == 0usize && event_join(read host, read input) != TASK_OK {
+            trap;
+        }
+        if event_join(read host, read finish) != TASK_OK || task_take!(usize)(mut task) != 42usize {
+            trap;
+        }
+        i = i + 1usize;
+    }
+    var retired: Event = scope_finish(mut service);
+    pool_shutdown(read host, mut other);
+    pool_shutdown(read host, mut pool);
+    if event_poll(read retired) != TASK_OK {
         trap;
     }
 }

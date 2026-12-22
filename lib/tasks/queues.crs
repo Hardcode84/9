@@ -68,8 +68,15 @@ fn ts_steal(w: *TsWorker) -> *TsNode {
     }
     return null(*TsNode);
 }
+fn ts_signal_host(pool: *TsPool) -> unit {
+    var word: *usize = &pool -> workers[0usize].sleeping;
+    if ts_load(word, TS_SEQ_CST) != 0usize && ts_change(word, 0usize, TS_RELEASE) != 0usize {
+        ts_wake(word, false);
+    }
+}
 fn ts_signal(pool: *TsPool) -> unit {
     if ts_load(&pool -> idle, TS_SEQ_CST) == 0usize {
+        ts_signal_host(pool);
         return;
     }
     ts_lock(&pool -> park_lock);
@@ -80,6 +87,9 @@ fn ts_signal(pool: *TsPool) -> unit {
         ts_wake(&w -> sleeping, false);
     }
     ts_unlock(&pool -> park_lock);
+    if w == null(*TsWorker) {
+        ts_signal_host(pool);
+    }
 }
 fn ts_enqueue(n: *TsNode, w: *TsWorker) -> unit {
     var pool: *TsPool = n -> event.pool;
@@ -90,7 +100,9 @@ fn ts_enqueue(n: *TsNode, w: *TsWorker) -> unit {
         ts_fifo_push(q, n);
         ts_unlock(&q -> lock);
     }
-    ts_signal(pool);
+    if w == null(*TsWorker) || pool -> width > 1usize {
+        ts_signal(pool);
+    }
 }
 fn ts_inbox(w: *TsWorker) -> *TsNode {
     var q: *TsFifo = &w -> inbox;

@@ -14,22 +14,41 @@ python3 benchmarks/tasks/run.py
 compiler flags. It records commands, hashes, and elapsed times in a new
 directory under `build/`.
 
-[The steal check](steal.crs) submits 512 children on one worker. The parent
+[The steal check](steal.crs) submits 512 children on one thread. The parent
 checks the oldest child's event before returning. The batch fits in the local
-deque. With one worker, the child must still be pending. With four workers,
+deque. At width one, the child must still be pending. At width four,
 require at least one early completion in 32 batches. This observation
 requires the operating system to schedule a peer while the parent runs.
 
 [The serial test](series.crs) runs ten tasks in sequence. Each task returns
 100,000 times before completion. Each return yields or waits for eight
 references to one successful event. The driver selects the four cases by
-argument count. Zero and one arguments select one worker. Two and three
-select four workers. Odd counts select the wait case.
+argument count. Zero and one arguments select width one. Two and three
+select width four. Odd counts select the wait case.
 
 The driver rotates the test order and reports a median over 11 processes.
 Divide elapsed time by one million to obtain time per step. The interval
 includes process startup, pool startup, ten scopes, and shutdown. It
 excludes compilation. Use the same CPU set and toolchain for comparisons.
+
+## Host joins on Linux
+
+The [join test](join.crs) submits 10,000 single-step tasks in one scope.
+It joins each task and checks the result before the next submission.
+The pool width is one plus the number of extra arguments. Width one uses
+only the host. Width four adds three worker threads.
+
+```sh
+build/crust examples/tasks/main.crs -o build/join benchmarks/tasks/join.crs
+build/join
+build/join a b c
+strace -f -c -e clone,clone3,futex build/join
+```
+
+For timing, omit the trace. Use the same four CPUs for both builds.
+Alternate the builds over 11 trials per width. Compare median process
+elapsed time and voluntary context switches. The interval includes
+startup and shutdown.
 
 ## Lock contention on Linux
 
@@ -49,7 +68,7 @@ To compare builds, pass both library paths in the same command.
 
 ## Pending dependency storage on Linux
 
-The [fan-in test](fanin.crs) submits 8,192 tasks to a four-worker pool.
+The [fan-in test](fanin.crs) submits 8,192 tasks to a pool of width four.
 Each task waits on eight references to the same external event. The host
 completes the event after submission. All 65,536 edges are live together.
 Each extra argument repeats the batch in the same pool.

@@ -4,7 +4,7 @@ const TS_STARTING: usize = 0usize;
 const TS_RUNNING: usize = 1usize;
 const TS_STOPPED: usize = 2usize;
 
-fn ts_stop_pool(p: *TsPool, started: usize) -> unit {
+fn ts_stop_pool(p: *TsPool, limit: usize) -> unit {
     ts_lock(&p -> park_lock);
     var old: usize = ts_change(&p -> phase, TS_STOPPED, TS_SEQ_CST);
     if old == TS_STARTING {
@@ -14,33 +14,33 @@ fn ts_stop_pool(p: *TsPool, started: usize) -> unit {
     while ts_read(&p -> idle) != 0usize {
         ts_signal(p);
     }
-    var i: usize = 0usize;
-    while i < started {
+    var i: usize = 1usize;
+    while i < limit {
         ts_stop(&p -> workers[i]);
         i = i + 1usize;
     }
 }
-fn pool_open(host: read TaskHost, workers: u32) -> Result!(Pool, usize) {
-    if workers == 0u32 {
+fn pool_open(host: read TaskHost, width: u32) -> Result!(Pool, usize) {
+    if width == 0u32 {
         return err!(Pool, usize)(TASK_CAPACITY);
     }
     var p: *TsPool = ts_alloc(1usize, sizeof(TsPool)) as *TsPool;
     if p == null(*TsPool) {
         return err!(Pool, usize)(TASK_CAPACITY);
     }
-    p -> workers = ts_alloc(workers as usize, sizeof(TsWorker)) as *TsWorker;
+    p -> workers = ts_alloc(width as usize, sizeof(TsWorker)) as *TsWorker;
     if p -> workers == null(*TsWorker) {
         ts_free(p as *u8);
         return err!(Pool, usize)(TASK_CAPACITY);
     }
     p -> refs = 1usize;
-    p -> width = workers as usize;
+    p -> width = width as usize;
     var i: usize = 0usize;
     while i < p -> width {
         var w: *TsWorker = &p -> workers[i];
         w -> pool = p;
         w -> random = i + 1usize;
-        if !ts_start(w) {
+        if i != 0usize && !ts_start(w) {
             ts_stop_pool(p, i);
             p -> width = i;
             ts_pool_release(p);
@@ -49,12 +49,28 @@ fn pool_open(host: read TaskHost, workers: u32) -> Result!(Pool, usize) {
         i = i + 1usize;
     }
     ts_store(&p -> phase, TS_RUNNING, TS_RELEASE);
-    ts_wake(&p -> phase, true);
+    if width > 1u32 {
+        ts_wake(&p -> phase, true);
+    }
     return ok!(Pool, usize)(
         make Pool {
             runtime: p
         }
     );
+}
+fn pool_pump(host: read TaskHost, pool: read Pool) -> bool {
+    var p: *TsPool = pool.runtime;
+    if ts_read(&p -> phase) != TS_RUNNING {
+        return false;
+    }
+    var w: *TsWorker = &p -> workers[0usize];
+    var n: *TsNode = ts_next(w);
+    if n == null(*TsNode) {
+        return false;
+    }
+    ts_run(n, w);
+    ts_flush_worker(w);
+    return true;
 }
 fn pool_shutdown(host: read TaskHost, pool: mut Pool) -> unit {
     var p: *TsPool = pool.runtime;

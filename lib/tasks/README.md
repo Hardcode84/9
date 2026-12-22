@@ -21,7 +21,7 @@ On Linux, `make check-tasks` includes ThreadSanitizer. Install `clang-20`
 and `libclang-rt-20-dev` on Ubuntu 24.04. To select a different linker
 for this check, set `TSAN_CC`.
 
-The [example](../../examples/tasks/program.crs) uses one worker. The parent
+The [example](../../examples/tasks/program.crs) runs on the host. The parent
 spawns a child, suspends, and checks the child's result. Exit status zero
 means that the result was 42.
 
@@ -45,9 +45,9 @@ fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32
 ```
 
 The [trusted entry point](entry.crs) creates the only `TaskHost` and lends
-it to `task_main`. Pass `read host` to functions that open or shut down a
-pool or join an event. The checker rejects attempts to create a `TaskHost`
-or transfer it to a worker. Library builds and executables with a different
+it to `task_main`. Pass `read host` to open, pump, or shut down a pool
+or to join an event. The checker rejects attempts to create a `TaskHost`
+or transfer it to a task. Library builds and executables with a different
 entry point omit this startup code.
 
 The scheduler uses Crust, the system thread library, and `libatomic`.
@@ -58,7 +58,8 @@ The example uses the standard Crust C backend.
 
 ## Submit work
 
-1. Call `pool_open(read host, workers)` with a positive worker count.
+1. Call `pool_open(read host, width)` with a positive width. The width
+   includes the host. A pool of width four starts three worker threads.
    Call `scope_open` for each group. Both operations return a `Result`
    with a `usize` error.
 2. Get a `Context` with `scope_context(read scope)`. End its loan before
@@ -80,8 +81,8 @@ A [checked callback](../../docs/ownership-model.md#transfer-and-sharing-capabili
 has the type `fn(mut S, read Context) -> Step`. Move all necessary data into
 `S`. The checker requires closed ownership, transfer permission, and
 domain-free cleanup. A callback has exclusive access during each invocation.
-Each invocation receives a new `Context` for the worker that runs it.
-The next invocation can run on a different worker. Keep callbacks and
+Each invocation receives a new `Context` for the thread that runs it.
+The next invocation can run on a different thread. Keep callbacks and
 destructors bounded. Never block a worker on a device, task, or lock held
 by a suspended task.
 
@@ -102,6 +103,29 @@ scope. Submission examines only the supplied inputs. It costs `O(1 + k)`
 for `k` dependencies, excluding allocation and contention. A cycle can
 stall until cancellation. Events can cross scopes in one pool. Use an
 external completion to connect pools.
+
+## Host participation
+
+The host submits work to its own deque. Workers can steal from this
+deque while the host runs application code. The host can run any ready
+task in the pool during a join, a pump call, or shutdown. Release locks
+that these tasks need before you call these functions.
+
+- `event_join(read host, read event)` runs work in the event's pool until
+  the event has a terminal status. If the host finds no work, it can sleep
+  until the event completes or work arrives.
+- `pool_pump(read host, read pool)` runs at most one ready task step or
+  external notification. It returns true if it ran one. It returns false
+  if it finds no work or the pool has stopped. It never waits for work
+  to arrive. A callback runs until it returns.
+- `event_poll(read event)` only reads the event status.
+
+At width one, the host is the only executor. Use a join or pump to make
+progress before shutdown. If an event loop supplies external completions,
+alternate device service with pump calls. Limit the number of calls per
+iteration so that a task that yields often cannot delay device service.
+When one pool depends on a second pool, make sure that the second pool
+can run while the host waits in the first pool.
 
 ## Task storage
 
@@ -126,8 +150,8 @@ frees its slabs when the last pool reference expires.
 ## Observe results
 
 `event_clone` makes another observer. `event_poll` returns `TASK_PENDING`
-or a terminal code. `event_join(read host, read event)` blocks the host
-until a terminal code is available. In a callback, use `await_tasks` to
+or a terminal code. Use [a host join](#host-participation) to wait for
+the terminal code. In a callback, use `await_tasks` to
 release the worker during the wait.
 
 `TASK_OK` means success. `TASK_CANCELLED` indicates cancellation. The
@@ -154,7 +178,7 @@ another thread.
 Call `complete(move token, status)` once, after the last buffer access.
 On dispatch failure, recover the token and buffers, then complete with
 an error. Dropping an unresolved token traps. Completion publishes the
-status and queues the notifications. A worker delivers them and retires
+status and queues the notifications. A pool participant delivers them and retires
 the operation. The provider executes no task callbacks.
 
 `scope_cancel(read scope)` closes admission and releases suspended tasks
@@ -164,8 +188,8 @@ for the provider to confirm retirement before reusing its buffers.
 
 Finish or cancel each scope before drop. A dropped closed scope can still
 have live work. Keep external services active until retirement. If the
-host services device events, poll the finish event while pumping the
-device queue. Call `pool_shutdown(read host, mut pool)` before pool drop.
+host services device events, pump the pool and the device queue until
+the finish event completes. Call `pool_shutdown(read host, mut pool)` before pool drop.
 It closes roots, drains accepted work, and joins workers. Terminal handles
 remain valid after shutdown.
 

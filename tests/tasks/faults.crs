@@ -144,7 +144,7 @@ fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
     if alloc != TASK_CAPACITY {
         trap;
     }
-    let error(start) = pool_open(read host, 2u32) else value(unexpected) {
+    let error(start) = pool_open(read host, 3u32) else value(unexpected) {
         trap;
     }
     if start != TASK_PLATFORM {

@@ -74,7 +74,6 @@ record TsPool {
     refs: usize;
     workers: *TsWorker;
     width: usize;
-    host: TsArena;
     scopes: *TsScope;
     lock: usize;
     closed: usize;

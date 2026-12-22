@@ -25,7 +25,6 @@ stage_export_as(stage, "sj_write", "crust_script_write");
 stage_export_as(stage, "sj_view_read", "crust_script_view_read");
 stage_export_as(stage, "sj_view_write", "crust_script_view_write");
 stage_export_as(stage, "sj_set_poll", "crust_script_set_poll");
-stage_export_as(stage, "sj_with_host_fenv", "crust_script_with_host_fenv");
 stage_export_as(stage, "sj_interrupt", "crust_script_interrupt");
 stage_export_as(stage, "sj_begin_call", "crust_script_start");
 stage_export_as(stage, "sj_resume", "crust_script_resume");

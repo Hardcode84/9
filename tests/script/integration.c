@@ -101,6 +101,38 @@ static void measure(CrustScriptModule *m)
     CHECK(crust_script_destroy(s));
 }
 
+static bool increment(void *user, void *view, void *input, size_t count, void *output)
+{
+    (void)view;
+    CHECK(count == 1);
+    ++*(size_t *)user;
+    *(uint64_t *)output = *(const uint64_t *)input + 1;
+    return true;
+}
+
+static void measure_import(void)
+{
+    const char source[] = "fn run(n: usize) -> usize { var i: usize = 0usize;"
+                          " while i < n { i = inc(i); } return i; }";
+    const char api[] = "extern fn inc(x: usize) -> usize = \"inc\";";
+    const uint64_t count = 250000;
+    size_t calls = 0;
+    const CrustScriptBinding binding = {"inc", increment, &calls};
+    CrustScriptModule *m = crust_script_compile(source, sizeof(source) - 1, 4096, api, NULL);
+    CrustScript *s;
+    CrustScriptResult result;
+    uint64_t start, elapsed;
+    CHECK(m);
+    s = crust_script_create(m, 128, 1, &binding, 1, NULL);
+    CHECK(s && crust_script_release(m));
+    start = now();
+    CHECK(crust_script_start(s, "run", &count, 1, &result) == CRUST_SCRIPT_DONE);
+    elapsed = now() - start;
+    CHECK(result.value == count && calls == count);
+    printf("ns/import iteration %.3f\n", elapsed / (double)count);
+    CHECK(crust_script_destroy(s));
+}
+
 int main(void)
 {
     char source[4096];
@@ -122,5 +154,6 @@ int main(void)
            (unsigned long long)emit_ns / 100, (unsigned long long)publish_ns / 100);
     measure(m);
     CHECK(crust_script_release(m));
+    measure_import();
     return 0;
 }

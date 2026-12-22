@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Linux x86-64 System V, LP64. The fenv_t storage includes the x87 state and MXCSR.
-record ScriptEnvironment {
-    words: [u32; 8];
-}
-
 record ScriptFixup {
     next: *ScriptFixup;
     at: usize;
@@ -68,7 +63,6 @@ record ScriptView {
 }
 
 record ScriptInstance {
-    host: ScriptEnvironment;
     view: ScriptView;
     functions: *ScriptFunction;
     slots: *u64;

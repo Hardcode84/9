@@ -75,6 +75,7 @@ static bool change(void *user, void *v, void *input, size_t count, void *output)
     uint64_t *result = output;
     Host *host = user;
     unsigned char bytes[4];
+    fenv_t saved;
     host_environment();
     CHECK(count == 3 && args[1] == OUT && args[2] == 255);
     CHECK(crust_script_view_read(v, args[0], bytes, sizeof(bytes)));
@@ -89,8 +90,10 @@ static bool change(void *user, void *v, void *input, size_t count, void *output)
     CHECK(crust_script_resume(host->active, NULL) == CRUST_SCRIPT_INVALID);
     CHECK(crust_script_start(host->active, "stamp", NULL, 0, NULL) == CRUST_SCRIPT_INVALID);
     CHECK(crust_script_view_write(v, args[1], bytes, sizeof(bytes)));
+    CHECK(fegetenv(&saved) == 0);
     CHECK(fesetround(FE_TOWARDZERO) == 0);
     CHECK(feraiseexcept(FE_OVERFLOW) == 0);
+    CHECK(fesetenv(&saved) == 0);
     ++host->calls;
     *result = host->value;
     if (host->yield)
@@ -162,6 +165,8 @@ static void callbacks(CrustScriptModule *m)
           result.value == UINT64_MAX - 127);
     CHECK(a.calls == 1 && b.calls == 1);
     CHECK(call(second, "ratio", &arg, 1) == UINT64_C(0x3fb999999999999a));
+    CHECK(fetestexcept(FE_ALL_EXCEPT) == (FE_INVALID | FE_INEXACT));
+    CHECK(feclearexcept(FE_INEXACT) == 0);
     host_environment();
     a.fail = true;
     CHECK(crust_script_start(first, "run", &arg, 1, NULL) == CRUST_SCRIPT_TRAPPED);

@@ -21,18 +21,16 @@ if run -> argc == 1i32 {
     directory = run -> argv[0usize];
 };
 var target: *CrustSource = host_input(run, "host.crs", 1u64);
-var arguments: [*u8; 9] = make [*u8; 9] {
+var arguments: [*u8; 7] = make [*u8; 7] {
     host_path(run, "../../stages/script/api.crs"),
     "--ldflag",
     stage_path(run, directory, "libcrust_script.a"),
     "--ldflag",
     stage_path(run, directory, "libcrust0.a"),
-    "--ldflag",
-    "-lm",
     "-o",
     stage_path(run, directory, "script-host")
 };
 if target == null(*CrustSource) || run -> context -> error_count != 0usize {
     return 1i32;
 };
-return c_build(target, 0usize, 9i32, &arguments[0usize], backend.emit);
+return c_build(target, 0usize, 7i32, &arguments[0usize], backend.emit);

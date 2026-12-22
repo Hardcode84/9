@@ -54,27 +54,6 @@ fn sj_normalized(kind: u32, value: u64) -> u64 {
 }
 
 const SJ_YIELD: u64 = 0x100000000u64;
-const SJ_FP_ERROR: u64 = 0x900000000u64;
-const SJ_POLLING: u32 = 4u32;
-
-fn sj_with_host_fenv(s: *ScriptInstance, action: fn(*u8) -> unit, user: *u8) -> bool {
-    if s == null(*ScriptInstance) || action == null(fn(*u8) -> unit) || s -> state != SJ_POLLING {
-        return false;
-    }
-    var saved: ScriptEnvironment = uninit;
-    if sj_save(&saved) != 0i32 {
-        s -> state = CRUST_SCRIPT_TRAPPED;
-        return false;
-    }
-    var entered: bool = sj_restore(&s -> host) == 0i32;
-    if entered {
-        action(user);
-    }
-    if sj_restore(&saved) != 0i32 || !entered {
-        s -> state = CRUST_SCRIPT_TRAPPED;
-    }
-    return s -> state == SJ_POLLING;
-}
 
 fn sj_check_request(s: *ScriptInstance) -> u64 {
     if sj_load_flag(&s -> interrupt, SJ_RELAXED) != 0u32 && sj_exchange(
@@ -84,14 +63,7 @@ fn sj_check_request(s: *ScriptInstance) -> u64 {
     ) != 0u32 {
         return SJ_YIELD;
     }
-    var previous: u32 = s -> state;
-    s -> state = SJ_POLLING;
-    var stop: bool = s -> callback(s -> user);
-    if s -> state == CRUST_SCRIPT_TRAPPED {
-        return SJ_FP_ERROR;
-    }
-    s -> state = previous;
-    if stop {
+    if s -> callback(s -> user) {
         return SJ_YIELD;
     }
     return 0u64;
@@ -102,9 +74,6 @@ fn sj_service(s: *ScriptInstance, arg: *u64, loc: u32) -> u64 {
     var binding: *CrustScriptBinding = &s -> bindings[id];
     var callee: *ScriptFunction = &s -> functions[id];
     var result: u64 = 0u64;
-    if sj_restore(&s -> host) != 0i32 {
-        return SJ_FP_ERROR | (loc as u64);
-    }
     if !binding -> call(
         binding -> user,
         (&s -> view) as *u8,
@@ -113,9 +82,6 @@ fn sj_service(s: *ScriptInstance, arg: *u64, loc: u32) -> u64 {
         &result
     ) {
         return 0x600000000u64 | (loc as u64);
-    }
-    if !sj_default_env() {
-        return SJ_FP_ERROR | (loc as u64);
     }
     * arg = sj_normalized(callee -> result, result);
     return 0u64;
@@ -143,23 +109,11 @@ fn sj_reason(kind: u64) -> *u8 {
     if kind == 8u64 {
         return "invalid aggregate access";
     }
-    if kind == 9u64 {
-        return "cannot switch numeric environment";
-    }
     trap;
 }
 
 fn sj_execute(s: *ScriptInstance, out: *CrustScriptResult) -> u32 {
-    if sj_save(&s -> host) != 0i32 {
-        return sj_trap(out, 0usize, "cannot save numeric environment");
-    }
-    var status: u64 = SJ_FP_ERROR;
-    if sj_default_env() {
-        status = script_run(s);
-    }
-    if sj_restore(&s -> host) != 0i32 {
-        return sj_trap(out, 0usize, "cannot restore numeric environment");
-    }
+    var status: u64 = script_run(s);
     if status == 0u64 {
         return sj_report(out, CRUST_SCRIPT_DONE, s -> slots[3usize], 0usize, null(*u8));
     }

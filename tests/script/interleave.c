@@ -11,7 +11,7 @@ typedef struct {
 static bool schedule(void *user)
 {
     Scheduler *host = user;
-    CHECK(fegetround() == FE_TONEAREST);
+    CHECK(fegetround() == FE_UPWARD);
     CHECK(!crust_script_set_poll(host->active, NULL, NULL));
     CHECK(crust_script_resume(host->active, NULL) == CRUST_SCRIPT_INVALID);
     ++host->polls;

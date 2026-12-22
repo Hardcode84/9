@@ -35,8 +35,8 @@ The script adds the callback result to the stored value. The host
 checks that the result is 42 and that the callback ran once.
 
 To embed the JIT in your own program, include `stages/script/api.crs`
-in the target sources. Link `libcrust_script.a`, `libcrust0.a` and
-`-lm` in that order. Keep the module, instance and view handles opaque.
+in the target sources. Link `libcrust_script.a` before `libcrust0.a`.
+Keep the module, instance and view handles opaque.
 Pass each handle only to functions that accept that handle type.
 All three use `*u8` in the Crust interface. Use the
 [C header](../stages/script/script.h) for a C host.
@@ -45,8 +45,7 @@ Build the Crust package with the C backend and GNU binutils. The build
 requires the static `libatomic` archive. It links the necessary atomic
 functions into `libcrust_script.a` and gives them local linkage.
 The [Linux adapter](../stages/script/platform_linux.crs) uses the x86-64
-System V ABI for native calls. It uses the 32-byte floating-point
-environment and the `FE_DFL_ENV` value of the target C library.
+System V ABI for native calls.
 The host needs no external compiler, assembler, linker, JavaScript engine,
 WebAssembly runtime, proof tools or child process.
 
@@ -82,6 +81,33 @@ WebAssembly runtime, proof tools or child process.
    after you create the instances. Check both return values. If the
    system cannot release a published mapping, the caller retains the
    reference or instance and can try again.
+
+## Floating-point environment
+
+The compiler, script, poll function and imported functions use the current
+thread's floating-point environment. The host controls this environment.
+Each instance uses the settings of the thread that starts or resumes it.
+
+For the [Crust numeric profile](crust0-spec.md#floating-point-operations),
+use round-to-nearest with ties to even. Mask floating-point exceptions
+and enable subnormal numbers. Check these settings before you compile,
+start or resume a script. An unmasked exception can interrupt the host
+process before the runtime can return a status.
+
+Rounding affects decimal literals during compilation and arithmetic during
+execution. With round-to-nearest, the compiler rejects `1e309f64` because
+the conversion gives infinity. With downward rounding, the same literal
+can give the largest finite `f64` value.
+
+If the thread already has these settings, you can leave them in place.
+If a callback changes the settings, restore them before you return to
+the script. A callback can read exception flags from script arithmetic.
+Compilation and execution can also set flags that the host can read.
+
+If the host needs its original settings or flags, save the environment
+before each call. Restore it after each return, including errors, yields
+and traps. See the [host test](../tests/script/fenv.c) and the
+[callback test](../tests/script/boundary.c).
 
 ## Simulation example
 
@@ -278,9 +304,8 @@ assignments at the boundaries of scalar sequences.
 - Check integer divisors, signed division overflow, and shift counts before
   the corresponding instructions. Route failures and explicit `trap`
   statements to the common trap exit.
-- Use scalar SSE2 operations for `f32` and `f64`. Follow the
-  [numeric profile](crust0-spec.md#floating-point-operations) on each entry
-  and resume. Restore the host floating-point environment on each exit.
+- Use scalar SSE2 operations for `f32` and `f64` with the
+  [floating-point environment](#floating-point-environment) of the execution thread.
 
 ## Calls and suspension
 
@@ -326,34 +351,14 @@ false to continue or true to yield. Do not start or resume the same
 instance from the poll function. An explicit interrupt requested inside
 the function remains pending for the next poll.
 
-The poll function runs on the execution thread in the script floating-point
-environment. Preserve the [numeric profile](crust0-spec.md#floating-point-operations)
-before you return. Keep round-to-nearest with ties to even, masked exceptions
-and support for subnormal numbers. A poll can see exception flags from
-script arithmetic. An integer-only poll needs no environment switch.
-
-If a poll needs the host environment, call
-`crust_script_with_host_fenv(instance, action, user)` from that poll.
-Use the active instance and a function of type `fn(*u8) -> unit`.
-The helper calls `action(user)` with the host environment saved at the
-most recent start or resume. It then restores the poll environment,
-including its exception flags. Pass results through the user data.
-
-Check the Boolean result. A null action or a call outside the poll
-returns false. If an environment operation fails, the helper returns
-false and the invocation traps when the poll returns. Return from the
-poll immediately on failure. The runtime switches environments automatically for
-imported host operations and for each start, resume and exit.
-See the [environment tests](../tests/script/fenv.c).
-
 On a yield, take these steps.
 
 1. Keep the live values, including floating-point values, in the protected
    row. Save the row address, the arena cursor and the instruction address
    after the poll. A loop resumes at the jump to its selected destination.
    A function resumes after frame setup and the entry poll.
-2. Return `CRUST_SCRIPT_YIELDED` through the host ABI. Restore the host
-   floating-point environment. Keep both instance stacks intact.
+2. Return `CRUST_SCRIPT_YIELDED` through the host ABI.
+   Keep both instance stacks intact.
 3. On resume, enter the recorded block in the same module. Never repeat
    a completed operation or re-evaluate a condition.
 
@@ -417,10 +422,9 @@ and permissions before forming a pointer. Reject an invalid offset instead
 of masking it at this boundary. Treat script results as untrusted input.
 Keep the arena private while the instance runs.
 
-Save live values before the host call. Switch to the host numeric environment.
-On success, restore the script environment and record the result before the
-poll. On failure, trap after the callback returns. Never suspend inside a
-callback or retain a borrowed arena pointer across a yield.
+Save live values before the host call. On success, record the result
+before the poll. On failure, trap after the callback returns. Never suspend
+inside a callback or retain a borrowed arena pointer across a yield.
 
 ## Proof boundary
 
@@ -508,8 +512,10 @@ embedding API. Use the C backend on the same valid program as the reference.
 The [timing test](../tests/script/integration.c) compares 256 calls on
 4096 elements at `-O2`. It measures the default poll and a host poll
 function separately. It also measures 100 module builds and 10000 empty
-calls with and without a requested yield. The [interleaving test](../tests/script/interleave.c)
-inserts a request after the first store in a separate executable.
+calls with and without a requested yield. A separate loop calls an
+imported increment function 250000 times and checks the result and call
+count. The [interleaving test](../tests/script/interleave.c) inserts
+a request after the first store in a separate executable.
 Check the numerical result before you compare times.
 
 Stop if any result differs, a switch repeats an effect, a cycle misses its

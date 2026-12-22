@@ -291,26 +291,31 @@ static void float_environment(void)
     fenv_t saved;
     CHECK(fegetenv(&saved) == 0);
     CHECK(fesetenv(FE_DFL_ENV) == 0);
-    CHECK(fesetround(FE_DOWNWARD) == 0);
-    CHECK(feraiseexcept(FE_INVALID) == 0);
     rejected(overflow, sizeof(overflow) - 1, ARENA);
-    CHECK(fegetround() == FE_DOWNWARD && fetestexcept(FE_ALL_EXCEPT) == FE_INVALID);
+    CHECK(fetestexcept(FE_OVERFLOW));
+    CHECK(fesetround(FE_DOWNWARD) == 0);
+    CHECK(feclearexcept(FE_ALL_EXCEPT) == 0);
+    CHECK(feraiseexcept(FE_INVALID) == 0);
     module = compile("fn literal() -> f64 { return 1.0000000000000002f64; }"
                      "fn ratio() -> f64 { return 1f64 / 10f64; }"
                      "fn fail() -> unit { var x: f64 = 1f64 / 0f64; trap; }");
-    CHECK(fegetround() == FE_DOWNWARD && fetestexcept(FE_ALL_EXCEPT) == FE_INVALID);
+    CHECK(fegetround() == FE_DOWNWARD && fetestexcept(FE_ALL_EXCEPT) == (FE_INVALID | FE_INEXACT));
+    CHECK(feclearexcept(FE_INEXACT) == 0);
     script = instance(module, DATA_END, 1);
     CHECK(crust_script_release(module));
+    CHECK(fesetround(FE_UPWARD) == 0);
     CHECK(crust_script_start(script, "literal", NULL, 0, &result) == CRUST_SCRIPT_DONE &&
-          result.value == UINT64_C(0x3ff0000000000001));
+          result.value == UINT64_C(0x3ff0000000000000));
     crust_script_interrupt(script);
     CHECK(crust_script_start(script, "ratio", NULL, 0, &result) == CRUST_SCRIPT_YIELDED);
-    CHECK(fegetround() == FE_DOWNWARD && fetestexcept(FE_ALL_EXCEPT) == FE_INVALID);
+    CHECK(fegetround() == FE_UPWARD && fetestexcept(FE_ALL_EXCEPT) == FE_INVALID);
+    CHECK(fesetround(FE_DOWNWARD) == 0);
     CHECK(crust_script_resume(script, &result) == CRUST_SCRIPT_DONE &&
-          result.value == UINT64_C(0x3fb999999999999a));
-    CHECK(fegetround() == FE_DOWNWARD && fetestexcept(FE_ALL_EXCEPT) == FE_INVALID);
+          result.value == UINT64_C(0x3fb9999999999999));
+    CHECK(fegetround() == FE_DOWNWARD && fetestexcept(FE_ALL_EXCEPT) == (FE_INVALID | FE_INEXACT));
     expect_trap(script, "fail", NULL, 0);
-    CHECK(fegetround() == FE_DOWNWARD && fetestexcept(FE_ALL_EXCEPT) == FE_INVALID);
+    CHECK(fegetround() == FE_DOWNWARD &&
+          fetestexcept(FE_ALL_EXCEPT) == (FE_INVALID | FE_INEXACT | FE_DIVBYZERO));
     CHECK(crust_script_destroy(script));
     CHECK(fesetenv(&saved) == 0);
 }

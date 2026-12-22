@@ -24,6 +24,11 @@ typedef struct {
     const char *reason;
 } CrustScriptResult;
 
+/* Compilation, execution, polls and imports share the thread's floating-point environment.
+ * For Crust arithmetic, use round-to-nearest with ties to even, masked exceptions and subnormals.
+ * Set these controls before compile, start and resume. Restore them in callbacks that change them.
+ * Save and restore exception flags in the host if necessary. */
+
 /* Use the Crust pointer ABI. Borrow view as CrustScriptView *, args as
  * const uint64_t * and result as uint64_t * until return. Return false to trap. */
 typedef bool (*CrustScriptCallback)(void *user, void *view, void *args, size_t count, void *result);
@@ -60,11 +65,7 @@ CrustScriptStatus crust_script_start(CrustScript *script, const char *function,
                                      const uint64_t *args, size_t count, CrustScriptResult *result);
 CrustScriptStatus crust_script_resume(CrustScript *script, CrustScriptResult *result);
 /* Set the poll function on an idle or suspended instance. Return true to yield.
- * The function runs in the script floating-point environment. Preserve its numeric profile.
  * Pass NULL to use only explicit interrupt requests. */
 bool crust_script_set_poll(CrustScript *script, bool (*callback)(void *), void *user);
-/* During a poll, run action in the saved host environment and restore the poll environment.
- * A switch failure returns false and traps the invocation when the poll returns. */
-bool crust_script_with_host_fenv(CrustScript *script, void (*action)(void *), void *user);
 void crust_script_interrupt(CrustScript *script);
 #endif

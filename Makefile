@@ -459,7 +459,6 @@ $(BUILD)/script-test-%: tests/script/%.c stages/script/script.h $(SCRIPT_LIBS)
 	$(CC) $(CPPFLAGS) -Istages/script $(CFLAGS) $(STRICT) $(filter-out %.h,$^) $(LDFLAGS) -lm -pthread -o $@
 
 $(BUILD)/script-test-failure: private override LDFLAGS += -Wl,--wrap=malloc,--wrap=free,--wrap=calloc,--wrap=mmap,--wrap=mprotect,--wrap=munmap
-$(BUILD)/script-test-fenv: private override LDFLAGS += -Wl,--wrap=fegetenv,--wrap=fesetenv
 
 $(BUILD)/script-integrate.o: tests/script/integrate.crs $(BUILD)/crust-c
 	$(BUILD)/crust-c --object --library --export integrate --cflag=-O2 -o $@ $<
@@ -467,7 +466,7 @@ $(BUILD)/script-integrate.o: tests/script/integrate.crs $(BUILD)/crust-c
 $(BUILD)/script-test-interleave: tests/script/integration.h
 
 $(BUILD)/script-test-integration: tests/script/integration.c tests/script/integration.h stages/script/script.h $(BUILD)/script-integrate.o $(SCRIPT_LIBS)
-	$(CC) $(CPPFLAGS) -Istages/script $(CFLAGS) $(STRICT) $(filter-out %.h,$^) $(LDFLAGS) -Wl,--wrap=crust_check_unit,--wrap=personality,--wrap=mprotect -lm -o $@
+	$(CC) $(CPPFLAGS) -Istages/script $(CFLAGS) $(STRICT) $(filter-out %.h,$^) $(LDFLAGS) -Wl,--wrap=crust_check_unit,--wrap=personality,--wrap=mprotect -o $@
 
 .PHONY: script check-script check-script-proof
 script: $(SCRIPT_LIBS)
@@ -479,7 +478,7 @@ check-script: $(SCRIPT_TESTS) $(BUILD)/script-test-runner
 	python3 tests/script_semantics.py $(BUILD)/script-test-runner
 
 $(BUILD)/script-test-trace: tests/script/trace.crs $(BUILD)/crust-c $(SCRIPT_LIBS) $(BUILD)/libcrust0_host.a
-	$(BUILD)/crust-c -o $@ api/crust0.crs api/crust0_host.crs stages/script/api.crs stages/script/model.crs $< $(addprefix --ldflag=,$(SCRIPT_LIBS) $(BUILD)/libcrust0_host.a -lm -ldl)
+	$(BUILD)/crust-c -o $@ api/crust0.crs api/crust0_host.crs stages/script/api.crs stages/script/model.crs $< $(addprefix --ldflag=,$(SCRIPT_LIBS) $(BUILD)/libcrust0_host.a -ldl)
 
 check-script-proof: $(BUILD)/script-test-trace
 	python3 tools/check_script_proof.py --lean "$(LEAN)" --build "$(BUILD)"

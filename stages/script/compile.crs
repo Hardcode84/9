@@ -285,30 +285,6 @@ fn sj_build(
     return ok;
 }
 
-fn sj_compile_module(
-    m: *ScriptModule,
-    source: *CrustSource,
-    interface_source: *u8,
-    error: *CrustScriptError
-) -> bool {
-    var saved: ScriptEnvironment = uninit;
-    if sj_save(&saved) != 0i32 {
-        sj_error(error, 0usize, "cannot save numeric environment");
-        return false;
-    }
-    var ok: bool = sj_default_env();
-    if ok {
-        ok = sj_build(m, source, interface_source, error);
-    } else {
-        sj_error(error, 0usize, "cannot set numeric environment");
-    }
-    if sj_restore(&saved) != 0i32 {
-        sj_error(error, 0usize, "cannot restore numeric environment");
-        return false;
-    }
-    return ok;
-}
-
 fn sj_compile(
     source: *u8,
     length: usize,
@@ -337,7 +313,7 @@ fn sj_compile(
         size: length,
         identity: 1u64
     };
-    if !sj_compile_module(m, &input, interface_source, error) {
+    if !sj_build(m, &input, interface_source, error) {
         if !script_unmap(m) {
             sj_error(error, 0usize, "cannot release incomplete script mapping");
         }

@@ -17,8 +17,6 @@ extern fn sj_map(
 ) -> *u8 = "mmap";
 extern fn sj_protect(address: *u8, size: usize, prot: i32) -> i32 = "mprotect";
 extern fn sj_unmap(address: *u8, size: usize) -> i32 = "munmap";
-extern fn sj_save(env: *ScriptEnvironment) -> i32 = "fegetenv";
-extern fn sj_restore(env: *ScriptEnvironment) -> i32 = "fesetenv";
 
 const SJ_RELAXED: i32 = 0i32;
 const SJ_ACQUIRE: i32 = 2i32;
@@ -29,11 +27,6 @@ extern fn sj_store_flag(ptr: *u32, value: u32, order: i32) -> unit = "__atomic_s
 extern fn sj_exchange(ptr: *u32, value: u32, order: i32) -> u32 = "__atomic_exchange_4";
 extern fn sj_add_ref(ptr: *usize, value: usize, order: i32) -> usize = "__atomic_fetch_add_8";
 extern fn sj_drop_ref(ptr: *usize, value: usize, order: i32) -> usize = "__atomic_fetch_sub_8";
-
-fn sj_default_env() -> bool {
-    // FE_DFL_ENV is a sentinel accepted by fesetenv.
-    return sj_restore((~0usize) as *ScriptEnvironment) == 0i32;
-}
 
 const SJ_READ_IMPLIES_EXEC: i32 = 0x400000i32;
 const SJ_RW: i32 = 3i32;

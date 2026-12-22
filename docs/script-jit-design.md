@@ -2,7 +2,7 @@
 
 # In-process script JIT
 
-Use the [script library](../stages/script/script.h) on Linux x86-64
+Use the [Crust script interface](../stages/script/api.crs) on Linux x86-64
 with the System V ABI. The [seed](bootstrap.md) and
 [source runner](source-runner.md) keep their execution contracts.
 
@@ -17,15 +17,27 @@ counter, execution budget, or automatic time limit.
 
 ## Build and run
 
-Build the library and a [sample host](../tests/script/runner.c) from
-the repository root. The host reads a script from standard input.
-It calls `main` with two zero arguments and prints the result.
+Build the library. Then run the [application root](../examples/script/main.crs)
+to compile the [Crust host](../examples/script/host.crs).
 
 ```sh
 make script
-cc -std=c99 -Istages/script tests/script/runner.c build/libcrust_script.a build/libcrust0.a -lm -o build/script-host
-echo 'fn main(argc: i32, argv: **u8) -> i32 { return 42i32; }' | build/script-host
+build/crust examples/script/main.crs
+build/script-host
 ```
+
+The host puts 20 in the arena. The script calls a Crust callback.
+The callback adds one, writes 21 to the arena, requests an interrupt
+and returns 21. The host checks the arena and resumes the script.
+The script adds the callback result to the stored value. The host
+checks that the result is 42 and that the callback ran once.
+
+To embed the JIT in your own program, include `stages/script/api.crs`
+in the target sources. Link `libcrust_script.a`, `libcrust0.a` and
+`-lm` in that order. Keep the module, instance and view handles opaque.
+Pass each handle only to functions that accept that handle type.
+All three use `*u8` in the Crust interface. Use the
+[C header](../stages/script/script.h) for a C host.
 
 The build uses the Crust package tools, a C compiler with
 `<stdatomic.h>` support in C99 mode and GNU binutils.
@@ -43,12 +55,15 @@ WebAssembly runtime, proof tools or child process.
    for each instance. Supply one binding for each import.
 3. Put inputs in the arena with `crust_script_write`. Call
    `crust_script_start` with the source name of a script function.
-   Pass one `uint64_t` per scalar argument. Use the low bits for narrow
+   Pass one `u64` per scalar argument. Use the low bits for narrow
    values, IEEE bits for floats and offsets for data pointers. Use
    zero or one for a Boolean. The host supplies the correct signature.
    The runtime checks the name and argument count.
-4. Check `status` in the returned `CrustScriptResult`. On
-   `CRUST_SCRIPT_DONE`, read the scalar bits in `value` and use
+4. Pass a pointer to a `CrustScriptResult` as the last argument to
+   `crust_script_start` and `crust_script_resume`. Pass
+   `null(*CrustScriptResult)` if you need only the status.
+   Check the returned `u32` status. On `CRUST_SCRIPT_DONE`,
+   read the scalar bits in `value` and use
    `crust_script_read` for output data. On `CRUST_SCRIPT_YIELDED`,
    schedule a call to `crust_script_resume`. On `CRUST_SCRIPT_TRAPPED`,
    read `offset` and `reason`. A rejected API operation returns

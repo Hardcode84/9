@@ -10,12 +10,8 @@ typedef struct CrustScriptModule CrustScriptModule;
 typedef struct CrustScript CrustScript;
 typedef struct CrustScriptView CrustScriptView;
 
-typedef enum {
-    CRUST_SCRIPT_DONE,
-    CRUST_SCRIPT_YIELDED,
-    CRUST_SCRIPT_TRAPPED,
-    CRUST_SCRIPT_INVALID
-} CrustScriptStatus;
+typedef uint32_t CrustScriptStatus;
+enum { CRUST_SCRIPT_DONE, CRUST_SCRIPT_YIELDED, CRUST_SCRIPT_TRAPPED, CRUST_SCRIPT_INVALID };
 
 typedef struct {
     size_t offset;
@@ -26,7 +22,6 @@ typedef struct {
     uint64_t value;
     size_t offset;
     const char *reason;
-    CrustScriptStatus status;
 } CrustScriptResult;
 
 /* A callback borrows the view and arguments until it returns. Return false to trap. */
@@ -59,9 +54,10 @@ bool crust_script_read(CrustScript *script, size_t offset, void *data, size_t le
 bool crust_script_view_write(CrustScriptView *view, size_t offset, const void *data, size_t length);
 bool crust_script_view_read(CrustScriptView *view, size_t offset, void *data, size_t length);
 
-/* Arguments and results are scalar bit patterns. Pass arena offsets for pointers. */
-CrustScriptResult crust_script_start(CrustScript *script, const char *function,
-                                     const uint64_t *args, size_t count);
-CrustScriptResult crust_script_resume(CrustScript *script);
+/* Arguments and results are scalar bit patterns. Pass arena offsets for pointers.
+ * Use a null result pointer when only the status is required. */
+CrustScriptStatus crust_script_start(CrustScript *script, const char *function,
+                                     const uint64_t *args, size_t count, CrustScriptResult *result);
+CrustScriptStatus crust_script_resume(CrustScript *script, CrustScriptResult *result);
 void crust_script_interrupt(CrustScript *script);
 #endif

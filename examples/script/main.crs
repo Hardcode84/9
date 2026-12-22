@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0
+
+host_source(run, "../../stages/build/load.crs");
+if !application_setup(run, "../..") {
+    return 1i32;
+};
+var stages: *StageSession = stage_open(run, "../..", "../../build/stage-cache");
+if stages == null(*StageSession) {
+    return 1i32;
+};
+var backend: ApplicationBackend = uninit;
+if !application_backend(run, stages, &backend, c_backend_build) {
+    return 1i32;
+};
+var directory: *u8 = "../../build";
+if run -> argc > 1i32 {
+    native_error(run -> context, "expected the script library directory");
+    return 1i32;
+};
+if run -> argc == 1i32 {
+    directory = run -> argv[0usize];
+};
+var target: *CrustSource = host_input(run, "host.crs", 1u64);
+var arguments: [*u8; 9] = make [*u8; 9] {
+    host_path(run, "../../stages/script/api.crs"),
+    "--ldflag",
+    stage_path(run, directory, "libcrust_script.a"),
+    "--ldflag",
+    stage_path(run, directory, "libcrust0.a"),
+    "--ldflag",
+    "-lm",
+    "-o",
+    stage_path(run, directory, "script-host")
+};
+if target == null(*CrustSource) || run -> context -> error_count != 0usize {
+    return 1i32;
+};
+return c_build(target, 0usize, 9i32, &arguments[0usize], backend.emit);

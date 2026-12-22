@@ -58,8 +58,8 @@ static CrustScriptModule *compile(const char *text, const char *api)
 
 static uint64_t call(CrustScript *s, const char *name, const uint64_t *args, size_t count)
 {
-    CrustScriptResult result = crust_script_start(s, name, args, count);
-    CHECK(result.status == CRUST_SCRIPT_DONE);
+    CrustScriptResult result;
+    CHECK(crust_script_start(s, name, args, count, &result) == CRUST_SCRIPT_DONE);
     return result.value;
 }
 
@@ -85,8 +85,8 @@ static bool change(void *user, CrustScriptView *v, const uint64_t *args, size_t 
     CHECK(!crust_script_read(host->active, OUT, bytes, 1));
     CHECK(!crust_script_write(host->active, OUT, bytes, 1));
     CHECK(!crust_script_destroy(host->active));
-    CHECK(crust_script_resume(host->active).status == CRUST_SCRIPT_INVALID);
-    CHECK(crust_script_start(host->active, "stamp", NULL, 0).status == CRUST_SCRIPT_INVALID);
+    CHECK(crust_script_resume(host->active, NULL) == CRUST_SCRIPT_INVALID);
+    CHECK(crust_script_start(host->active, "stamp", NULL, 0, NULL) == CRUST_SCRIPT_INVALID);
     CHECK(crust_script_view_write(v, args[1], bytes, sizeof(bytes)));
     CHECK(fesetround(FE_TOWARDZERO) == 0);
     CHECK(feraiseexcept(FE_OVERFLOW) == 0);
@@ -147,26 +147,26 @@ static void callbacks(CrustScriptModule *m)
     CrustScript *second = instance(m, &b);
     CrustScriptResult result;
     unsigned char bytes[4];
-    CHECK(crust_script_start(first, "marker", NULL, 0).status == CRUST_SCRIPT_INVALID);
-    CHECK(crust_script_start(first, "service.marker", NULL, 0).status == CRUST_SCRIPT_INVALID);
+    CHECK(crust_script_start(first, "marker", NULL, 0, NULL) == CRUST_SCRIPT_INVALID);
+    CHECK(crust_script_start(first, "service.marker", NULL, 0, NULL) == CRUST_SCRIPT_INVALID);
     CHECK(call(first, "stamp", NULL, 0) == 0x123);
-    CHECK(crust_script_start(first, "run", &arg, 1).status == CRUST_SCRIPT_YIELDED);
+    CHECK(crust_script_start(first, "run", &arg, 1, NULL) == CRUST_SCRIPT_YIELDED);
     CHECK(a.calls == 1 && b.calls == 0);
     host_environment();
     CHECK(crust_script_read(first, OUT, bytes, 4) && memcmp(bytes, "A\0B", 4) == 0);
     CHECK(crust_script_read(second, OUT, bytes, 4) && memcmp(bytes, "\0\0\0", 4) == 0);
     CHECK(call(second, "run", &arg, 1) == 23);
-    result = crust_script_resume(first);
-    CHECK(result.status == CRUST_SCRIPT_DONE && result.value == UINT64_MAX - 127);
+    CHECK(crust_script_resume(first, &result) == CRUST_SCRIPT_DONE &&
+          result.value == UINT64_MAX - 127);
     CHECK(a.calls == 1 && b.calls == 1);
     CHECK(call(second, "ratio", &arg, 1) == UINT64_C(0x3fb999999999999a));
     host_environment();
     a.fail = true;
-    CHECK(crust_script_start(first, "run", &arg, 1).status == CRUST_SCRIPT_TRAPPED);
+    CHECK(crust_script_start(first, "run", &arg, 1, NULL) == CRUST_SCRIPT_TRAPPED);
     host_environment();
-    CHECK(crust_script_resume(first).status == CRUST_SCRIPT_INVALID);
+    CHECK(crust_script_resume(first, NULL) == CRUST_SCRIPT_INVALID);
     b.value = UINT64_C(0xdeadbeef000000ff);
-    CHECK(crust_script_start(second, "signedDiv", &arg, 1).status == CRUST_SCRIPT_TRAPPED);
+    CHECK(crust_script_start(second, "signedDiv", &arg, 1, NULL) == CRUST_SCRIPT_TRAPPED);
     host_environment();
     CHECK(crust_script_destroy(first));
     CHECK(crust_script_destroy(second));
@@ -188,7 +188,7 @@ static void indirect(CrustScriptModule *m)
     for (i = 0; i < sizeof(wrong) / sizeof(*wrong); ++i) {
         s = instance(m, &host);
         args[0] = wrong[i];
-        CHECK(crust_script_start(s, "dispatch", args, 2).status == CRUST_SCRIPT_TRAPPED);
+        CHECK(crust_script_start(s, "dispatch", args, 2, NULL) == CRUST_SCRIPT_TRAPPED);
         CHECK(host.calls == 1);
         CHECK(crust_script_destroy(s));
     }
@@ -216,7 +216,7 @@ static void readonly_data(void)
         CHECK(!crust_script_write(s, start - 1, &key, sizeof(key)));
         CHECK(!crust_script_write(s, off, &bytes, 1));
         off += ARENA;
-        CHECK(crust_script_start(s, "overwrite", &off, 1).status == CRUST_SCRIPT_TRAPPED);
+        CHECK(crust_script_start(s, "overwrite", &off, 1, NULL) == CRUST_SCRIPT_TRAPPED);
         CHECK(crust_script_read(s, off - ARENA, &bytes, sizeof(bytes)));
         if (i == 0)
             CHECK(bytes == key);
@@ -234,7 +234,7 @@ static void truncated(CrustScriptModule *m, const char *name, size_t offset)
     CrustScript *s = crust_script_create(m, END, 1, NULL, 0, NULL);
     CHECK(s != NULL);
     CHECK(crust_script_write(s, offset, &marker_value, sizeof(marker_value)));
-    CHECK(crust_script_start(s, name, NULL, 0).status == CRUST_SCRIPT_TRAPPED);
+    CHECK(crust_script_start(s, name, NULL, 0, NULL) == CRUST_SCRIPT_TRAPPED);
     CHECK(crust_script_read(s, offset, &after, sizeof(after)) && after == marker_value);
     CHECK(crust_script_destroy(s));
 }
@@ -266,7 +266,7 @@ static void aggregates(void)
     CHECK(crust_script_read(s, OUT, pair, sizeof(pair)));
     CHECK(pair[0] == 11 && pair[1] == 11 && pair[2] == 22);
     args[0] = call(s, "address", NULL, 0);
-    CHECK(crust_script_start(s, "copy", args, 2).status == CRUST_SCRIPT_TRAPPED);
+    CHECK(crust_script_start(s, "copy", args, 2, NULL) == CRUST_SCRIPT_TRAPPED);
     CHECK(crust_script_read(s, args[0], pair, 16));
     CHECK(pair[0] == 11 && pair[1] == 22);
     CHECK(crust_script_destroy(s));

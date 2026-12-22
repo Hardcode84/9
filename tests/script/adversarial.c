@@ -92,11 +92,11 @@ static void inputs(void)
 
 static void expect_trap(CrustScript *script, const char *name, const uint64_t *args, size_t count)
 {
-    CrustScriptResult result = crust_script_start(script, name, args, count);
-    CHECK(result.status == CRUST_SCRIPT_TRAPPED);
+    CrustScriptResult result;
+    CHECK(crust_script_start(script, name, args, count, &result) == CRUST_SCRIPT_TRAPPED);
     CHECK(result.reason && result.reason[0]);
-    CHECK(crust_script_resume(script).status == CRUST_SCRIPT_INVALID);
-    CHECK(crust_script_start(script, name, args, count).status == CRUST_SCRIPT_INVALID);
+    CHECK(crust_script_resume(script, NULL) == CRUST_SCRIPT_INVALID);
+    CHECK(crust_script_start(script, name, args, count, NULL) == CRUST_SCRIPT_INVALID);
 }
 
 static void trap_once(CrustScriptModule *module, const char *name, uint64_t argument)
@@ -125,8 +125,8 @@ static void span_edges(unsigned width)
     module = compile(program);
     memset(program, 0, sizeof(program));
     script = instance(module, DATA_END, 1);
-    result = crust_script_start(script, "roundtrip", NULL, 0);
-    CHECK(result.status == CRUST_SCRIPT_DONE && result.value == 77);
+    CHECK(crust_script_start(script, "roundtrip", NULL, 0, &result) == CRUST_SCRIPT_DONE &&
+          result.value == 77);
     CHECK(crust_script_read(script, last, &value, width));
     CHECK(value == 77);
     CHECK(!crust_script_read(script, last + 1, &value, width));
@@ -150,8 +150,7 @@ static void trap_location(void)
     CrustScript *script = instance(module, DATA_END, 2);
     CrustScriptResult result;
     CHECK(crust_script_release(module));
-    result = crust_script_start(script, "run", NULL, 0);
-    CHECK(result.status == CRUST_SCRIPT_TRAPPED);
+    CHECK(crust_script_start(script, "run", NULL, 0, &result) == CRUST_SCRIPT_TRAPPED);
     CHECK(result.offset == (size_t)(strstr(program, "trap") - program));
     CHECK(crust_script_destroy(script));
 }
@@ -168,8 +167,8 @@ static void high_bits(void)
     uint64_t word = 55;
     CHECK(crust_script_release(module));
     CHECK(crust_script_write(b, 24, &word, sizeof(word)));
-    result = crust_script_start(a, "change", args, 2);
-    CHECK(result.status == CRUST_SCRIPT_DONE && result.value == args[0]);
+    CHECK(crust_script_start(a, "change", args, 2, &result) == CRUST_SCRIPT_DONE &&
+          result.value == args[0]);
     CHECK(crust_script_read(a, 24, &word, sizeof(word)) && word == 123);
     CHECK(crust_script_read(b, 24, &word, sizeof(word)) && word == 55);
     CHECK(!crust_script_read(a, ARENA + 24, &word, sizeof(word)));
@@ -201,8 +200,8 @@ static void control_integrity(void)
     CHECK(crust_script_release(module));
     memset(arena, 0xff, sizeof(arena));
     CHECK(crust_script_write(script, 8, arena, sizeof(arena)));
-    result = crust_script_start(script, "outer", &arg, 1);
-    CHECK(result.status == CRUST_SCRIPT_DONE && result.value == 85);
+    CHECK(crust_script_start(script, "outer", &arg, 1, &result) == CRUST_SCRIPT_DONE &&
+          result.value == 85);
     CHECK(crust_script_read(script, 8, arena, sizeof(arena)));
     CHECK(memcmp(arena, zero, sizeof(arena)) == 0);
     CHECK(crust_script_destroy(script));
@@ -239,8 +238,8 @@ static void stack_limits(void)
     CHECK(crust_script_release(module));
     expect_trap(frames, "recurse", &depth, 1);
     expect_trap(arena, "recurse", &depth, 1);
-    result = crust_script_start(good, "recurse", &depth, 1);
-    CHECK(result.status == CRUST_SCRIPT_DONE && result.value == 7);
+    CHECK(crust_script_start(good, "recurse", &depth, 1, &result) == CRUST_SCRIPT_DONE &&
+          result.value == 7);
     CHECK(crust_script_destroy(good));
     CHECK(crust_script_destroy(frames));
     CHECK(crust_script_destroy(arena));
@@ -265,14 +264,13 @@ static void float_environment(void)
     CHECK(fegetround() == FE_DOWNWARD && fetestexcept(FE_ALL_EXCEPT) == FE_INVALID);
     script = instance(module, DATA_END, 1);
     CHECK(crust_script_release(module));
-    result = crust_script_start(script, "literal", NULL, 0);
-    CHECK(result.status == CRUST_SCRIPT_DONE && result.value == UINT64_C(0x3ff0000000000001));
+    CHECK(crust_script_start(script, "literal", NULL, 0, &result) == CRUST_SCRIPT_DONE &&
+          result.value == UINT64_C(0x3ff0000000000001));
     crust_script_interrupt(script);
-    result = crust_script_start(script, "ratio", NULL, 0);
-    CHECK(result.status == CRUST_SCRIPT_YIELDED);
+    CHECK(crust_script_start(script, "ratio", NULL, 0, &result) == CRUST_SCRIPT_YIELDED);
     CHECK(fegetround() == FE_DOWNWARD && fetestexcept(FE_ALL_EXCEPT) == FE_INVALID);
-    result = crust_script_resume(script);
-    CHECK(result.status == CRUST_SCRIPT_DONE && result.value == UINT64_C(0x3fb999999999999a));
+    CHECK(crust_script_resume(script, &result) == CRUST_SCRIPT_DONE &&
+          result.value == UINT64_C(0x3fb999999999999a));
     CHECK(fegetround() == FE_DOWNWARD && fetestexcept(FE_ALL_EXCEPT) == FE_INVALID);
     expect_trap(script, "fail", NULL, 0);
     CHECK(fegetround() == FE_DOWNWARD && fetestexcept(FE_ALL_EXCEPT) == FE_INVALID);
@@ -291,11 +289,10 @@ static void *request_interrupt(void *script)
 static void interrupt_loop(CrustScript *script)
 {
     pthread_t sender;
-    CrustScriptResult result;
     CHECK(pthread_create(&sender, NULL, request_interrupt, script) == 0);
-    result = crust_script_resume(script);
+    CrustScriptStatus status = crust_script_resume(script, NULL);
     CHECK(pthread_join(sender, NULL) == 0);
-    CHECK(result.status == CRUST_SCRIPT_YIELDED);
+    CHECK(status == CRUST_SCRIPT_YIELDED);
 }
 
 static void scheduler(void)
@@ -316,14 +313,13 @@ static void scheduler(void)
     CrustScriptResult result;
     uint64_t entries = 0;
     CHECK(crust_script_release(module));
-    CHECK(crust_script_resume(a).status == CRUST_SCRIPT_INVALID);
-    CHECK(crust_script_start(a, "missing", args, 2).status == CRUST_SCRIPT_INVALID);
-    CHECK(crust_script_start(a, "top", args, 1).status == CRUST_SCRIPT_INVALID);
+    CHECK(crust_script_resume(a, NULL) == CRUST_SCRIPT_INVALID);
+    CHECK(crust_script_start(a, "missing", args, 2, NULL) == CRUST_SCRIPT_INVALID);
+    CHECK(crust_script_start(a, "top", args, 1, NULL) == CRUST_SCRIPT_INVALID);
     crust_script_interrupt(a);
     crust_script_interrupt(a);
-    result = crust_script_start(a, "top", args, 2);
-    CHECK(result.status == CRUST_SCRIPT_YIELDED);
-    CHECK(crust_script_start(a, "top", args, 2).status == CRUST_SCRIPT_INVALID);
+    CHECK(crust_script_start(a, "top", args, 2, &result) == CRUST_SCRIPT_YIELDED);
+    CHECK(crust_script_start(a, "top", args, 2, NULL) == CRUST_SCRIPT_INVALID);
     CHECK(crust_script_read(a, 32, &entries, sizeof(entries)) && entries == 0);
     alarm(15);
     do {
@@ -333,16 +329,16 @@ static void scheduler(void)
     CHECK(entries == 1);
     CHECK(crust_script_read(b, 32, &entries, sizeof(entries)) && entries == 0);
     CHECK(crust_script_write(b, 40, &stop, sizeof(stop)));
-    result = crust_script_start(b, "top", args, 2);
-    CHECK(result.status == CRUST_SCRIPT_DONE && result.value == UINT64_C(0x4026000000000000));
+    CHECK(crust_script_start(b, "top", args, 2, &result) == CRUST_SCRIPT_DONE &&
+          result.value == UINT64_C(0x4026000000000000));
     interrupt_loop(a);
     CHECK(crust_script_write(a, 40, &stop, sizeof(stop)));
-    result = crust_script_resume(a);
-    CHECK(result.status == CRUST_SCRIPT_DONE && result.value == UINT64_C(0x4026000000000000));
+    CHECK(crust_script_resume(a, &result) == CRUST_SCRIPT_DONE &&
+          result.value == UINT64_C(0x4026000000000000));
     CHECK(crust_script_read(a, 32, &entries, sizeof(entries)) && entries == 1);
-    CHECK(crust_script_resume(a).status == CRUST_SCRIPT_INVALID);
+    CHECK(crust_script_resume(a, NULL) == CRUST_SCRIPT_INVALID);
     crust_script_interrupt(a);
-    CHECK(crust_script_start(a, "top", args, 2).status == CRUST_SCRIPT_YIELDED);
+    CHECK(crust_script_start(a, "top", args, 2, NULL) == CRUST_SCRIPT_YIELDED);
     alarm(0);
     CHECK(crust_script_destroy(a));
     CHECK(crust_script_destroy(b));

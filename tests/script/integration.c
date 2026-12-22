@@ -53,7 +53,7 @@ static void measure(CrustScriptModule *m)
     native = now() - start;
     start = now();
     for (i = 0; i < RUNS; ++i)
-        CHECK(crust_script_start(s, "integrate", args, 4).status == CRUST_SCRIPT_DONE);
+        CHECK(crust_script_start(s, "integrate", args, 4, NULL) == CRUST_SCRIPT_DONE);
     jit = now() - start;
     CHECK(crust_script_read(s, P, actual, sizeof(actual)) && !memcmp(actual, p, sizeof(p)));
     printf("ns/update C %.3f JIT %.3f\n", native / (double)(COUNT * RUNS),
@@ -61,13 +61,13 @@ static void measure(CrustScriptModule *m)
     args[2] = 0;
     start = now();
     for (i = 0; i < 10000; ++i)
-        CHECK(crust_script_start(s, "integrate", args, 4).status == CRUST_SCRIPT_DONE);
+        CHECK(crust_script_start(s, "integrate", args, 4, NULL) == CRUST_SCRIPT_DONE);
     jit = now() - start;
     start = now();
     for (i = 0; i < 10000; ++i) {
         crust_script_interrupt(s);
-        CHECK(crust_script_start(s, "integrate", args, 4).status == CRUST_SCRIPT_YIELDED);
-        CHECK(crust_script_resume(s).status == CRUST_SCRIPT_DONE);
+        CHECK(crust_script_start(s, "integrate", args, 4, NULL) == CRUST_SCRIPT_YIELDED);
+        CHECK(crust_script_resume(s, NULL) == CRUST_SCRIPT_DONE);
     }
     printf("ns/empty call %.2f with request, yield and resume %.2f\n", jit / 10000.,
            (now() - start) / 10000.);

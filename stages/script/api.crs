@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const CRUST_SCRIPT_DONE: u32 = 0u32;
+const CRUST_SCRIPT_YIELDED: u32 = 1u32;
+const CRUST_SCRIPT_TRAPPED: u32 = 2u32;
+const CRUST_SCRIPT_INVALID: u32 = 3u32;
+
+record CrustScriptError {
+    offset: usize;
+    message: [u8; 512];
+}
+
+record CrustScriptResult {
+    value: u64;
+    offset: usize;
+    reason: *u8;
+}
+
+// The callback borrows the view and arguments until it returns. Return false to trap.
+record CrustScriptBinding {
+    name: *u8;
+    call: fn(*u8, *u8, *u64, usize, *u64) -> bool;
+    user: *u8;
+}
+
+// Module, instance and view handles are opaque. Supply a trusted interface or null.
+extern fn crust_script_compile(
+    source: *u8,
+    length: usize,
+    arena_size: usize,
+    interface_source: *u8,
+    error: *CrustScriptError
+) -> *u8 = "crust_script_compile";
+extern fn crust_script_release(module: *u8) -> bool = "crust_script_release";
+extern fn crust_script_data_start(module: *u8) -> usize = "crust_script_data_start";
+
+// Reserve offsets below data_end for constants and host data. Include the entry frame in frame_count.
+extern fn crust_script_create(
+    module: *u8,
+    data_end: usize,
+    frame_count: usize,
+    bindings: *CrustScriptBinding,
+    binding_count: usize,
+    error: *CrustScriptError
+) -> *u8 = "crust_script_create";
+// Stop all users first. On failure the instance stays live.
+extern fn crust_script_destroy(script: *u8) -> bool = "crust_script_destroy";
+
+extern fn crust_script_write(script: *u8, offset: usize, data: *u8, length: usize) -> bool = "crust_script_write";
+extern fn crust_script_read(script: *u8, offset: usize, data: *u8, length: usize) -> bool = "crust_script_read";
+extern fn crust_script_view_write(view: *u8, offset: usize, data: *u8, length: usize) -> bool = "crust_script_view_write";
+extern fn crust_script_view_read(view: *u8, offset: usize, data: *u8, length: usize) -> bool = "crust_script_view_read";
+
+// Use scalar bit patterns and arena offsets. Pass a null result if only the status is necessary.
+extern fn crust_script_start(
+    script: *u8,
+    function: *u8,
+    args: *u64,
+    count: usize,
+    result: *CrustScriptResult
+) -> u32 = "crust_script_start";
+extern fn crust_script_resume(script: *u8, result: *CrustScriptResult) -> u32 = "crust_script_resume";
+extern fn crust_script_interrupt(script: *u8) -> unit = "crust_script_interrupt";

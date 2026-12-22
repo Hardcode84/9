@@ -113,8 +113,9 @@ static void trial(size_t index)
     else
         CHECK(s);
     if (s) {
-        CrustScriptResult result = crust_script_start(s, "f", NULL, 0);
-        CHECK(result.status == CRUST_SCRIPT_DONE && result.value == 130);
+        CrustScriptResult result;
+        CHECK(crust_script_start(s, "f", NULL, 0, &result) == CRUST_SCRIPT_DONE &&
+              result.value == 130);
         fail_unmap = true;
         CHECK(!crust_script_destroy(s) && maps == 1 && live);
         fail_unmap = false;

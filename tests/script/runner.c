@@ -31,12 +31,12 @@ int main(void)
         fprintf(stderr, "at %zu: %s\n", error.offset, error.message);
         return EXIT_FAILURE;
     }
-    result = crust_script_start(s, "main", args, 2);
+    CrustScriptStatus status = crust_script_start(s, "main", args, 2, &result);
     if (!crust_script_destroy(s)) {
         fprintf(stderr, "cannot release script storage\n");
         return EXIT_FAILURE;
     }
-    if (result.status != CRUST_SCRIPT_DONE) {
+    if (status != CRUST_SCRIPT_DONE) {
         fprintf(stderr, "at %zu: %s\n", result.offset, result.reason);
         return EXIT_FAILURE;
     }

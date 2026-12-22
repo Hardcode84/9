@@ -472,6 +472,8 @@ $(BUILD)/script-test-integration: tests/script/integration.c $(BUILD)/script-int
 script: $(SCRIPT_LIBS)
 
 check-script: $(SCRIPT_TESTS) $(BUILD)/script-test-runner
+	$(BUILD)/crust examples/script/main.crs $(abspath $(BUILD))
+	$(BUILD)/script-host
 	@set -e; for test in $(SCRIPT_TESTS); do "$$test"; done
 	python3 tests/script_semantics.py $(BUILD)/script-test-runner
 

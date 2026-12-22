@@ -8,6 +8,10 @@ Run the commands below from the repository root. Build the tools once:
 make all
 ```
 
+On Linux x86-64, the [script host](script/host.crs) compiles and runs a
+script in the same process. See the [build and run instructions](../docs/script-jit-design.md#build-and-run)
+for the Crust interface, host callbacks and interrupts.
+
 The [LLVM tutorial](llvm/README.md) shows how to select a pinned LLVM toolchain
 and compile an application through the generic package interface. Run
 `make check-llvm` for this tutorial and the LLVM semantic tests.

@@ -182,9 +182,17 @@ static bool pop(CrustScript *s, uint64_t value)
     return true;
 }
 
-static CrustScriptResult trap(size_t offset, const char *reason)
+static CrustScriptStatus report(CrustScriptResult *out, CrustScriptStatus status, uint64_t value,
+                                size_t offset, const char *reason)
 {
-    return (CrustScriptResult){0, offset, reason, CRUST_SCRIPT_TRAPPED};
+    if (out)
+        *out = (CrustScriptResult){value, offset, reason};
+    return status;
+}
+
+static CrustScriptStatus trap(CrustScriptResult *out, size_t offset, const char *reason)
+{
+    return report(out, CRUST_SCRIPT_TRAPPED, 0, offset, reason);
 }
 
 static ScriptBlock *branch(ScriptBlock *b, uint64_t condition)
@@ -258,7 +266,8 @@ static bool transfer(CrustScriptView *v, const ScriptCopy *copy, uint64_t *slots
     return true;
 }
 
-static CrustScriptResult dispatch(CrustScript *s, bool poll, const fenv_t *host)
+static CrustScriptStatus dispatch(CrustScript *s, bool poll, const fenv_t *host,
+                                  CrustScriptResult *out)
 {
     for (;;) {
         ScriptFrame *f = &s->frames[s->depth - 1];
@@ -268,32 +277,32 @@ static CrustScriptResult dispatch(CrustScript *s, bool poll, const fenv_t *host)
         const char *failure;
         uint32_t fault;
         if (poll && interrupted(s))
-            return (CrustScriptResult){0, 0, NULL, CRUST_SCRIPT_YIELDED};
+            return report(out, CRUST_SCRIPT_YIELDED, 0, 0, NULL);
         poll = false;
         fault = script_run_block(s->view.module, f, s->view.data, slots);
         if (fault)
-            return trap(fault - 1, "invalid arena access");
+            return trap(out, fault - 1, "invalid arena access");
         switch (b->exit) {
         case SCRIPT_TRAP:
-            return trap(b->offset, "explicit trap");
+            return trap(out, b->offset, "explicit trap");
         case SCRIPT_RETURN:
             if (!pop(s, *arg))
-                return (CrustScriptResult){*arg, 0, NULL, CRUST_SCRIPT_DONE};
+                return report(out, CRUST_SCRIPT_DONE, *arg, 0, NULL);
             break;
         case SCRIPT_CALL:
             failure = invoke(s, f, arg, host);
             if (failure)
-                return trap(b->offset, failure);
+                return trap(out, b->offset, failure);
             poll = true;
             break;
         case SCRIPT_INTEGER:
             if (!script_integer(b->op, b->from, arg))
-                return trap(b->offset, "invalid integer operation");
+                return trap(out, b->offset, "invalid integer operation");
             f->block = b->next;
             break;
         case SCRIPT_COPY:
             if (!transfer(&s->view, b->copy, arg))
-                return trap(b->offset, "invalid aggregate access");
+                return trap(out, b->offset, "invalid aggregate access");
             f->block = b->next;
             break;
         case SCRIPT_CONVERT:
@@ -307,41 +316,41 @@ static CrustScriptResult dispatch(CrustScript *s, bool poll, const fenv_t *host)
     }
 }
 
-static CrustScriptResult execute(CrustScript *s, bool entry)
+static CrustScriptStatus execute(CrustScript *s, bool entry, CrustScriptResult *out)
 {
     fenv_t host;
-    CrustScriptResult result;
+    CrustScriptStatus result;
     if (fegetenv(&host))
-        return trap(0, "cannot save numeric environment");
+        return trap(out, 0, "cannot save numeric environment");
     if (fesetenv(FE_DFL_ENV))
-        result = trap(0, "cannot set numeric environment");
+        result = trap(out, 0, "cannot set numeric environment");
     else
-        result = dispatch(s, entry, &host);
+        result = dispatch(s, entry, &host, out);
     if (fesetenv(&host))
-        return trap(0, "cannot restore numeric environment");
+        return trap(out, 0, "cannot restore numeric environment");
     return result;
 }
 
-static CrustScriptResult invalid(void)
+static CrustScriptStatus invalid(CrustScriptResult *out)
 {
-    return (CrustScriptResult){0, 0, "invalid script operation", CRUST_SCRIPT_INVALID};
+    return report(out, CRUST_SCRIPT_INVALID, 0, 0, "invalid script operation");
 }
 
-static CrustScriptResult complete(CrustScript *s, CrustScriptResult result)
+static CrustScriptStatus complete(CrustScript *s, CrustScriptStatus status)
 {
-    if (result.status != CRUST_SCRIPT_INVALID)
-        s->state = result.status;
+    if (status != CRUST_SCRIPT_INVALID)
+        s->state = status;
     release(s);
-    return result;
+    return status;
 }
 
-CrustScriptResult crust_script_start(CrustScript *s, const char *name, const uint64_t *args,
-                                     size_t count)
+CrustScriptStatus crust_script_start(CrustScript *s, const char *name, const uint64_t *args,
+                                     size_t count, CrustScriptResult *out)
 {
     CrustScriptModule *m;
     size_t i;
     if (!name || (count && !args) || !acquire(s))
-        return invalid();
+        return invalid(out);
     m = s->view.module;
     if (s->state == CRUST_SCRIPT_DONE) {
         for (i = m->imports; i < m->count; ++i) {
@@ -349,18 +358,18 @@ CrustScriptResult crust_script_start(CrustScript *s, const char *name, const uin
             if (strcmp(name, fn->name) || count != fn->count)
                 continue;
             if (!push(s, fn, args))
-                return complete(s, trap(fn->offset, "script stack exhausted"));
-            return complete(s, execute(s, true));
+                return complete(s, trap(out, fn->offset, "script stack exhausted"));
+            return complete(s, execute(s, true, out));
         }
     }
-    return complete(s, invalid());
+    return complete(s, invalid(out));
 }
 
-CrustScriptResult crust_script_resume(CrustScript *s)
+CrustScriptStatus crust_script_resume(CrustScript *s, CrustScriptResult *out)
 {
     if (!acquire(s))
-        return invalid();
+        return invalid(out);
     if (s->state != CRUST_SCRIPT_YIELDED)
-        return complete(s, invalid());
-    return complete(s, execute(s, false));
+        return complete(s, invalid(out));
+    return complete(s, execute(s, false, out));
 }

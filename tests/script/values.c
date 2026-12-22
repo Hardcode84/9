@@ -46,8 +46,8 @@ static CrustScript *create(CrustScriptModule *m)
 
 static uint64_t call(CrustScript *s, const char *name, uint64_t a)
 {
-    CrustScriptResult r = crust_script_start(s, name, &a, 1);
-    CHECK(r.status == CRUST_SCRIPT_DONE);
+    CrustScriptResult r;
+    CHECK(crust_script_start(s, name, &a, 1, &r) == CRUST_SCRIPT_DONE);
     return r.value;
 }
 
@@ -60,8 +60,9 @@ static void scalars(CrustScript *s)
     const uint64_t expected[] = {41, 41, 14, 50, 2, 2, 2};
     size_t i;
     for (i = 0; i < sizeof(args) / sizeof(*args); i++) {
-        CrustScriptResult r = crust_script_start(s, "cmp", args[i], 2);
-        CHECK(r.status == CRUST_SCRIPT_DONE && r.value == expected[i]);
+        CrustScriptResult r;
+        CHECK(crust_script_start(s, "cmp", args[i], 2, &r) == CRUST_SCRIPT_DONE &&
+              r.value == expected[i]);
     }
     CHECK(call(s, "cast", nan) == 0);
     CHECK(call(s, "cast", inf) == 127);
@@ -73,7 +74,8 @@ static void scalars(CrustScript *s)
         int n = (int)i - 128;
         CHECK(call(s, "signed", (uint64_t)n) == (uint64_t)((n >> 1) + n % 3));
     }
-    CHECK(crust_script_start(s, "flow", NULL, 0).value == 9);
+    CrustScriptResult flow;
+    CHECK(crust_script_start(s, "flow", NULL, 0, &flow) == CRUST_SCRIPT_DONE && flow.value == 9);
 }
 
 static void aggregates(CrustScript *s)
@@ -85,11 +87,11 @@ static void aggregates(CrustScript *s)
     CHECK(call(s, "matrix", 1) == 17);
     CHECK(call(s, "rvalue", 1) == 9);
     CHECK(crust_script_write(s, 128, values, sizeof(values)));
-    CHECK(crust_script_start(s, "copy", args, 2).status == CRUST_SCRIPT_DONE);
+    CHECK(crust_script_start(s, "copy", args, 2, NULL) == CRUST_SCRIPT_DONE);
     CHECK(crust_script_read(s, 128, values, sizeof(values)) &&
           !memcmp(values, expected, sizeof(values)));
     args[0] = UINT64_MAX;
-    CHECK(crust_script_start(s, "rvalue", args, 1).status == CRUST_SCRIPT_TRAPPED);
+    CHECK(crust_script_start(s, "rvalue", args, 1, NULL) == CRUST_SCRIPT_TRAPPED);
 }
 
 int main(void)

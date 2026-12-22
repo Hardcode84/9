@@ -90,3 +90,9 @@ var boot: f64 = scale(3f64, 2f64);
 fn bigCopy(dst: *[u8; 5000], src: *[u8; 5000]) -> unit {
     *dst = *src;
 }
+
+fn notify(n: u64) -> unit {
+    if report(n) {
+        (ping)();
+    }
+}

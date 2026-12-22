@@ -27,8 +27,25 @@ fn capture_header(m: *ScriptModule, f: *ScriptFunction, invoke: usize) -> bool {
     ) && column(invoke) && column(m -> size);
 }
 
-fn capture(m: *ScriptModule) -> bool {
+fn capture_imports(m: *ScriptModule) -> bool {
+    if !decimal(m -> imports) {
+        return false;
+    }
     var i: usize = 0usize;
+    while i < m -> imports {
+        if !column(m -> functions[i].signature) || !column(m -> functions[i].count) {
+            return false;
+        }
+        i = i + 1usize;
+    }
+    return putchar(10i32) >= 0i32;
+}
+
+fn capture(m: *ScriptModule) -> bool {
+    if !capture_imports(m) {
+        return false;
+    }
+    var i: usize = m -> imports;
     while i <= m -> count {
         var f: *ScriptFunction = m -> init;
         if i < m -> count {
@@ -68,7 +85,8 @@ fn main(argc: i32, argv: **u8) -> i32 {
         return 1i32;
     }
     var error: CrustScriptError = uninit;
-    var m: *u8 = crust_script_compile(source, n, 8192usize, null(*u8), &error);
+    var api: *u8 = "extern fn ping() -> unit = \"ping\"; extern fn report(n: u64) -> bool = \"report\";";
+    var m: *u8 = crust_script_compile(source, n, 8192usize, api, &error);
     crust0_host_free(source);
     if m == null(*u8) {
         var len: usize = 0usize;

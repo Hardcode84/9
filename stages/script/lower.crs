@@ -45,14 +45,29 @@ fn sj_place(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
     }
 }
 
+fn sj_import_result(p: *ScriptBuilder, dst: usize, t: *CrustType) -> unit {
+    if t -> kind == CRUST_T_UNIT {
+        sj_constant(p, dst, 0u64);
+    } else if t -> size < 8u64 {
+        sj_get(p, dst);
+        if t -> kind == CRUST_T_BOOL {
+            sj_bool(p);
+        } else {
+            sj_truncate(p, t -> size);
+        }
+        sj_put(p, dst);
+    }
+}
+
 fn sj_call(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
     var i: usize = 0usize;
-    var target: *ScriptLabel = null(*ScriptLabel);
-    if e -> left -> kind == CRUST_E_NAME && e -> left -> symbol -> kind == CRUST_SYM_FUNCTION && script_offset(
-        p,
-        e -> left -> symbol
-    ) > p -> module -> imports {
-        target = script_label(p, e -> left -> symbol as usize);
+    var callee: *CrustExpr = e -> left;
+    while callee -> kind == CRUST_E_GROUP {
+        callee = callee -> left;
+    }
+    var id: usize = 0usize;
+    if callee -> kind == CRUST_E_NAME && callee -> symbol -> kind == CRUST_SYM_FUNCTION {
+        id = script_offset(p, callee -> symbol);
     } else {
         sj_value(p, dst, e -> left);
     }
@@ -64,26 +79,22 @@ fn sj_call(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
     if p -> ctx -> error_count != 0usize {
         return;
     }
-    if target != null(*ScriptLabel) {
-        native_direct(
-            p,
-            script_displacement(p, dst),
-            sj_site(p, e -> loc.offset),
-            target
-        );
+    var slot: u32 = script_displacement(p, dst);
+    var loc: u32 = sj_site(p, e -> loc.offset);
+    if id > p -> module -> imports {
+        native_direct(p, slot, loc, script_label(p, callee -> symbol as usize));
+        return;
+    }
+    if id != 0usize {
+        script_import(p, (id - 1usize) as u32, slot, loc, e -> arg_count as u32);
+        sj_import_result(p, dst, e -> type);
+        native_poll(p, loc);
         return;
     }
     var done: *ScriptLabel = script_label(p, 0usize);
     var signature: usize = sj_signature(p, e -> left -> type);
-    native_invoke(
-        p,
-        script_displacement(p, dst),
-        p -> module -> count as u32,
-        sj_site(p, e -> loc.offset),
-        signature as u32,
-        done
-    );
-    native_poll(p, sj_site(p, e -> loc.offset));
+    native_invoke(p, slot, p -> module -> count as u32, loc, signature as u32, done);
+    native_poll(p, loc);
     sj_mark(p, done);
 }
 

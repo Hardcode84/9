@@ -43,6 +43,10 @@ fn script_seal(mapping: *u8, size: usize) -> bool {
     return sj_protect(mapping, size, SJ_RX) == 0i32;
 }
 
+fn script_import(p: *ScriptBuilder, binding: u32, slot: u32, loc: u32, arity: u32) -> unit {
+    native_import_linux(p, binding, slot, loc, arity);
+}
+
 fn script_services(s: *ScriptInstance) -> unit {
     s -> service = sj_service;
     s -> check = sj_check_request;

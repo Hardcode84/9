@@ -103,6 +103,10 @@ extern fn sj_windows_enter(
 extern fn sj_windows_service(s: *ScriptInstance, arg: *u64, loc: u32) -> u64 = "crust_sj_import";
 extern fn sj_windows_check(s: *ScriptInstance) -> u64 = "crust_sj_poll";
 
+fn script_import(p: *ScriptBuilder, binding: u32, slot: u32, loc: u32, arity: u32) -> unit {
+    native_import_windows(p, binding, slot, loc, arity);
+}
+
 fn script_services(s: *ScriptInstance) -> unit {
     s -> service = sj_windows_service;
     s -> check = sj_windows_check;

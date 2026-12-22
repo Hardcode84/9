@@ -23,6 +23,7 @@ run_cmd do
 #check Script.Native.reserveGlobal
 #check Script.Native.push
 #check Script.Native.functionIndex
+#check Script.Native.namedImport
 #check Script.Memory.confinement
 #check Script.Memory.access_span
 #check Script.Transfers.arenaSpan

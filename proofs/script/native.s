@@ -75,6 +75,46 @@ native_direct:
 1:
  endbr64
 
+# A named import has a fixed binding index and a per-instance callback.
+.macro named_import windows
+ mov 8(%rsp),%r11
+ mov $binding,%eax
+ imul $bind_size,%rax,%rax
+ add inst_bindings(%r11),%rax
+ lea slot(%rdi),%r10
+ movq $0,(%r10)
+ save
+ .if \windows
+ lea inst_view(%rdi),%rdx
+ movl $loc,view_site(%rdx)
+ mov bind_user(%rax),%rcx
+ lea 8(%r10),%r8
+ mov $arity,%r9d
+ # The alignment word above the home space holds the fifth argument.
+ mov %r10,(%rsp)
+ sub $32,%rsp
+ call *bind_call(%rax)
+ add $32,%rsp
+ .else
+ lea inst_view(%rdi),%rsi
+ movl $loc,view_site(%rsi)
+ mov bind_user(%rax),%rdi
+ lea 8(%r10),%rdx
+ mov $arity,%ecx
+ mov %r10,%r8
+ call *bind_call(%rax)
+ .endif
+ restore
+ test %al,%al
+ jnz 1f
+ fault 6
+1:
+.endm
+native_import_linux:
+ named_import 0
+native_import_windows:
+ named_import 1
+
 # Resolve the complete ID and signature before selecting host or guest entry.
 native_invoke:
  lea slot(%rdi),%r10

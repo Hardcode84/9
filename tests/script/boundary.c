@@ -182,6 +182,40 @@ static void callbacks(CrustScriptModule *m)
     CHECK(crust_script_destroy(second));
 }
 
+static bool truth(void *user, void *view, void *input, size_t count, void *output)
+{
+    Host *host = user;
+    uint64_t *result = output;
+    (void)view;
+    CHECK(count == 1 && *(const uint64_t *)input == 0x123 && *result == 0);
+    ++host->calls;
+    *result = host->value;
+    crust_script_interrupt(host->active);
+    return !host->fail;
+}
+
+static void named_imports(void)
+{
+    const char code[] = "fn answer() -> bool {return (truth)(marker());}";
+    const char api[] = "extern fn marker() -> u32 = \"marker\";"
+                       "extern fn truth(x:u32) -> bool = \"test\";";
+    const size_t site = (size_t)(strstr(code, "(marker") - code);
+    CrustScriptModule *m = compile(code, api);
+    Host h = {NULL, UINT64_C(1) << 40, 0, true, false};
+    const CrustScriptBinding bindings[] = {{"test", truth, &h}, {"marker", marker, NULL}};
+    CrustScriptResult r;
+    h.active = crust_script_create(m, END, 1, bindings, 2, NULL);
+    CHECK(h.active && crust_script_release(m));
+    CHECK(crust_script_start(h.active, "answer", NULL, 0, &r) == CRUST_SCRIPT_YIELDED);
+    CHECK(!r.in_interface && r.offset == site && h.calls == 1);
+    CHECK(crust_script_resume(h.active, &r) == CRUST_SCRIPT_DONE && r.value == 1 && h.calls == 1);
+    h.fail = true;
+    CHECK(crust_script_start(h.active, "answer", NULL, 0, &r) == CRUST_SCRIPT_TRAPPED);
+    CHECK(!r.in_interface && r.offset == site && !strcmp(r.reason, "host operation failed"));
+    CHECK(h.calls == 2 && crust_script_resume(h.active, NULL) == CRUST_SCRIPT_INVALID);
+    CHECK(crust_script_destroy(h.active));
+}
+
 static void indirect(CrustScriptModule *m)
 {
     Host host = {NULL, 11, 0, false, false};
@@ -325,6 +359,7 @@ int main(void)
     CHECK(feraiseexcept(FE_INVALID) == 0);
     callbacks(m);
     indirect(m);
+    named_imports();
     CHECK(fesetenv(&saved) == 0);
     CHECK(crust_script_release(m));
     private_data();

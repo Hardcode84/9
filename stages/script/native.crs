@@ -62,6 +62,52 @@ fn native_direct(p: *ScriptBuilder, slot: u32, loc: u32, destination: *ScriptLab
     sj_link(p, start + 21usize, destination);
 }
 
+fn native_import_linux(p: *ScriptBuilder, binding: u32, slot: u32, loc: u32, arity: u32) -> unit {
+    var start: usize = p -> used;
+    script_append(
+        p,
+        "\x4c\x8b\x5c\x24\x08\xb8\x00\x00\x00\x00\x48\x69\xc0\x00\x00\x00\x00\x49\x03\x83\x00\x00\x00\x00\x4c\x8d\x97\x00\x00\x00\x00\x49\xc7\x02\x00\x00\x00\x00\x57\x56\x52\x51\x48\x83\xec\x08\x4c\x89\xdf\x48\x8d\xb7\x00\x00\x00\x00\xc7\x86\x00\x00\x00\x00\x00\x00\x00\x00\x48\x8b\xb8\x00\x00\x00\x00\x49\x8d\x52\x08\xb9\x00\x00\x00\x00\x4d\x89\xd0\xff\x90\x00\x00\x00\x00\x48\x83\xc4\x08\x59\x5a\x5e\x5f\x84\xc0\x75\x13\x41\xbb\x06\x00\x00\x00\x49\xc1\xe3\x20\xb8\x00\x00\x00\x00\x4c\x09\xd8\xc3",
+        122usize
+    );
+    sj_patch(p, start + 6usize, binding);
+    sj_patch(p, start + 13usize, sizeof(CrustScriptBinding) as u32);
+    sj_patch(p, start + 20usize, offsetof(ScriptInstance, bindings) as u32);
+    sj_patch(p, start + 27usize, slot);
+    sj_patch(p, start + 52usize, offsetof(ScriptInstance, view) as u32);
+    sj_patch(p, start + 58usize, offsetof(ScriptView, site) as u32);
+    sj_patch(p, start + 62usize, loc);
+    sj_patch(p, start + 69usize, offsetof(CrustScriptBinding, user) as u32);
+    sj_patch(p, start + 78usize, arity);
+    sj_patch(p, start + 87usize, offsetof(CrustScriptBinding, call) as u32);
+    sj_patch(p, start + 114usize, loc);
+}
+
+fn native_import_windows(
+    p: *ScriptBuilder,
+    binding: u32,
+    slot: u32,
+    loc: u32,
+    arity: u32
+) -> unit {
+    var start: usize = p -> used;
+    script_append(
+        p,
+        "\x4c\x8b\x5c\x24\x08\xb8\x00\x00\x00\x00\x48\x69\xc0\x00\x00\x00\x00\x49\x03\x83\x00\x00\x00\x00\x4c\x8d\x97\x00\x00\x00\x00\x49\xc7\x02\x00\x00\x00\x00\x57\x56\x52\x51\x48\x83\xec\x08\x4c\x89\xdf\x48\x8d\x97\x00\x00\x00\x00\xc7\x82\x00\x00\x00\x00\x00\x00\x00\x00\x48\x8b\x88\x00\x00\x00\x00\x4d\x8d\x42\x08\x41\xb9\x00\x00\x00\x00\x4c\x89\x14\x24\x48\x83\xec\x20\xff\x90\x00\x00\x00\x00\x48\x83\xc4\x20\x48\x83\xc4\x08\x59\x5a\x5e\x5f\x84\xc0\x75\x13\x41\xbb\x06\x00\x00\x00\x49\xc1\xe3\x20\xb8\x00\x00\x00\x00\x4c\x09\xd8\xc3",
+        132usize
+    );
+    sj_patch(p, start + 6usize, binding);
+    sj_patch(p, start + 13usize, sizeof(CrustScriptBinding) as u32);
+    sj_patch(p, start + 20usize, offsetof(ScriptInstance, bindings) as u32);
+    sj_patch(p, start + 27usize, slot);
+    sj_patch(p, start + 52usize, offsetof(ScriptInstance, view) as u32);
+    sj_patch(p, start + 58usize, offsetof(ScriptView, site) as u32);
+    sj_patch(p, start + 62usize, loc);
+    sj_patch(p, start + 69usize, offsetof(CrustScriptBinding, user) as u32);
+    sj_patch(p, start + 79usize, arity);
+    sj_patch(p, start + 93usize, offsetof(CrustScriptBinding, call) as u32);
+    sj_patch(p, start + 124usize, loc);
+}
+
 fn native_invoke(
     p: *ScriptBuilder,
     slot: u32,

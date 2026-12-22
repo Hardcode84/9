@@ -98,26 +98,47 @@ static bool increment(void *user, void *view, void *input, size_t count, void *o
     return true;
 }
 
+enum { IMPORT_COUNT = 250000 };
+
+static double import_loop(CrustScript *s, const char *name, bool poll, size_t *calls)
+{
+    const uint64_t count = IMPORT_COUNT;
+    size_t polls = 0;
+    CrustScriptResult result;
+    uint64_t start, elapsed;
+    *calls = 0;
+    CHECK(crust_script_set_poll(s, poll ? count_poll : NULL, &polls));
+    start = now();
+    CHECK(crust_script_start(s, name, &count, 1, &result) == CRUST_SCRIPT_DONE);
+    elapsed = now() - start;
+    CHECK(result.value == count && polls == (poll ? 1 + count + *calls : 0));
+    CHECK(crust_script_set_poll(s, NULL, NULL));
+    return elapsed / (double)count;
+}
+
 static void measure_import(void)
 {
     const char source[] = "fn run(n: usize) -> usize { var i: usize = 0usize;"
-                          " while i < n { i = inc(i); } return i; }";
+                          " while i < n { i = inc(i); } return i; }"
+                          "fn control(n: usize) -> usize { var i: usize = 0usize;"
+                          " while i < n { i = i + 1usize; } return i; }";
     const char api[] = "extern fn inc(x: usize) -> usize = \"inc\";";
-    const uint64_t count = 250000;
     size_t calls = 0;
     const CrustScriptBinding binding = {"inc", increment, &calls};
     CrustScriptModule *m = crust_script_compile(source, sizeof(source) - 1, 4096, api, NULL);
     CrustScript *s;
-    CrustScriptResult result;
-    uint64_t start, elapsed;
+    int poll;
     CHECK(m);
     s = crust_script_create(m, 128, 1, &binding, 1, NULL);
     CHECK(s && crust_script_release(m));
-    start = now();
-    CHECK(crust_script_start(s, "run", &count, 1, &result) == CRUST_SCRIPT_DONE);
-    elapsed = now() - start;
-    CHECK(result.value == count && calls == count);
-    printf("ns/import iteration %.3f\n", elapsed / (double)count);
+    for (poll = 0; poll < 2; ++poll) {
+        double base = import_loop(s, "control", poll, &calls);
+        CHECK(calls == 0);
+        double total = import_loop(s, "run", poll, &calls);
+        CHECK(calls == IMPORT_COUNT);
+        printf("ns/import iteration%s %.3f control %.3f difference %.3f\n",
+               poll ? " with host poll" : "", total, base, total - base);
+    }
     CHECK(crust_script_destroy(s));
 }
 

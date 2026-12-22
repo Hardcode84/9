@@ -73,12 +73,14 @@ def generate(work):
     for name, code, fields in forms(work):
         args = ["p: *ScriptBuilder"]
         for field in dict.fromkeys(fields.values()):
-            if not field.startswith(("inst_", "func_")):
+            if not field.startswith(("inst_", "func_", "bind_", "view_")):
                 ty = "*ScriptLabel" if field == "destination" else "u32"
                 args.append(f"{field}: {ty}")
         lines.append("")
         head = f"fn {name}({', '.join(args)}) -> unit {{"
-        if len(head) > 100:
+        # The Crust formatter counts one space per token through the closing parenthesis.
+        tokens = re.findall(r"\w+|[^\s\w]", ", ".join(args) + ")")
+        if len(f"fn {name}(") + sum(len(t) + 1 for t in tokens) > 100:
             head = f"fn {name}(\n    " + ",\n    ".join(args) + "\n) -> unit {"
         lines.append(head)
         if fields:
@@ -92,7 +94,13 @@ def generate(work):
             fn = "sj_patch"
             if field.startswith("inst_"):
                 field = f"offsetof(ScriptInstance, {field[5:]}) as u32"
-            if field == "func_size":
+            elif field.startswith("view_"):
+                field = f"offsetof(ScriptView, {field[5:]}) as u32"
+            elif field == "bind_size":
+                field = "sizeof(CrustScriptBinding) as u32"
+            elif field.startswith("bind_"):
+                field = f"offsetof(CrustScriptBinding, {field[5:]}) as u32"
+            elif field == "func_size":
                 field = "sizeof(ScriptFunction) as u32"
             elif field.startswith("func_"):
                 field = f"offsetof(ScriptFunction, {field[5:]}) as u32"

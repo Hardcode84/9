@@ -292,7 +292,7 @@ each instance and release it when the host destroys that instance.
    expressions and statements. Functions have scalar parameters and a
    scalar or unit result. Reject unsupported operations with a diagnostic.
 3. Assign data offsets, temporary slots and block targets. Emit bytes
-   into a private buffer. Bind direct jumps and calls to compiler labels.
+   into a private buffer. Bind direct jumps and script calls to compiler labels.
    Write the signed displacement from the end of the instruction.
    Limit the code image to 2³¹ − 1 bytes so that all displacements fit.
    Discard the labels after compilation.
@@ -447,9 +447,14 @@ Keep these register assignments at the boundaries of scalar sequences.
 
 ## Calls and suspension
 
-A direct script call jumps to the callee's frame setup code. An indirect
-call checks the function ID and signature before it uses the module table.
-An import uses the service function in the protected instance.
+A direct script call jumps to the callee's frame setup code. For a named
+import, the compiler selects the binding index and argument count. The
+generated code gets the callback and user pointer from the current
+instance and calls the callback with the platform ABI.
+
+A call through a function value checks the function ID and signature.
+If the ID selects an import, the service function in the instance calls
+the callback. Both paths record the call site for the callback.
 Script code has no operation to address the host stack.
 Polls and imports must return normally. Catch host exceptions inside the
 callback. A nonlocal exit can leave the instance busy.
@@ -563,7 +568,9 @@ and permissions before forming a pointer. Reject an invalid offset instead
 of masking it at this boundary. Treat script results as untrusted input.
 Keep the arena private while the instance runs.
 
-Save live values before the host call. On success, record the result
+Save live values before the host call. Clear the result word before entry.
+On success, keep only the declared result bits. Use zero for a unit result.
+For a Boolean result, convert any nonzero word to one. Store the result
 before the poll. On failure, trap after the callback returns. Never suspend
 inside a callback or retain a borrowed arena pointer across a yield.
 
@@ -602,6 +609,9 @@ make check-script-proof LEAN=lean
 - [Native](../proofs/script/Native.lean) proves the relative displacement
   calculation, bounds on the selected function record, separation of row
   headers, and space for the parameters and protected row after a push.
+  For a named import, `namedImport` checks the encoded binding index,
+  argument count and slot displacement against the table and row bounds.
+  The model assumes that the compiler selected the declared import.
   It also checks the arithmetic for aligned global storage and the source
   offset in a yield result.
 
@@ -622,9 +632,11 @@ The [capture check](../tools/script_capture.py) reads complete
 [functions and an initializer](../tests/script/trace_guest.crs) from the
 [compiled library](../tests/script/trace.crs). It checks the fixed bytes,
 field offsets, jump destinations, call entries, poll sites and transfer
-bounds. It excludes the initializer from the call table.
+bounds. For named imports, it checks the binding index, argument count,
+result and argument space, and the source location of the next poll.
+It excludes the initializer from the call table.
 It sends the scalar spans to the Lean checker.
-Require each native template to occur in the capture.
+Require each native template for the target ABI to occur in the capture.
 
 The proof uses a restricted x86 model. It assumes correct effects for
 register instructions, normal user mode, stable mappings, disjoint
@@ -663,13 +675,14 @@ embedding API. Use the C backend on the same valid program as the reference.
 The [timing test](../tests/script/integration.c) compares 256 calls on
 4096 elements at `-O2`. It measures the default poll and a host poll
 function separately. It also measures 100 module builds and 10000 empty
-calls with and without a requested yield. A separate loop calls an
-imported increment function 250000 times and checks the result and call
-count. The dispatch test measures 101 batches of 600 calls after one
-warm-up batch. Each call updates an input, dispatches a typed handler,
-calls an import and updates a global. Compare an interface dispatcher
-with zero and 1000 extra functions. Compare the latter with the same
-dispatcher after the 1000 functions in the script.
+calls with and without a requested yield. A separate loop calls a named
+increment import 250000 times. Compare it with the same loop that adds
+one in the script. Check the result, call count and poll count with and
+without a host poll function. The dispatch test measures 101 batches of
+600 calls after one warm-up batch. Each call updates an input, dispatches
+a typed handler, calls an import and updates a global. Compare an interface
+dispatcher with zero and 1000 extra functions. Compare the latter with the
+same dispatcher after the 1000 functions in the script.
 The [interleaving test](../tests/script/interleave.c) inserts
 a request after the first store in a separate executable.
 Check the numerical result before you compare times.

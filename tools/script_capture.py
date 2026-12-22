@@ -1,13 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check native function captures against the assembly and scalar vocabularies."""
 
+import os
+
 from script_templates import forms
+
+NAMED_IMPORT = "native_import_windows" if os.name == "nt" else "native_import_linux"
 
 # Independent x86-64 layout for the protected fields used by native.s.
 LAYOUT = {
     "func_size": 64,
     "func_invoke": 0,
     "func_signature": 8,
+    "bind_size": 24,
+    "bind_call": 8,
+    "bind_user": 16,
+    "inst_view": 0,
+    "view_site": 16,
     "inst_functions": 24,
     "inst_row": 40,
     "inst_last": 48,
@@ -15,6 +24,7 @@ LAYOUT = {
     "inst_pc": 64,
     "inst_base": 72,
     "inst_limit": 80,
+    "inst_bindings": 88,
     "inst_service": 96,
     "inst_check": 104,
     "inst_callback": 112,
@@ -63,7 +73,7 @@ def decode(code, pc, vocabulary):
 
 def check_fields(name, fields, slots, signatures, count, arena):
     for key, value in fields.items():
-        if key.startswith(("inst_", "func_")):
+        if key.startswith(("inst_", "func_", "bind_", "view_")):
             require(value == LAYOUT[key], f"wrong offset for {key}")
     if "bits" in fields:
         require(fields["bits"] in (8, 16, 32, 64), "bad arithmetic width")
@@ -94,14 +104,30 @@ def check_fields(name, fields, slots, signatures, count, arena):
             )
 
 
-def check_function(record, vocabulary, signatures, entries, base, spans):
+def check_function(record, vocabulary, signatures, imports, entries, base, spans):
     slots, signature, arity, frame, invoke, arena, *raw = record
     code = bytes(raw)
     pc, names, targets = 0, {}, []
+    pending_poll = None
     while pc < len(code):
         name, fields, end = decode(code, pc, vocabulary)
         names[pc] = name
-        check_fields(name, fields, slots, signatures, len(entries), arena)
+        check_fields(name, fields, slots, signatures, len(entries) + len(imports), arena)
+        if pending_poll is not None and name != "scalar":
+            require(name == "native_poll" and fields["loc"] == pending_poll, "wrong import poll")
+            pending_poll = None
+        if name == NAMED_IMPORT:
+            index = fields["binding"]
+            require(index < len(imports), "binding outside import table")
+            require(fields["arity"] == imports[index], "wrong import arity")
+            offset = fields["slot"]
+            require(
+                offset < 2**31
+                and offset % 8 == 0
+                and offset + (1 + imports[index]) * 8 <= slots * 8,
+                "import row overflow",
+            )
+            pending_poll = fields["loc"]
         if name == "native_direct":
             callee = entries.get(base + fields["destination"])
             require(callee is not None, "direct call outside entry table")
@@ -168,11 +194,21 @@ def check_function(record, vocabulary, signatures, entries, base, spans):
 
 
 def check_capture(work, capture, data, span_file):
-    native = list(forms(work))
+    native = [
+        form
+        for form in forms(work)
+        if form[0] not in ("native_import_linux", "native_import_windows")
+        or form[0] == NAMED_IMPORT
+    ]
     vocabulary = sorted(native + list(scalar_forms(data)), key=lambda form: -len(form[1]))
     records = [list(map(int, line.split())) for line in capture.read_text().splitlines()]
-    require(records and records[-1][1] == 0, "missing initializer")
+    require(len(records) >= 2 and records[-1][1] == 0, "missing initializer")
+    count, *header = records.pop(0)
+    require(len(header) == 2 * count, "malformed import table")
+    imports = header[1::2]
     signatures = {record[1]: record[2] for record in records[:-1]}
+    for signature, arity in zip(header[::2], imports, strict=True):
+        require(signatures.setdefault(signature, arity) == arity, "import signature mismatch")
     require(0 not in signatures, "initializer in function table")
     entries = {}
     bases = []
@@ -189,7 +225,9 @@ def check_capture(work, capture, data, span_file):
                 if record[1]:
                     require(signatures[record[1]] == record[2], "signature arity mismatch")
                 covered.update(
-                    check_function(record, vocabulary, signatures, entries, bases[i], spans)
+                    check_function(
+                        record, vocabulary, signatures, imports, entries, bases[i], spans
+                    )
                 )
             except ValueError as error:
                 raise SystemExit(f"function {i}: {error}") from error

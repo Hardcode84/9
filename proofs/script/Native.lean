@@ -96,6 +96,22 @@ theorem functionIndex {id count stride : Nat} (word : id < 2^64)
   rw [Nat.succ_mul] at elem
   exact ⟨by omega, bound, elem, by omega⟩
 
+/-- A named call selects the declared binding. The result word and all
+    arguments fit the protected row, including a call with no arguments. -/
+theorem namedImport {id imports start arity slots : Nat}
+    (declared : 0 < id ∧ id ≤ imports) (small : imports < 2^31)
+    (issued : start + arity < slots) (disp : (start + arity) * 8 < 2^31)
+    (tail : Memory.Bytes) :
+    let index := decode32 (le32 (id - 1) ++ tail)
+    let offset := decode32 (le32 (start * 8) ++ tail)
+    let count := decode32 (le32 arity ++ tail)
+    index + 1 = id ∧ index * 24 + 24 ≤ imports * 24 ∧ imports * 24 < 2^64 ∧
+    offset = start * 8 ∧ offset < 2^31 ∧ count = arity ∧
+    offset + 8 ≤ slots * 8 ∧ offset + 8 + count * 8 ≤ slots * 8 := by
+  rw [decoded (by omega), decoded (by omega), decoded (by omega)]
+  simp only [true_and]
+  omega
+
 /-- The low word of a yield preserves the source and its byte offset. -/
 theorem yieldSite {guest api offset : Nat} (fits : guest + api < 2^32 - 1)
     (trusted : Bool) (valid : offset < if trusted then api else guest) :

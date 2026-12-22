@@ -8,6 +8,11 @@ pass `null(fn(*CrustReader) -> *RsRecordLayout)` as the layout reader.
 The [file example](../../examples/owned-result/README.md) selects the
 [union layout](../union/storage/README.md).
 
+Use `conditional_trusted_program` to supply a root-selected array of trusted
+providers and its count. Keep the sources live through context destruction.
+The stage checks the remaining inputs, including the clients of the
+[task library](../../lib/tasks/README.md).
+
 ## Independent generic libraries
 
 For a single checked provider, use the [root interface](library_api.crs).

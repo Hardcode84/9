@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: Apache-2.0
+
+host_source(run, "../../stages/build/load.crs");
+if !application_setup(run, "../..") {
+    return 1i32;
+};
+var stages: *StageSession = stage_open(run, "../..", "../../build/stage-cache");
+if stages == null(*StageSession) {
+    return 1i32;
+};
+var backend: ApplicationBackend = uninit;
+if !application_backend(run, stages, &backend, c_backend_build) {
+    return 1i32;
+};
+host_source(run, "../../lib/ir/model.crs");
+host_source(run, "../../stages/reader/model.crs");
+host_source(run, "../../stages/resources/model.crs");
+host_source(run, "../../stages/conditional/api.crs");
+host_source(run, "../../stages/union/storage/api.crs");
+host_source(run, "../../lib/tasks/build.crs");
+if !application_load(stages, &backend, "stages/conditional/package.crs") || !application_load(
+    stages,
+    &backend,
+    "stages/union/storage/package.crs"
+) {
+    return 1i32;
+};
+if run -> argc != 0i32 {
+    return tasks_build(run, "../../lib/tasks", run -> argc, run -> argv, backend.emit);
+};
+var args: [*u8; 3] = make [*u8; 3] {
+    "-o",
+    host_path(run, "../../build/tasks-example"),
+    host_path(run, "program.crs")
+};
+return tasks_build(run, "../../lib/tasks", 3i32, &args[0usize], backend.emit);

@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn ts_fifo_push(q: *TsFifo, n: *TsNode) -> unit {
+    n -> next = null(*TsNode);
+    if q -> tail == null(*TsNode) {
+        q -> head = n;
+    } else {
+        q -> tail -> next = n;
+    }
+    q -> tail = n;
+}
+fn ts_fifo_pop(q: *TsFifo) -> *TsNode {
+    var n: *TsNode = q -> head;
+    if n != null(*TsNode) {
+        q -> head = n -> next;
+        if q -> head == null(*TsNode) {
+            q -> tail = null(*TsNode);
+        }
+    }
+    return n;
+}
+fn ts_push(w: *TsWorker, n: *TsNode) -> bool {
+    var b: usize = ts_read(&w -> bottom);
+    if b - ts_read(&w -> top) >= 1024usize {
+        return false;
+    }
+    ts_store(&w -> slots[b & 1023usize], n as usize, TS_RELAXED);
+    ts_store(&w -> bottom, b + 1usize, TS_SEQ_CST);
+    return true;
+}
+fn ts_pop(w: *TsWorker) -> *TsNode {
+    var b: usize = ts_read(&w -> bottom) - 1usize;
+    ts_store(&w -> bottom, b, TS_SEQ_CST);
+    var t: usize = ts_load(&w -> top, TS_SEQ_CST);
+    var ptr: usize = 0usize;
+    if b - t < 1024usize {
+        ptr = ts_read(&w -> slots[b & 1023usize]);
+        if b != t {
+            return ptr as *TsNode;
+        }
+        if !ts_cas(&w -> top, t, t + 1usize) {
+            ptr = 0usize;
+        }
+    }
+    ts_store(&w -> bottom, b + 1usize, TS_RELEASE);
+    return ptr as *TsNode;
+}
+fn ts_steal(w: *TsWorker) -> *TsNode {
+    var t: usize = ts_load(&w -> top, TS_SEQ_CST);
+    var count: usize = ts_load(&w -> bottom, TS_SEQ_CST) - t;
+    if count == 0usize || count > 1024usize {
+        return null(*TsNode);
+    }
+    var ptr: usize = ts_read(&w -> slots[t & 1023usize]);
+    if ts_cas(&w -> top, t, t + 1usize) {
+        return ptr as *TsNode;
+    }
+    return null(*TsNode);
+}
+fn ts_signal(pool: *TsPool) -> unit {
+    if ts_load(&pool -> idle, TS_SEQ_CST) == 0usize {
+        return;
+    }
+    ts_lock(&pool -> park_lock);
+    var w: *TsWorker = ts_read(&pool -> idle) as *TsWorker;
+    if w != null(*TsWorker) {
+        ts_store(&pool -> idle, w -> idle_next as usize, TS_RELEASE);
+        ts_store(&w -> sleeping, 0usize, TS_RELEASE);
+        ts_wake(&w -> sleeping, false);
+    }
+    ts_unlock(&pool -> park_lock);
+}
+fn ts_enqueue(n: *TsNode) -> unit {
+    var pool: *TsPool = n -> event.pool;
+    var w: *TsWorker = ts_current();
+    if w == null(*TsWorker) || w -> pool != pool || !ts_push(w, n) {
+        var index: usize = ts_add(&pool -> next, 1usize, TS_RELAXED) % pool -> width;
+        var q: *TsFifo = &pool -> workers[index].inbox;
+        ts_lock(&q -> lock);
+        ts_fifo_push(q, n);
+        ts_store(&q -> lock, 0usize, TS_SEQ_CST);
+    }
+    ts_signal(pool);
+}
+fn ts_inbox(w: *TsWorker) -> *TsNode {
+    var q: *TsFifo = &w -> inbox;
+    ts_lock(&q -> lock);
+    var n: *TsNode = ts_fifo_pop(q);
+    ts_unlock(&q -> lock);
+    return n;
+}
+fn ts_search(w: *TsWorker) -> *TsNode {
+    var pool: *TsPool = w -> pool;
+    w -> random = w -> random * 6364136223846793005usize + 1usize;
+    var victim: usize = (w -> random >> 32usize) % pool -> width;
+    var i: usize = 0usize;
+    while i < pool -> width {
+        var peer: *TsWorker = &pool -> workers[victim];
+        var n: *TsNode = ts_inbox(peer);
+        if n == null(*TsNode) && peer != w {
+            n = ts_steal(peer);
+        }
+        if n != null(*TsNode) {
+            return n;
+        }
+        i = i + 1usize;
+        victim = (victim + 1usize) % pool -> width;
+    }
+    return null(*TsNode);
+}
+fn ts_next(w: *TsWorker) -> *TsNode {
+    w -> turns = w -> turns + 1usize;
+    var n: *TsNode = null(*TsNode);
+    if (w -> turns & 7usize) == 0usize {
+        n = ts_inbox(w);
+    }
+    if (w -> turns & 7usize) == 4usize {
+        n = ts_fifo_pop(&w -> yields);
+    }
+    if n == null(*TsNode) {
+        n = ts_pop(w);
+    }
+    if n == null(*TsNode) {
+        n = ts_fifo_pop(&w -> yields);
+    }
+    if n == null(*TsNode) {
+        n = ts_search(w);
+    }
+    return n;
+}
+fn ts_park(w: *TsWorker) -> *TsNode {
+    var pool: *TsPool = w -> pool;
+    ts_lock(&pool -> park_lock);
+    if ts_read(&pool -> phase) != TS_RUNNING {
+        ts_unlock(&pool -> park_lock);
+        return null(*TsNode);
+    }
+    // Register before the final queue check. A producer either sees an idle
+    // worker or has already made its task visible to this search.
+    w -> idle_next = ts_read(&pool -> idle) as *TsWorker;
+    ts_store(&w -> sleeping, 1usize, TS_RELEASE);
+    ts_store(&pool -> idle, w as usize, TS_SEQ_CST);
+    var n: *TsNode = ts_next(w);
+    if n != null(*TsNode) {
+        ts_store(&pool -> idle, w -> idle_next as usize, TS_RELEASE);
+        ts_store(&w -> sleeping, 0usize, TS_RELEASE);
+    }
+    ts_unlock(&pool -> park_lock);
+    while ts_read(&w -> sleeping) != 0usize {
+        ts_sleep(&w -> sleeping, 1usize);
+    }
+    return n;
+}
+fn ts_entry(data: *u8) -> *u8 {
+    var w: *TsWorker = data as *TsWorker;
+    ts_worker_set(w);
+    while ts_read(&w -> pool -> phase) == TS_STARTING {
+        ts_sleep(&w -> pool -> phase, TS_STARTING);
+    }
+    while ts_read(&w -> pool -> phase) == TS_RUNNING {
+        var n: *TsNode = ts_next(w);
+        if n == null(*TsNode) {
+            n = ts_park(w);
+        }
+        if n != null(*TsNode) {
+            ts_run(n, w);
+        }
+    }
+    return null(*u8);
+}

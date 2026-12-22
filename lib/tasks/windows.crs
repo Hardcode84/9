@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn ts_begin(
+    sec: *u8,
+    stack: u32,
+    entry: fn(*u8) -> u32,
+    data: *u8,
+    flags: u32,
+    id: *u32
+) -> usize = "_beginthreadex";
+extern fn ts_join(id: usize, timeout: u32) -> u32 = "WaitForSingleObject";
+extern fn ts_close(id: usize) -> i32 = "CloseHandle";
+extern fn ts_key_open() -> u32 = "TlsAlloc";
+extern fn ts_key_delete(key: u32) -> i32 = "TlsFree";
+extern fn ts_get_raw(key: u32) -> *TsWorker = "TlsGetValue";
+extern fn ts_last_error() -> u32 = "GetLastError";
+extern fn ts_set(key: u32, worker: *TsWorker) -> i32 = "TlsSetValue";
+extern fn ts_wait_address(word: *usize, expected: *usize, size: usize, timeout: u32) -> i32 = "WaitOnAddress";
+extern fn ts_wake_one(word: *usize) -> unit = "WakeByAddressSingle";
+extern fn ts_wake_all(word: *usize) -> unit = "WakeByAddressAll";
+fn ts_entry_win(data: *u8) -> u32 {
+    ts_entry(data);
+    return 0u32;
+}
+fn ts_start(w: *TsWorker) -> bool {
+    w -> thread = ts_begin(
+        null(*u8),
+        0u32,
+        ts_entry_win,
+        w as *u8,
+        0u32,
+        null(*u32)
+    );
+    return w -> thread != 0usize;
+}
+fn ts_stop(w: *TsWorker) -> unit {
+    if ts_join(w -> thread, ~0u32) != 0u32 || ts_close(w -> thread) == 0i32 {
+        trap;
+    }
+}
+fn ts_key_init(addr: *usize) -> unit {
+    var key: u32 = ts_key_open();
+    if key == ~0u32 {
+        trap;
+    }
+    if !ts_cas(addr, 0usize, key as usize + 1usize) {
+        if ts_key_delete(key) == 0i32 {
+            trap;
+        }
+    }
+}
+fn ts_get(key: u32) -> *TsWorker {
+    var w: *TsWorker = ts_get_raw(key);
+    if w == null(*TsWorker) && ts_last_error() != 0u32 {
+        trap;
+    }
+    return w;
+}
+fn ts_worker_set(w: *TsWorker) -> unit {
+    if ts_set(ts_key(), w) == 0i32 {
+        trap;
+    }
+}
+fn ts_sleep(word: *usize, expected: usize) -> unit {
+    if ts_wait_address(word, &expected, 8usize, ~0u32) == 0i32 {
+        trap;
+    }
+}
+fn ts_wake(word: *usize, all: bool) -> unit {
+    if all {
+        ts_wake_all(word);
+    } else {
+        ts_wake_one(word);
+    }
+}

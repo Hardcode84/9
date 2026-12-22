@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record Part {
+    value: u64;
+}
+fn double_part(part: mut Part, ctx: read Context) -> Step {
+    part.value = part.value * 2u64;
+    return done();
+}
+record Parent {
+    child: Task!(Part);
+    result: u64;
+    waiting: bool;
+}
+fn parent_step(parent: mut Parent, ctx: read Context) -> Step {
+    if !parent.waiting {
+        let value(child) = spawn!(Part)(
+            read ctx,
+            make Part {
+                value: 21u64
+            },
+            double_part,
+            deps_new()
+        ) else error(rejected) {
+            return fail(rejected.error);
+        }
+        var deps: Dependencies = deps_new();
+        var status: usize = deps_add(mut deps, task_event!(Part)(read child));
+        if status != TASK_OK {
+            return fail(status);
+        }
+        task_replace!(Part)(mut parent.child, move child);
+        parent.waiting = true;
+        return await_tasks(move deps);
+    }
+    var result: Part = task_take!(Part)(mut parent.child);
+    parent.result = result.value;
+    return done();
+}
+fn run_example(pool: read Pool) -> i32 {
+    let value(scope) = scope_open(read pool) else error(code) {
+        return code as i32;
+    }
+    var task: Task!(Parent) = task_empty!(Parent)();
+    {
+        var ctx: Context = scope_context(read scope);
+        var state: Parent = make Parent {
+            child: task_empty!(Part)(),
+            result: 0u64,
+            waiting: false
+        };
+        let value(handle) = spawn!(Parent)(read ctx, move state, parent_step, deps_new()) else error(
+            rejected
+        ) {
+            scope_cancel(read scope);
+            return rejected.error as i32;
+        }
+        task_replace!(Parent)(mut task, move handle);
+    }
+    var finish: Event = scope_finish(mut scope);
+    var status: usize = event_join(read finish);
+    if status != TASK_OK {
+        return status as i32;
+    }
+    let value(value) = try_take!(Parent)(move task) else error(pending) {
+        trap;
+    }
+    return (value.result != 42u64) as i32;
+}
+fn main(argc: i32, argv: **u8) -> i32 {
+    let value(pool) = pool_open(1u32) else error(code) {
+        return code as i32;
+    }
+    var result: i32 = run_example(read pool);
+    pool_shutdown(mut pool);
+    return result;
+}

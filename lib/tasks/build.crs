@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn tasks_build(
+    root: *CrustRun,
+    base: *u8,
+    argc: i32,
+    argv: **u8,
+    emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
+) -> i32 {
+    var native: *u8 = stage_provider(root, "", ".crs");
+    if native == null(*u8) {
+        return 1i32;
+    }
+    var paths: [*u8; 9] = make [*u8; 9] {
+        "types.crs",
+        "storage.crs",
+        "queues.crs",
+        "pool.crs",
+        "scope.crs",
+        "event.crs",
+        "wait.crs",
+        "task.crs",
+        native
+    };
+    var providers: [CrustSource; 9] = uninit;
+    var i: usize = 0usize;
+    while i < 9usize {
+        var path: *u8 = stage_path(root, base, paths[i]);
+        if path == null(*u8) {
+            return 1i32;
+        }
+        var source: *CrustSource = host_input(root, path, 100u64 + i as u64);
+        if source == null(*CrustSource) {
+            return 1i32;
+        }
+        providers[i] = *source;
+        i = i + 1usize;
+    }
+    if argc < 0i32 || argc > 2147483638i32 {
+        return 1i32;
+    }
+    var args: **u8 = crust_try_alloc(
+        root -> context,
+        (argc as usize + 7usize) * sizeof(*u8),
+        alignof(*u8)
+    ) as **u8;
+    if args == null(**u8) {
+        return 1i32;
+    }
+    var platform: *u8 = stage_provider(root, "", ".s");
+    if platform == null(*u8) {
+        return 1i32;
+    }
+    args[0usize] = "--ldflag";
+    args[1usize] = stage_path(root, base, platform);
+    args[2usize] = "--ldflag";
+    args[3usize] = "-latomic";
+    args[4usize] = "--ldflag";
+    args[5usize] = "-pthread";
+    if cache_strcmp(host_platform_name(), "windows") == 0i32 {
+        args[5usize] = "-lsynchronization";
+    }
+    args[6usize] = stage_path(root, base, "../result.crs");
+    if args[1usize] == null(*u8) || args[6usize] == null(*u8) {
+        return 1i32;
+    }
+    i = 0usize;
+    while i < argc as usize {
+        args[i + 7usize] = argv[i];
+        i = i + 1usize;
+    }
+    var context: CrustContext = uninit;
+    crust_context_init(&context, null(*CrustAllocator));
+    var request: CrustBuild = make CrustBuild {
+        context: &context,
+        source: null(*CrustSource),
+        target_begin: 0usize,
+        argc: argc + 7i32,
+        argv: args
+    };
+    var rc: i32 = conditional_trusted_program(
+        &request,
+        &providers[0usize],
+        9usize,
+        ul_read_layout,
+        emit
+    );
+    if context.error_count != 0usize {
+        crust_run_diagnostic(&context);
+    }
+    crust_context_destroy(&context);
+    return rc;
+}

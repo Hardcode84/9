@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record Series {
+    event: Event;
+    remaining: usize;
+    fan_in: bool;
+}
+fn series_step(state: mut Series, ctx: read Context) -> Step {
+    if state.remaining == 0usize {
+        return done();
+    }
+    state.remaining = state.remaining - 1usize;
+    if !state.fan_in {
+        return yield_task();
+    }
+    var deps: Dependencies = deps_new();
+    var i: usize = 0usize;
+    while i < 8usize {
+        if deps_add(mut deps, event_clone(read state.event)) != TASK_OK {
+            trap;
+        }
+        i = i + 1usize;
+    }
+    return await_tasks(move deps);
+}
+fn series_start(scope: read Scope, fan_in: bool) -> Task!(Series) {
+    var ctx: Context = scope_context(read scope);
+    let value(pair) = external_begin(read ctx) else error(code) {
+        trap;
+    }
+    var event: Event = external_event(read pair);
+    complete(external_completion(move pair), TASK_OK);
+    var series: Series = make Series {
+        event: move event,
+        remaining: 100000usize,
+        fan_in: fan_in
+    };
+    let value(task) = spawn!(Series)(read ctx, move series, series_step, deps_new()) else error(e) {
+        trap;
+    }
+    return move task;
+}
+fn main(argc: i32, argv: **u8) -> i32 {
+    var width: u32 = 1u32;
+    if argc > 2i32 {
+        width = 4u32;
+    }
+    let value(pool) = pool_open(width) else error(code) {
+        trap;
+    }
+    var i: usize = 0usize;
+    while i < 10usize {
+        let value(scope) = scope_open(read pool) else error(code) {
+            trap;
+        }
+        var task: Task!(Series) = series_start(read scope, argc == 2i32 || argc == 4i32);
+        var finish: Event = scope_finish(mut scope);
+        if event_join(read finish) != TASK_OK {
+            trap;
+        }
+        var result: Series = task_take!(Series)(mut task);
+        if result.remaining != 0usize {
+            trap;
+        }
+        i = i + 1usize;
+    }
+    pool_shutdown(mut pool);
+    return 0i32;
+}

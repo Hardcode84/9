@@ -3,6 +3,7 @@
 var raw_begin: usize = stage -> sources.count;
 stage_include(stage, "sources.crs");
 stage_export(stage, "conditional_program");
+stage_export(stage, "conditional_trusted_program");
 stage_export(stage, "cf_extension");
 stage_export(stage, "conditional_publish");
 stage_export(stage, "conditional_import_program");

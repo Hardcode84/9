@@ -385,7 +385,10 @@ endif
 
 PARALLEL = $(or $(shell python3 tests/prepare.py --build $(BUILD) --sources parallel/package.crs),$(error Stage package query failed))
 
-.PHONY: test-tools check-parallel
+.PHONY: test-tools check-parallel check-tasks
+
+check-tasks: all
+	python3 tests/tasks.py --build $(BUILD)
 
 check-parallel: all test-tools
 	python3 tests/parallel.py --build $(BUILD) --cc '$(CC)' --cflags='$(CFLAGS)' --ldflags='$(LDFLAGS)'

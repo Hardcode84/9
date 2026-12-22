@@ -1,0 +1,327 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn open_pool(width: u32) -> Pool {
+    let value(pool) = pool_open(width) else error(code) {
+        trap;
+    }
+    return move pool;
+}
+fn open_scope(pool: read Pool) -> Scope {
+    let value(scope) = scope_open(read pool) else error(code) {
+        trap;
+    }
+    return move scope;
+}
+fn gate(scope: read Scope) -> ExternalPair {
+    var ctx: Context = scope_context(read scope);
+    let value(pair) = external_begin(read ctx) else error(code) {
+        trap;
+    }
+    return move pair;
+}
+fn one_dep(event: Event) -> Dependencies {
+    var d: Dependencies = deps_new();
+    if deps_add(mut d, move event) != TASK_OK {
+        trap;
+    }
+    return move d;
+}
+fn increment(state: mut usize, ctx: read Context) -> Step {
+    state = state + 1usize;
+    return done();
+}
+record Child {
+    gate_event: Event;
+}
+fn child_step(child: mut Child, ctx: read Context) -> Step {
+    let value(grandchild) = spawn!(usize)(
+        read ctx,
+        0usize,
+        increment,
+        one_dep(event_clone(read child.gate_event))
+    ) else error(e) {
+        trap;
+    }
+    return done();
+}
+record Parent {
+    gate_event: Event;
+    child: Task!(Child);
+    phase: usize;
+}
+fn parent_step(state: mut Parent, ctx: read Context) -> Step {
+    if state.phase == 0usize {
+        state.phase = 1usize;
+        return yield_task();
+    }
+    if state.phase == 1usize {
+        let value(child) = spawn!(Child)(
+            read ctx,
+            make Child {
+                gate_event: event_clone(read state.gate_event)
+            },
+            child_step,
+            deps_new()
+        ) else error(e) {
+            trap;
+        }
+        task_replace!(Child)(mut state.child, move child);
+        state.phase = 2usize;
+        return await_tasks(one_dep(task_event!(Child)(read state.child)));
+    }
+    var completed: Child = task_take!(Child)(mut state.child);
+    state.phase = 3usize;
+    return done();
+}
+fn launch_parent(scope: read Scope, start: Event, last: Event) -> Task!(Parent) {
+    var ctx: Context = scope_context(read scope);
+    var state: Parent = make Parent {
+        gate_event: move last,
+        child: task_empty!(Child)(),
+        phase: 0usize
+    };
+    let value(task) = spawn!(Parent)(read ctx, move state, parent_step, one_dep(move start)) else error(
+        e
+    ) {
+        trap;
+    }
+    return move task;
+}
+fn nested(pool: read Pool) -> unit {
+    var control: Scope = open_scope(read pool);
+    var start: ExternalPair = gate(read control);
+    var last: ExternalPair = gate(read control);
+    var scope: Scope = open_scope(read pool);
+    var handle: Task!(Parent) = launch_parent(
+        read scope,
+        external_event(read start),
+        external_event(read last)
+    );
+    let error(task) = try_take!(Parent)(move handle) else value(early) {
+        trap;
+    }
+    var parent: Event = task_event!(Parent)(read task);
+    var finish: Event = scope_finish(mut scope);
+    complete(external_completion(move start), TASK_OK);
+    if event_join(read parent) != TASK_OK || event_poll(read finish) != TASK_PENDING {
+        trap;
+    }
+    let value(result) = try_take!(Parent)(move task) else error(pending) {
+        trap;
+    }
+    if result.phase != 3usize {
+        trap;
+    }
+    complete(external_completion(move last), TASK_OK);
+    if event_join(read finish) != TASK_OK {
+        trap;
+    }
+    var end: Event = scope_finish(mut control);
+    if event_join(read end) != TASK_OK {
+        trap;
+    }
+}
+fn wait_for(scope: read Scope, deps: Dependencies) -> Task!(usize) {
+    var ctx: Context = scope_context(read scope);
+    let value(task) = spawn!(usize)(read ctx, 41usize, increment, move deps) else error(e) {
+        trap;
+    }
+    return move task;
+}
+fn repeated_inputs(a: read ExternalPair, b: read ExternalPair) -> Dependencies {
+    var d: Dependencies = deps_new();
+    var i: usize = 0usize;
+    while i < 12usize {
+        if deps_add(mut d, external_event(read a)) != TASK_OK {
+            trap;
+        }
+        if deps_add(mut d, external_event(read b)) != TASK_OK {
+            trap;
+        }
+        i = i + 1usize;
+    }
+    return move d;
+}
+fn fan_in(pool: read Pool, mode: usize) -> unit {
+    var producers: Scope = open_scope(read pool);
+    var a: ExternalPair = gate(read producers);
+    var b: ExternalPair = gate(read producers);
+    var consumers: Scope = open_scope(read pool);
+    var d: Dependencies = repeated_inputs(read a, read b);
+    var t: Task!(usize) = wait_for(read consumers, move d);
+    var finish: Event = scope_finish(mut consumers);
+    if mode == 0usize {
+        complete(external_completion(move a), TASK_OK);
+        if event_poll(read finish) != TASK_PENDING {
+            trap;
+        }
+        complete(external_completion(move b), TASK_OK);
+        if event_join(read finish) != TASK_OK || task_take!(usize)(mut t) != 42usize {
+            trap;
+        }
+    } else {
+        if mode == 1usize {
+            complete(external_completion(move a), 17usize);
+            if event_join(read finish) != 17usize {
+                trap;
+            }
+        } else {
+            complete(external_completion(move a), TASK_OK);
+            scope_cancel(read consumers);
+            if event_join(read finish) != TASK_CANCELLED {
+                trap;
+            }
+        }
+        if task_take!(usize)(mut t) != 41usize {
+            trap;
+        }
+        complete(external_completion(move b), TASK_OK);
+    }
+    var retired: Event = scope_finish(mut producers);
+    var code: usize = event_join(read retired);
+    if (mode == 1usize && code != 17usize) || (mode != 1usize && code != TASK_OK) {
+        trap;
+    }
+}
+fn fan_out(count: mut usize, ctx: read Context) -> Step {
+    var i: usize = 0usize;
+    while i < count {
+        let value(child) = spawn!(usize)(read ctx, i, increment, deps_new()) else error(e) {
+            trap;
+        }
+        i = i + 1usize;
+    }
+    return done();
+}
+fn overflow(pool: read Pool) -> unit {
+    var scope: Scope = open_scope(read pool);
+    {
+        var ctx: Context = scope_context(read scope);
+        let value(t) = spawn!(usize)(read ctx, 4097usize, fan_out, deps_new()) else error(e) {
+            trap;
+        }
+    }
+    var finish: Event = scope_finish(mut scope);
+    if event_join(read finish) != TASK_OK {
+        trap;
+    }
+}
+fn cancelled_external(pool: read Pool) -> unit {
+    var scope: Scope = open_scope(read pool);
+    var pair: ExternalPair = gate(read scope);
+    scope_cancel(read scope);
+    var finish: Event = scope_finish(mut scope);
+    if event_poll(read finish) != TASK_PENDING {
+        trap;
+    }
+    complete(external_completion(move pair), TASK_OK);
+    if event_join(read finish) != TASK_CANCELLED {
+        trap;
+    }
+}
+fn rejected(scope: read Scope, event: Event, code: usize) -> unit {
+    var ctx: Context = scope_context(read scope);
+    let error(e) = spawn!(usize)(read ctx, 42usize, increment, one_dep(move event)) else value(t) {
+        trap;
+    }
+    if e.error != code || e.state != 42usize {
+        trap;
+    }
+}
+fn reject_and_retain(pool: read Pool) -> unit {
+    var other: Pool = open_pool(1u32);
+    var source: Scope = open_scope(read pool);
+    var sink: Scope = open_scope(read other);
+    var t: Task!(usize) = wait_for(read source, deps_new());
+    rejected(read sink, task_event!(usize)(read t), TASK_FOREIGN_POOL);
+    var task: Task!(usize) = wait_for(read sink, deps_new());
+    var e: Event = task_event!(usize)(read task);
+    pool_shutdown(mut other);
+    drop other;
+    if event_poll(read e) != TASK_OK || task_take!(usize)(mut task) != 42usize {
+        trap;
+    }
+    rejected(read sink, event_clone(read e), TASK_CLOSED);
+    scope_cancel(read source);
+    var finish: Event = scope_finish(mut source);
+    event_join(read finish);
+}
+fn exercise(width: u32) -> unit {
+    var pool: Pool = open_pool(width);
+    nested(read pool);
+    chain(read pool, TASK_OK);
+    chain(read pool, 42usize);
+    inline_completion(read pool);
+    overflow(read pool);
+    cancelled_external(read pool);
+    reject_and_retain(read pool);
+    var i: usize = 0usize;
+    while i < 200usize {
+        fan_in(read pool, i % 3usize);
+        i = i + 1usize;
+    }
+    pool_shutdown(mut pool);
+}
+fn main(argc: i32, argv: **u8) -> i32 {
+    let error(e) = pool_open(0u32) else value(p) {
+        trap;
+    }
+    if e != TASK_CAPACITY || sizeof(Task!(Parent)) != sizeof(usize) {
+        trap;
+    }
+    exercise(1u32);
+    exercise(4u32);
+    return 0i32;
+}
+fn chain(pool: read Pool, code: usize) -> unit {
+    var scope: Scope = open_scope(read pool);
+    var pair: ExternalPair = gate(read scope);
+    var link: Event = external_event(read pair);
+    var i: usize = 0usize;
+    while i < 4096usize {
+        var task: Task!(usize) = wait_for(read scope, one_dep(move link));
+        link = task_event!(usize)(read task);
+        i = i + 1usize;
+    }
+    var finish: Event = scope_finish(mut scope);
+    drop scope;
+    complete(external_completion(move pair), code);
+    if event_join(read finish) != code || event_poll(read link) != code {
+        trap;
+    }
+}
+record Launch {
+    round: usize;
+}
+fn launch_step(state: mut Launch, ctx: read Context) -> Step {
+    if state.round == 1000usize {
+        return done();
+    }
+    state.round = state.round + 1usize;
+    let value(pair) = external_begin(read ctx) else error(code) {
+        return fail(code);
+    }
+    var event: Event = external_event(read pair);
+    complete(external_completion(move pair), TASK_OK);
+    return await_tasks(one_dep(move event));
+}
+fn inline_completion(pool: read Pool) -> unit {
+    var scope: Scope = open_scope(read pool);
+    {
+        var ctx: Context = scope_context(read scope);
+        let value(task) = spawn!(Launch)(
+            read ctx,
+            make Launch {
+                round: 0usize
+            },
+            launch_step,
+            deps_new()
+        ) else error(e) {
+            trap;
+        }
+    }
+    var finish: Event = scope_finish(mut scope);
+    if event_join(read finish) != TASK_OK {
+        trap;
+    }
+}

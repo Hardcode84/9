@@ -8,6 +8,9 @@ Run the commands below from the repository root. Build the tools once:
 make all
 ```
 
+The [task example](tasks/program.crs) spawns a child and resumes its parent
+on one worker. See the [task library guide](../lib/tasks/README.md).
+
 On Linux x86-64, the [script host](script/host.crs) compiles and runs a
 script in the same process. See the [build and run instructions](../docs/script-jit-design.md#build-and-run)
 for the Crust interface, host callbacks and interrupts.

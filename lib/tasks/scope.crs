@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn scope_open(pool: read Pool) -> Result!(Scope, usize) {
+    ts_host();
+    var p: *TsPool = pool.runtime;
+    if ts_read(&p -> closed) != 0usize {
+        return err!(Scope, usize)(TASK_CLOSED);
+    }
+    var s: *TsScope = ts_alloc(1usize, sizeof(TsScope)) as *TsScope;
+    if s == null(*TsScope) {
+        return err!(Scope, usize)(TASK_CAPACITY);
+    }
+    s -> finish = ts_slot(p, sizeof(TsEvent)) as *TsEvent;
+    if s -> finish == null(*TsEvent) {
+        ts_free(s as *u8);
+        return err!(Scope, usize)(TASK_CAPACITY);
+    }
+    ts_event_init(s -> finish, p);
+    s -> pool = p;
+    s -> refs = 2usize;
+    s -> outstanding = 1usize;
+    s -> outcome = TASK_OK;
+    ts_lock(&p -> lock);
+    s -> next = p -> scopes;
+    if s -> next != null(*TsScope) {
+        s -> next -> prev = s;
+    }
+    p -> scopes = s;
+    ts_unlock(&p -> lock);
+    return ok!(Scope, usize)(
+        make Scope {
+            state: s
+        }
+    );
+}
+fn ts_scope_release(s: *TsScope) -> unit {
+    if ts_last(&s -> refs) {
+        ts_event_release(s -> finish);
+        ts_free(s as *u8);
+    }
+}
+fn ts_detach(s: *TsScope) -> unit {
+    if s -> prev != null(*TsScope) {
+        s -> prev -> next = s -> next;
+    } else {
+        s -> pool -> scopes = s -> next;
+    }
+    if s -> next != null(*TsScope) {
+        s -> next -> prev = s -> prev;
+    }
+}
+fn ts_scope_publish(s: *TsScope) -> unit {
+    ts_publish(s -> finish, ts_read(&s -> outcome));
+    ts_notify(s -> finish);
+    ts_scope_release(s);
+}
+fn ts_retire(s: *TsScope, outcome: usize) -> unit {
+    if outcome != TASK_OK {
+        ts_cas(&s -> outcome, TASK_OK, outcome);
+    }
+    if ts_last(&s -> outstanding) {
+        ts_lock(&s -> pool -> lock);
+        ts_detach(s);
+        ts_unlock(&s -> pool -> lock);
+        ts_scope_publish(s);
+    }
+}
+fn ts_close_scope(s: *TsScope) -> unit {
+    if ts_change(&s -> closed, 1usize, TS_ACQ_REL) == 0usize {
+        ts_retire(s, TASK_OK);
+    }
+}
+fn scope_finish(scope: mut Scope) -> Event {
+    ts_close_scope(scope.state);
+    return ts_handle(scope.state -> finish);
+}
+fn scope_cancel(scope: read Scope) -> unit {
+    var s: *TsScope = scope.state;
+    if ts_change(&s -> cancel, 1usize, TS_ACQ_REL) == 0usize {
+        ts_cas(&s -> outcome, TASK_OK, TASK_CANCELLED);
+        var i: usize = 0usize;
+        while i < 8usize {
+            ts_cancel_shard(&s -> shards[i]);
+            i = i + 1usize;
+        }
+        ts_close_scope(s);
+    }
+}
+fn scope_drop(scope: mut Scope) -> unit {
+    if ts_read(&scope.state -> closed) == 0usize {
+        trap;
+    }
+    ts_scope_release(scope.state);
+}
+fn scope_context(scope: read Scope) -> Context from scope {
+    return make Context {
+        scope: read * scope.state,
+        root: true
+    };
+}
+fn context_drop(ctx: mut Context) -> unit {}
+fn cancelled(ctx: read Context) -> bool {
+    return ts_read(&ctx.scope.cancel) != 0usize;
+}
+fn ts_admit(s: *TsScope, root: bool) -> usize {
+    if ts_read(&s -> cancel) != 0usize {
+        return TASK_CANCELLED;
+    }
+    if root && ts_read(&s -> closed) != 0usize {
+        return TASK_CLOSED;
+    }
+    ts_retain(&s -> outstanding);
+    return TASK_OK;
+}

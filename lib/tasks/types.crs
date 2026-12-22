@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const TASK_PENDING: usize = 0usize;
+const TASK_OK: usize = 1usize;
+const TASK_CANCELLED: usize = 2usize;
+const TASK_CLOSED: usize = 3usize;
+const TASK_CAPACITY: usize = 4usize;
+const TASK_FOREIGN_POOL: usize = 5usize;
+const TASK_PLATFORM: usize = 6usize;
+
+record TsBlock {
+    next: *TsBlock;
+    home: *TsArena;
+}
+opaque;
+record TsSlot {
+    header: TsBlock;
+    node: TsNode;
+    payload: [usize; 13];
+}
+opaque;
+record TsPage {
+    next: *TsPage;
+    slots: [TsSlot; 128];
+}
+opaque;
+record TsArena {
+    pages: *TsPage;
+    local: *TsBlock;
+    remote: *TsBlock;
+    lock: usize;
+}
+opaque;
+record TsFifo {
+    head: *TsNode;
+    tail: *TsNode;
+    lock: usize;
+}
+opaque;
+record TsWorker {
+    pool: *TsPool;
+    thread: usize;
+    sleeping: usize;
+    idle_next: *TsWorker;
+    random: usize;
+    turns: usize;
+    arena: TsArena;
+    inbox: TsFifo;
+    yields: TsFifo;
+    top: usize;
+    gap: [usize; 7];
+    bottom: usize;
+    slots: [usize; 1024];
+}
+opaque;
+record TsPool {
+    refs: usize;
+    workers: *TsWorker;
+    width: usize;
+    host: TsArena;
+    scopes: *TsScope;
+    lock: usize;
+    closed: usize;
+    next: usize;
+    phase: usize;
+    idle: usize;
+    park_lock: usize;
+}
+opaque;
+record TsShard {
+    lock: usize;
+    parked: *TsNode;
+}
+opaque;
+record TsScope {
+    pool: *TsPool;
+    next: *TsScope;
+    prev: *TsScope;
+    finish: *TsEvent;
+    refs: usize;
+    outstanding: usize;
+    closed: usize;
+    cancel: usize;
+    outcome: usize;
+    shards: [TsShard; 8];
+}
+opaque;
+record TsEvent {
+    pool: *TsPool;
+    refs: usize;
+    status: usize;
+    lock: usize;
+    head: *TsEdge;
+}
+opaque;
+record TsEdge {
+    event: *TsEvent;
+    target: *TsNode;
+    next: *TsEdge;
+    prev: *TsEdge;
+    sibling: *TsEdge;
+    linked: bool;
+}
+opaque;
+record TsNode {
+    event: TsEvent;
+    scope: *TsScope;
+    next: *TsNode;
+    shard: *TsShard;
+    prev_wait: *TsNode;
+    next_wait: *TsNode;
+    edges: *TsEdge;
+    pending: usize;
+    fault: usize;
+    owners: usize;
+    execute: fn(*u8, read Context) -> Step;
+    release: fn(*u8) -> unit;
+    payload: *u8;
+}
+opaque;
+record TsExtra {
+    next: *TsExtra;
+    event: *TsEvent;
+}
+opaque;
+
+resource Pool {
+    runtime: *TsPool;
+}
+opaque drop pool_drop;
+resource Scope {
+    state: *TsScope;
+}
+opaque drop scope_drop;
+resource Context {
+    scope: read TsScope;
+    root: bool;
+}
+opaque drop context_drop;
+resource Event {
+    state: *TsEvent;
+}
+opaque send share drop event_drop;
+resource Completion {
+    node: *TsNode;
+}
+opaque send drop completion_drop;
+resource ExternalPair {
+    event: Event;
+    token: Completion;
+}
+opaque send drop external_pair_drop;
+resource Dependencies {
+    items: [*TsEvent; 8];
+    extra: *TsExtra;
+    count: usize;
+    fault: usize;
+}
+opaque send drop deps_drop;
+resource Step {
+    deps: Dependencies;
+    status: usize;
+}
+opaque send drop step_drop;
+record TsPayload!(S) {
+    callback: fn(mut S, read Context) -> Step;
+    taken: bool;
+    state: S;
+}
+opaque;
+resource Task!(S) {
+    node: *TsNode;
+}
+opaque send drop task_drop!(S);
+record Rejected!(S) {
+    error: usize;
+    state: S;
+}

@@ -1,0 +1,137 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Owned native tasks
+
+Use a pool when tasks can create more tasks or wait for external operations.
+For an array of independent jobs with borrowed input, see
+[native jobs](../../stages/parallel/README.md).
+
+## Build
+
+Run these commands from the repository root.
+
+```sh
+make all
+build/crust examples/tasks/main.crs
+build/tasks-example
+make check-tasks
+```
+
+The [example](../../examples/tasks/program.crs) uses one worker. The parent
+spawns a child, suspends, and checks the child's result. Exit status zero
+means that the result was 42.
+
+Use [the example root](../../examples/tasks/main.crs) to build other clients.
+
+```sh
+build/crust examples/tasks/main.crs -o build/task-suite tests/tasks/suite.crs
+build/task-suite
+```
+
+The root selects the conditional ownership stage and the union layout.
+[The package builder](build.crs) supplies the trusted scheduler sources,
+the checked [Result library](../result.crs), and native link arguments.
+Pass the scheduler directory relative to the application root. The root
+must keep all input sources live during compilation.
+
+The scheduler uses Crust, the system thread library, and `libatomic`.
+The x86-64 adapters supply a storage address for one process-lifetime
+thread key and the Linux futex call. The Linux target uses pthreads.
+The Windows target uses the UCRT, Windows TLS, and address waits.
+The example uses the standard Crust C backend.
+
+## Submit work
+
+1. Call `pool_open` with a positive worker count. Call `scope_open` for
+   each group. Both operations return a `Result` with a `usize` error.
+2. Get a `Context` with `scope_context(read scope)`. End its loan before
+   `scope_finish(mut scope)`.
+3. Call `spawn!(S)(read ctx, move state, callback, move deps)`. Use
+   `deps_new()` for an independent task. On rejection, `Rejected!(S)`
+   contains the original state and an error. Submission consumes the
+   dependencies in both cases.
+4. Save the `Task!(S)` for exclusive access to the result. Call
+   `task_event!(S)(read task)` to observe completion. Pass the event to
+   another task with `deps_add`. Check its return code. The list retains
+   an error until submission or drop.
+5. Call `scope_finish` to close root submission. Its event includes
+   descendants and external operations. A callback can still submit
+   children with its own `Context`. A child can start before `spawn` returns.
+   The parent can finish independently or await the child event.
+
+A [checked callback](../../docs/ownership-model.md#transfer-and-sharing-capabilities)
+has the type `fn(mut S, read Context) -> Step`. Move all necessary data into
+`S`. The checker requires closed ownership, transfer permission, and
+domain-free cleanup. A callback has exclusive access during each invocation.
+Its next invocation can run on a different worker. Keep callbacks and
+destructors bounded. Never block a worker on a device, task, or lock held
+by a suspended task.
+
+| Step | Effect |
+| --- | --- |
+| `done()` | Publish success. |
+| `fail(code)` | Publish an error or cancellation. |
+| `yield_task()` | Return the worker and queue another invocation. |
+| `await_tasks(move deps)` | Resume when all inputs succeed. An empty list yields. |
+
+Save the next phase in the state before a yield or wait. Use `task_empty`
+and `task_replace` to store a child handle in a state field. The first
+observed input failure ends the wait and skips the next invocation.
+Concurrent failures can arrive in any order.
+
+**Keep dependencies acyclic.** Never wait for the finish event of your own
+scope. Submission examines only the supplied inputs. It costs `O(1 + k)`
+for `k` dependencies, excluding allocation and contention. A cycle can
+stall until cancellation. Events can cross scopes in one pool. Use an
+external completion to connect pools.
+
+## Observe results
+
+`event_clone` makes another observer. `event_poll` returns `TASK_PENDING`
+or a terminal code. `event_join` blocks a host thread until a terminal
+code is available. Worker calls to join, open a pool, or shut down a pool
+trap, including calls across pools.
+
+`TASK_OK` means success. `TASK_CANCELLED` indicates cancellation. The
+[status constants](types.crs) also identify closed admission, allocation
+failure, pool mismatch, and thread startup failure. Use codes from 16
+through `0xfffffffe` for application errors.
+
+After any terminal outcome, `try_take!(S)(move task)` returns the state.
+On a pending or empty handle it returns the handle in the error case.
+`task_take!(S)(mut task)` requires a terminal task and empties the handle.
+A failed task can have partial results. Check the event before using them.
+Dropping a handle releases its result claim. Accepted work continues.
+The last owner destroys untaken state. An event can retain slab storage
+after state destruction.
+
+## External work and shutdown
+
+Call `external_begin(read ctx)` before dispatch. On success, use
+`external_event(read pair)` to obtain the event. Move the pair into
+`external_completion` to get the unique token. Give the token and all
+required buffers to the provider. The provider can finish inline or on
+another thread.
+
+Call `complete(move token, status)` once, after the last buffer access.
+On dispatch failure, recover the token and buffers, then complete with
+an error. Dropping an unresolved token traps. Completion publishes the
+status and queues the notifications. A worker delivers them and retires
+the operation. The provider executes no task callbacks.
+
+`scope_cancel(read scope)` closes admission and releases suspended tasks
+from their waits. Running callbacks can poll `cancelled(read ctx)`.
+A cancellation request leaves accepted external operations live. Wait
+for the provider to confirm retirement before reusing its buffers.
+
+Finish or cancel each scope before drop. A dropped closed scope can still
+have live work. Keep external services active until retirement. If the
+host services device events, poll the finish event while pumping the
+device queue. Call `pool_shutdown(mut pool)` before pool drop. It closes
+roots, drains accepted work, and joins workers. Terminal handles remain
+valid after shutdown.
+
+See the [tests](../../tests/tasks/suite.crs) for nested submission,
+external completion, and cancellation. See the [benchmark](../../benchmarks/tasks/README.md)
+for scheduling measurements. On Linux, run the race checks with a
+ThreadSanitizer linker, for example `python3 tests/tasks.py --thread-sanitizer clang-20`.

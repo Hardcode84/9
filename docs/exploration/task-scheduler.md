@@ -3,6 +3,7 @@
 # An owned task library for Crust
 
 2026-12-22. Design proposal. The signatures below describe a proposed library.
+See the [task library guide](../../lib/tasks/README.md) for the implemented interface.
 
 Build `lib/tasks` as an optional native package. Give each pool exactly `N > 0`
 persistent workers. A task owns data and a step function. Each invocation runs

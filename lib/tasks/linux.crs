@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn ts_create(id: *usize, attr: *u8, entry: fn(*u8) -> *u8, data: *u8) -> i32 = "pthread_create";
+extern fn ts_join(id: usize, result: **u8) -> i32 = "pthread_join";
+extern fn ts_key_open(key: *u32, destroy: fn(*u8) -> unit) -> i32 = "pthread_key_create";
+extern fn ts_key_delete(key: u32) -> i32 = "pthread_key_delete";
+extern fn ts_get(key: u32) -> *TsWorker = "pthread_getspecific";
+extern fn ts_set(key: u32, worker: *TsWorker) -> i32 = "pthread_setspecific";
+extern fn ts_futex(word: *usize, op: i32, value: u32) -> isize = "ts_futex";
+fn ts_start(w: *TsWorker) -> bool {
+    return ts_create(&w -> thread, null(*u8), ts_entry, w as *u8) == 0i32;
+}
+fn ts_stop(w: *TsWorker) -> unit {
+    if ts_join(w -> thread, null(**u8)) != 0i32 {
+        trap;
+    }
+}
+fn ts_key_init(addr: *usize) -> unit {
+    var key: u32 = 0u32;
+    if ts_key_open(&key, null(fn(*u8) -> unit)) != 0i32 {
+        trap;
+    }
+    if !ts_cas(addr, 0usize, key as usize + 1usize) {
+        if ts_key_delete(key) != 0i32 {
+            trap;
+        }
+    }
+}
+fn ts_worker_set(w: *TsWorker) -> unit {
+    if ts_set(ts_key(), w) != 0i32 {
+        trap;
+    }
+}
+fn ts_sleep(word: *usize, expected: usize) -> unit {
+    var result: isize = ts_futex(word, 128i32, expected as u32);
+    if result != 0isize && result != -11isize && result != -4isize {
+        trap;
+    }
+}
+fn ts_wake(word: *usize, all: bool) -> unit {
+    var count: u32 = 1u32;
+    if all {
+        count = 2147483647u32;
+    }
+    if ts_futex(word, 129i32, count) < 0isize {
+        trap;
+    }
+}

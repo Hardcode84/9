@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// The parent keeps its worker until it returns. At most 512 children
+// can be ready, which keeps the entire batch in the owner's deque.
+fn compute_child(seed: mut usize, ctx: read Context) -> Step {
+    var i: usize = 0usize;
+    while i < 2048usize {
+        seed = (seed ^ (seed >> 13usize)) * 1099511628211usize;
+        i = i + 1usize;
+    }
+    return done();
+}
+fn issue_batch(observed: mut bool, ctx: read Context) -> Step {
+    let value(first) = spawn!(usize)(read ctx, 1usize, compute_child, deps_new()) else error(e) {
+        return fail(e.error);
+    }
+    var event: Event = task_event!(usize)(read first);
+    var i: usize = 1usize;
+    while i < 512usize {
+        let value(task) = spawn!(usize)(read ctx, i, compute_child, deps_new()) else error(e) {
+            return fail(e.error);
+        }
+        i = i + 1usize;
+    }
+    observed = event_poll(read event) == TASK_OK;
+    return done();
+}
+fn run_batch(pool: read Pool) -> bool {
+    let value(scope) = scope_open(read pool) else error(code) {
+        trap;
+    }
+    var task: Task!(bool) = task_empty!(bool)();
+    {
+        var ctx: Context = scope_context(read scope);
+        let value(parent) = spawn!(bool)(read ctx, false, issue_batch, deps_new()) else error(e) {
+            trap;
+        }
+        task_replace!(bool)(mut task, move parent);
+    }
+    var finish: Event = scope_finish(mut scope);
+    if event_join(read finish) != TASK_OK {
+        trap;
+    }
+    return task_take!(bool)(mut task);
+}
+fn main(argc: i32, argv: **u8) -> i32 {
+    var width: u32 = 1u32;
+    if argc > 1i32 {
+        width = 4u32;
+    }
+    let value(pool) = pool_open(width) else error(code) {
+        trap;
+    }
+    var i: usize = 0usize;
+    var observed: bool = false;
+    while i < 32usize {
+        if run_batch(read pool) {
+            observed = true;
+        }
+        i = i + 1usize;
+    }
+    pool_shutdown(mut pool);
+    return (observed != (width > 1u32)) as i32;
+}

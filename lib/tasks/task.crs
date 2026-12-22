@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn ts_callback!(S)(data: *u8, ctx: read Context) -> Step {
+    var payload: *TsPayload!(S) = data as *TsPayload!(S);
+    return payload -> callback(mut payload -> state, read ctx);
+}
+fn ts_release!(S)(data: *u8) -> unit {
+    var payload: *TsPayload!(S) = data as *TsPayload!(S);
+    if !payload -> taken {
+        drop payload -> state;
+    }
+    if sizeof(TsPayload!(S)) > sizeof(TsSlot) - sizeof(TsBlock) - sizeof(TsNode) {
+        ts_free(data);
+    }
+}
+fn ts_owner_release(n: *TsNode) -> unit {
+    if ts_last(&n -> owners) {
+        n -> release(n -> payload);
+        ts_event_release(&n -> event);
+    }
+}
+fn task_drop!(S)(task: mut Task!(S)) -> unit {
+    if task.node != null(*TsNode) {
+        ts_owner_release(task.node);
+    }
+}
+fn task_event!(S)(task: read Task!(S)) -> Event {
+    if task.node == null(*TsNode) {
+        trap;
+    }
+    return ts_handle(&task.node -> event);
+}
+fn task_empty!(S)() -> Task!(S) {
+    return make Task!(S) {
+        node: null(*TsNode)
+    };
+}
+fn task_replace!(S)(task: mut Task!(S), value: Task!(S)) -> unit {
+    var p: *Task!(S) = &task;
+    var old: Task!(S) = move * p;
+    *p = move value;
+}
+fn task_take!(S)(task: mut Task!(S)) -> S {
+    if task.node == null(*TsNode) || ts_status(&task.node -> event) == TASK_PENDING {
+        trap;
+    }
+    var n: *TsNode = task.node;
+    task.node = null(*TsNode);
+    var payload: *TsPayload!(S) = n -> payload as *TsPayload!(S);
+    payload -> taken = true;
+    var state: S = move payload -> state;
+    ts_owner_release(n);
+    return move state;
+}
+fn try_take!(S)(task: Task!(S)) -> Result!(S, Task!(S)) {
+    if task.node == null(*TsNode) || ts_status(&task.node -> event) == TASK_PENDING {
+        return err!(S, Task!(S))(move task);
+    }
+    return ok!(S, Task!(S))(task_take!(S)(mut task));
+}
+fn ts_new_node(
+    ctx: read Context,
+    prerequisites: read Dependencies,
+    bytes: usize,
+    fault: *usize
+) -> *TsNode {
+    var p: *TsPool = ctx.scope.pool;
+    *fault = ts_dep_error(read prerequisites, p);
+    if *fault != TASK_OK {
+        return null(*TsNode);
+    }
+    * fault = TASK_CAPACITY;
+    var n: *TsNode = ts_slot(p, sizeof(TsNode)) as *TsNode;
+    if n == null(*TsNode) {
+        return n;
+    }
+    n -> scope = &ctx.scope;
+    n -> shard = &ctx.scope.shards[((n as usize) >> 8usize) & 7usize];
+    if bytes > sizeof(TsSlot) - sizeof(TsBlock) - sizeof(TsNode) {
+        n -> payload = ts_alloc(1usize, bytes);
+        if n -> payload == null(*u8) {
+            ts_recycle(n as *u8);
+            return null(*TsNode);
+        }
+    } else {
+        n -> payload = (n + 1isize) as *u8;
+    }
+    var status: usize = ts_prepare_wait(n, read prerequisites);
+    if status == TASK_OK {
+        *fault = ts_admit(&ctx.scope, ctx.root);
+    }
+    if *fault != TASK_OK {
+        ts_clear_edges(n);
+        if bytes > sizeof(TsSlot) - sizeof(TsBlock) - sizeof(TsNode) {
+            ts_free(n -> payload);
+        }
+        ts_recycle(n as *u8);
+        return null(*TsNode);
+    }
+    ts_event_init(&n -> event, p);
+    n -> owners = 2usize;
+    return n;
+}
+fn spawn!(S)(
+    ctx: read Context,
+    state: S,
+    callback: fn(mut S, read Context) -> Step,
+    prerequisites: Dependencies
+) -> Result!(Task!(S), Rejected!(S)) transfers(state) {
+    var fault: usize = 0usize;
+    var n: *TsNode = ts_new_node(
+        read ctx,
+        read prerequisites,
+        sizeof(TsPayload!(S)),
+        &fault
+    );
+    if n == null(*TsNode) {
+        return err!(Task!(S), Rejected!(S))(
+            make Rejected!(S) {
+                error: fault,
+                state: move state
+            }
+        );
+    }
+    var payload: *TsPayload!(S) = n -> payload as *TsPayload!(S);
+    *payload = make TsPayload!(S) {
+        callback: callback,
+        taken: false,
+        state: move state
+    };
+    n -> execute = ts_callback!(S);
+    n -> release = ts_release!(S);
+    var task: Task!(S) = make Task!(S) {
+        node: n
+    };
+    ts_register(n);
+    return ok!(Task!(S), Rejected!(S))(move task);
+}
+fn ts_finish(n: *TsNode, status: usize) -> unit {
+    var scope: *TsScope = n -> scope;
+    ts_publish(&n -> event, status);
+    ts_notify(&n -> event);
+    ts_owner_release(n);
+    ts_retire(scope, status);
+}
+fn ts_run(n: *TsNode, w: *TsWorker) -> unit {
+    if n -> execute == null(fn(*u8, read Context) -> Step) {
+        var s: *TsScope = n -> scope;
+        var result: usize = ts_status(&n -> event);
+        ts_notify(&n -> event);
+        ts_event_release(&n -> event);
+        ts_retire(s, result);
+        return;
+    }
+    ts_clear_edges(n);
+    var ctx: Context = make Context {
+        scope: read * n -> scope,
+        root: false
+    };
+    if n -> fault != 0usize {
+        ts_finish(n, n -> fault);
+        return;
+    }
+    if cancelled(read ctx) {
+        ts_finish(n, TASK_CANCELLED);
+        return;
+    }
+    var next_step: Step = n -> execute(n -> payload, read ctx);
+    if next_step.status != TASK_PENDING {
+        ts_finish(n, next_step.status);
+        return;
+    }
+    if next_step.deps.count == 0usize && next_step.deps.fault == 0usize {
+        ts_fifo_push(&w -> yields, n);
+        return;
+    }
+    var status: usize = ts_dep_error(read next_step.deps, w -> pool);
+    if status == TASK_OK {
+        status = ts_prepare_wait(n, read next_step.deps);
+    }
+    if status != TASK_OK {
+        n -> fault = status;
+    }
+    if n -> edges == null(*TsEdge) {
+        ts_fifo_push(&w -> yields, n);
+    } else {
+        ts_register(n);
+    }
+}

@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn fail_allocation(n: usize) -> unit foreign(scalar) = "fail_allocation";
+extern fn write_char(c: i32) -> i32 foreign(scalar) = "putchar";
+resource Large {
+    a: u64;
+    b: u64;
+    c: u64;
+    d: u64;
+    e: u64;
+    f: u64;
+    g: u64;
+    h: u64;
+    i: u64;
+    j: u64;
+    k: u64;
+    l: u64;
+    m: u64;
+}
+drop large_drop;
+fn large_drop(v: mut Large) -> unit {
+    write_char(v.a as i32);
+}
+fn large_step(v: mut Large, ctx: read Context) -> Step {
+    v.a = 66u64;
+    return done();
+}
+fn make_large() -> Large {
+    return make Large {
+        a: 65u64,
+        b: 0u64,
+        c: 0u64,
+        d: 0u64,
+        e: 0u64,
+        f: 0u64,
+        g: 0u64,
+        h: 0u64,
+        i: 0u64,
+        j: 0u64,
+        k: 0u64,
+        l: 0u64,
+        m: 0u64
+    };
+}
+fn check_scope(pool: read Pool) -> unit {
+    fail_allocation(2usize);
+    let error(code) = scope_open(read pool) else value(s) {
+        trap;
+    }
+    if code != TASK_CAPACITY {
+        trap;
+    }
+    let value(scope) = scope_open(read pool) else error(e) {
+        trap;
+    }
+    {
+        var ctx: Context = scope_context(read scope);
+        fail_allocation(1usize);
+        let error(r) = spawn!(Large)(read ctx, make_large(), large_step, deps_new()) else value(t) {
+            trap;
+        }
+        if r.error != TASK_CAPACITY || r.state.a != 65u64 {
+            trap;
+        }
+        drop r;
+        let value(handle) = spawn!(Large)(read ctx, make_large(), large_step, deps_new()) else error(
+            e
+        ) {
+            trap;
+        }
+    }
+    var finish: Event = scope_finish(mut scope);
+    if event_join(read finish) != TASK_OK {
+        trap;
+    }
+}
+fn main(argc: i32, argv: **u8) -> i32 {
+    fail_allocation(2usize);
+    let error(alloc) = pool_open(2u32) else value(unexpected) {
+        trap;
+    }
+    if alloc != TASK_CAPACITY {
+        trap;
+    }
+    let error(start) = pool_open(2u32) else value(unexpected) {
+        trap;
+    }
+    if start != TASK_PLATFORM {
+        trap;
+    }
+    let value(pool) = pool_open(1u32) else error(e) {
+        trap;
+    }
+    check_scope(read pool);
+    pool_shutdown(mut pool);
+    return 0i32;
+}

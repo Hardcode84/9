@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const TS_STARTING: usize = 0usize;
+const TS_RUNNING: usize = 1usize;
+const TS_STOPPED: usize = 2usize;
+
+fn ts_stop_pool(p: *TsPool, started: usize) -> unit {
+    ts_lock(&p -> park_lock);
+    var old: usize = ts_change(&p -> phase, TS_STOPPED, TS_SEQ_CST);
+    if old == TS_STARTING {
+        ts_wake(&p -> phase, true);
+    }
+    ts_unlock(&p -> park_lock);
+    while ts_read(&p -> idle) != 0usize {
+        ts_signal(p);
+    }
+    var i: usize = 0usize;
+    while i < started {
+        ts_stop(&p -> workers[i]);
+        i = i + 1usize;
+    }
+}
+fn pool_open(workers: u32) -> Result!(Pool, usize) {
+    ts_host();
+    if workers == 0u32 {
+        return err!(Pool, usize)(TASK_CAPACITY);
+    }
+    var p: *TsPool = ts_alloc(1usize, sizeof(TsPool)) as *TsPool;
+    if p == null(*TsPool) {
+        return err!(Pool, usize)(TASK_CAPACITY);
+    }
+    p -> workers = ts_alloc(workers as usize, sizeof(TsWorker)) as *TsWorker;
+    if p -> workers == null(*TsWorker) {
+        ts_free(p as *u8);
+        return err!(Pool, usize)(TASK_CAPACITY);
+    }
+    p -> refs = 1usize;
+    p -> width = workers as usize;
+    var i: usize = 0usize;
+    while i < p -> width {
+        var w: *TsWorker = &p -> workers[i];
+        w -> pool = p;
+        w -> random = i + 1usize;
+        if !ts_start(w) {
+            ts_stop_pool(p, i);
+            p -> width = i;
+            ts_pool_release(p);
+            return err!(Pool, usize)(TASK_PLATFORM);
+        }
+        i = i + 1usize;
+    }
+    ts_store(&p -> phase, TS_RUNNING, TS_RELEASE);
+    ts_wake(&p -> phase, true);
+    return ok!(Pool, usize)(
+        make Pool {
+            runtime: p
+        }
+    );
+}
+fn pool_shutdown(pool: mut Pool) -> unit {
+    ts_host();
+    var p: *TsPool = pool.runtime;
+    if ts_change(&p -> closed, 1usize, TS_ACQ_REL) != 0usize {
+        return;
+    }
+    ts_lock(&p -> lock);
+    var s: *TsScope = p -> scopes;
+    var ready: *TsScope = null(*TsScope);
+    while s != null(*TsScope) {
+        var next: *TsScope = s -> next;
+        if ts_change(&s -> closed, 1usize, TS_ACQ_REL) == 0usize && ts_last(&s -> outstanding) {
+            ts_detach(s);
+            s -> next = ready;
+            ready = s;
+        }
+        s = next;
+    }
+    ts_unlock(&p -> lock);
+    while ready != null(*TsScope) {
+        var next: *TsScope = ready -> next;
+        ts_scope_publish(ready);
+        ready = next;
+    }
+    ts_lock(&p -> lock);
+    while p -> scopes != null(*TsScope) {
+        var finish: Event = ts_handle(p -> scopes -> finish);
+        ts_unlock(&p -> lock);
+        event_join(read finish);
+        ts_lock(&p -> lock);
+    }
+    ts_unlock(&p -> lock);
+    ts_stop_pool(p, p -> width);
+}
+fn pool_drop(pool: mut Pool) -> unit {
+    if ts_read(&pool.runtime -> phase) != TS_STOPPED {
+        trap;
+    }
+    ts_pool_release(pool.runtime);
+}

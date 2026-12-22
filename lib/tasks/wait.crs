@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn ts_unlink(edge: *TsEdge) -> unit {
+    if edge -> prev == null(*TsEdge) {
+        edge -> event -> head = edge -> next;
+    } else {
+        edge -> prev -> next = edge -> next;
+    }
+    if edge -> next != null(*TsEdge) {
+        edge -> next -> prev = edge -> prev;
+    }
+    edge -> linked = false;
+}
+fn ts_remove_wait(n: *TsNode) -> unit {
+    if n -> prev_wait == null(*TsNode) {
+        n -> shard -> parked = n -> next_wait;
+    } else {
+        n -> prev_wait -> next_wait = n -> next_wait;
+    }
+    if n -> next_wait != null(*TsNode) {
+        n -> next_wait -> prev_wait = n -> prev_wait;
+    }
+}
+fn ts_abort_wait(n: *TsNode, fault: usize) -> unit {
+    if n -> fault != 0usize {
+        return;
+    }
+    n -> fault = fault;
+    var edge: *TsEdge = n -> edges;
+    while edge != null(*TsEdge) {
+        ts_lock(&edge -> event -> lock);
+        if edge -> linked {
+            ts_unlink(edge);
+            n -> pending = n -> pending - 1usize;
+        }
+        ts_unlock(&edge -> event -> lock);
+        edge = edge -> sibling;
+    }
+}
+fn ts_cancel_shard(shard: *TsShard) -> unit {
+    ts_lock(&shard -> lock);
+    var n: *TsNode = shard -> parked;
+    while n != null(*TsNode) {
+        var next: *TsNode = n -> next_wait;
+        ts_abort_wait(n, TASK_CANCELLED);
+        if n -> pending == 0usize {
+            ts_remove_wait(n);
+            ts_enqueue(n);
+        }
+        n = next;
+    }
+    ts_unlock(&shard -> lock);
+}
+fn ts_notify(e: *TsEvent) -> unit {
+    var status: usize = ts_status(e);
+    ts_lock(&e -> lock);
+    while e -> head != null(*TsEdge) {
+        var edge: *TsEdge = e -> head;
+        var n: *TsNode = edge -> target;
+        var shard: *TsShard = n -> shard;
+        ts_unlink(edge);
+        ts_unlock(&e -> lock);
+        // The detached link keeps its pending count until delivery.
+        ts_lock(&shard -> lock);
+        n -> pending = n -> pending - 1usize;
+        if status != TASK_OK {
+            ts_abort_wait(n, status);
+        }
+        var ready: bool = n -> pending == 0usize;
+        if ready {
+            ts_remove_wait(n);
+        }
+        ts_unlock(&shard -> lock);
+        if ready {
+            ts_enqueue(n);
+        }
+        ts_lock(&e -> lock);
+    }
+    ts_unlock(&e -> lock);
+}
+fn ts_clear_edges(n: *TsNode) -> unit {
+    while n -> edges != null(*TsEdge) {
+        var edge: *TsEdge = n -> edges;
+        n -> edges = edge -> sibling;
+        ts_event_release(edge -> event);
+        ts_recycle(edge as *u8);
+    }
+}
+fn ts_input(n: *TsNode, e: *TsEvent) -> usize {
+    var status: usize = ts_status(e);
+    if status != TASK_PENDING {
+        if status != TASK_OK {
+            n -> fault = status;
+        }
+        return TASK_OK;
+    }
+    var edge: *TsEdge = ts_slot(e -> pool, sizeof(TsEdge)) as *TsEdge;
+    if edge == null(*TsEdge) {
+        return TASK_CAPACITY;
+    }
+    ts_retain(&e -> refs);
+    edge -> event = e;
+    edge -> target = n;
+    edge -> sibling = n -> edges;
+    n -> edges = edge;
+    return TASK_OK;
+}
+fn ts_prepare_wait(n: *TsNode, d: read Dependencies) -> usize {
+    var status: usize = TASK_OK;
+    var i: usize = 0usize;
+    while i < d.count && i < 8usize && status == TASK_OK && n -> fault == 0usize {
+        status = ts_input(n, d.items[i]);
+        i = i + 1usize;
+    }
+    var extra: *TsExtra = d.extra;
+    while extra != null(*TsExtra) && status == TASK_OK && n -> fault == 0usize {
+        status = ts_input(n, extra -> event);
+        extra = extra -> next;
+    }
+    return status;
+}
+fn ts_link(n: *TsNode, edge: *TsEdge) -> usize {
+    var e: *TsEvent = edge -> event;
+    ts_lock(&e -> lock);
+    var status: usize = ts_status(e);
+    if status == TASK_PENDING {
+        edge -> next = e -> head;
+        if edge -> next != null(*TsEdge) {
+            edge -> next -> prev = edge;
+        }
+        e -> head = edge;
+        edge -> linked = true;
+        n -> pending = n -> pending + 1usize;
+        status = TASK_OK;
+    }
+    ts_unlock(&e -> lock);
+    return status;
+}
+fn ts_register(n: *TsNode) -> unit {
+    if n -> fault != 0usize || n -> edges == null(*TsEdge) {
+        ts_enqueue(n);
+        return;
+    }
+    var shard: *TsShard = n -> shard;
+    ts_lock(&shard -> lock);
+    var status: usize = TASK_OK;
+    if ts_read(&n -> scope -> cancel) != 0usize {
+        status = TASK_CANCELLED;
+    }
+    var edge: *TsEdge = n -> edges;
+    while edge != null(*TsEdge) && status == TASK_OK {
+        status = ts_link(n, edge);
+        edge = edge -> sibling;
+    }
+    if status != TASK_OK {
+        ts_abort_wait(n, status);
+    }
+    var ready: bool = n -> pending == 0usize;
+    if !ready {
+        n -> prev_wait = null(*TsNode);
+        n -> next_wait = shard -> parked;
+        if n -> next_wait != null(*TsNode) {
+            n -> next_wait -> prev_wait = n;
+        }
+        shard -> parked = n;
+    }
+    ts_unlock(&shard -> lock);
+    if ready {
+        ts_enqueue(n);
+    }
+}

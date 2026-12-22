@@ -61,7 +61,7 @@ jobs:
             targets: >-
               check-resources check-resource-alloc check-ownership check-ownership-alloc
               check-ownership-ergonomics check-ownership-imports check-overload
-              check-overload-alloc check-union check-union-alloc check-ownership-generics
+              check-overload-alloc check-union check-union-alloc check-ownership-generics check-tasks
           - name: tooling
             amalgamation: '1'
             targets: check-format check-highlight check-vscode check-ccn

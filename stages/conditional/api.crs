@@ -9,3 +9,12 @@ extern fn conditional_program(
     read_layout: fn(*CrustReader) -> *RsRecordLayout,
     emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
 ) -> i32 = "conditional_program";
+
+// The root selects trusted providers. Check all other sources as clients.
+extern fn conditional_trusted_program(
+    request: *CrustBuild,
+    trusted: *CrustSource,
+    count: usize,
+    read_layout: fn(*CrustReader) -> *RsRecordLayout,
+    emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
+) -> i32 = "conditional_trusted_program";

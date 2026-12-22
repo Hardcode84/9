@@ -257,8 +257,24 @@ fn conditional_program(
     read_layout: fn(*CrustReader) -> *RsRecordLayout,
     emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
 ) -> i32 {
+    return conditional_trusted_program(
+        request,
+        null(*CrustSource),
+        0usize,
+        read_layout,
+        emit
+    );
+}
+
+fn conditional_trusted_program(
+    request: *CrustBuild,
+    trusted: *CrustSource,
+    count: usize,
+    read_layout: fn(*CrustReader) -> *RsRecordLayout,
+    emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
+) -> i32 {
     var stage: CfStage = uninit;
     var extension: OgExtension = uninit;
     cf_extension(&stage, &extension, read_layout);
-    return og_driver(request, null(*CrustSource), 0usize, emit, &extension);
+    return og_driver(request, trusted, count, emit, &extension);
 }

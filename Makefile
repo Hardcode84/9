@@ -440,7 +440,7 @@ endif
 ifeq ($(PROFILE),linux_x64)
 LEAN ?= lean
 SCRIPT_LIBS = $(BUILD)/libcrust_script.a $(BUILD)/libcrust0.a
-SCRIPT_TESTS = $(addprefix $(BUILD)/script-test-,integration interleave adversarial failure values boundary)
+SCRIPT_TESTS = $(addprefix $(BUILD)/script-test-,integration interleave adversarial failure values boundary fenv)
 
 $(BUILD)/script-stage.o: $(BUILD)/crust FORCE
 	$(BUILD)/crust stages/build/emit.crs $(abspath stages/script/package.crs) $(abspath $(BUILD)/script-stage.c) $(abspath $(BUILD)/script-stage.symbols)
@@ -459,6 +459,7 @@ $(BUILD)/script-test-%: tests/script/%.c stages/script/script.h $(SCRIPT_LIBS)
 	$(CC) $(CPPFLAGS) -Istages/script $(CFLAGS) $(STRICT) $(filter-out %.h,$^) $(LDFLAGS) -lm -pthread -o $@
 
 $(BUILD)/script-test-failure: private override LDFLAGS += -Wl,--wrap=malloc,--wrap=free,--wrap=calloc,--wrap=mmap,--wrap=mprotect,--wrap=munmap
+$(BUILD)/script-test-fenv: private override LDFLAGS += -Wl,--wrap=fegetenv,--wrap=fesetenv
 
 $(BUILD)/script-integrate.o: tests/script/integrate.crs $(BUILD)/crust-c
 	$(BUILD)/crust-c --object --library --export integrate --cflag=-O2 -o $@ $<

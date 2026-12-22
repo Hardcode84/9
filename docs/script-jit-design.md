@@ -321,11 +321,30 @@ the host poll function.
 
 Use `crust_script_set_poll` on a ready or suspended instance to install
 a function of type `fn(*u8) -> bool`. Pass a null function to remove it.
-Keep the user pointer valid until replacement or destruction. The function
-runs on the execution thread in the host floating-point environment.
-Return false to continue. Return true to yield. Do not enter the same
-instance from the function. An explicit interrupt requested inside the
-function remains pending for the next poll.
+Keep the user pointer valid until replacement or destruction. Return
+false to continue or true to yield. Do not start or resume the same
+instance from the poll function. An explicit interrupt requested inside
+the function remains pending for the next poll.
+
+The poll function runs on the execution thread in the script floating-point
+environment. Preserve the [numeric profile](crust0-spec.md#floating-point-operations)
+before you return. Keep round-to-nearest with ties to even, masked exceptions
+and support for subnormal numbers. A poll can see exception flags from
+script arithmetic. An integer-only poll needs no environment switch.
+
+If a poll needs the host environment, call
+`crust_script_with_host_fenv(instance, action, user)` from that poll.
+Use the active instance and a function of type `fn(*u8) -> unit`.
+The helper calls `action(user)` with the host environment saved at the
+most recent start or resume. It then restores the poll environment,
+including its exception flags. Pass results through the user data.
+
+Check the Boolean result. A null action or a call outside the poll
+returns false. If an environment operation fails, the helper returns
+false and the invocation traps when the poll returns. Return from the
+poll immediately on failure. The runtime switches environments automatically for
+imported host operations and for each start, resume and exit.
+See the [environment tests](../tests/script/fenv.c).
 
 On a yield, take these steps.
 

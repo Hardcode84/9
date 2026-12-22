@@ -55,6 +55,26 @@ fn sj_normalized(kind: u32, value: u64) -> u64 {
 
 const SJ_YIELD: u64 = 0x100000000u64;
 const SJ_FP_ERROR: u64 = 0x900000000u64;
+const SJ_POLLING: u32 = 4u32;
+
+fn sj_with_host_fenv(s: *ScriptInstance, action: fn(*u8) -> unit, user: *u8) -> bool {
+    if s == null(*ScriptInstance) || action == null(fn(*u8) -> unit) || s -> state != SJ_POLLING {
+        return false;
+    }
+    var saved: ScriptEnvironment = uninit;
+    if sj_save(&saved) != 0i32 {
+        s -> state = CRUST_SCRIPT_TRAPPED;
+        return false;
+    }
+    var entered: bool = sj_restore(&s -> host) == 0i32;
+    if entered {
+        action(user);
+    }
+    if sj_restore(&saved) != 0i32 || !entered {
+        s -> state = CRUST_SCRIPT_TRAPPED;
+    }
+    return s -> state == SJ_POLLING;
+}
 
 fn sj_check_request(s: *ScriptInstance) -> u64 {
     if sj_load_flag(&s -> interrupt, SJ_RELAXED) != 0u32 && sj_exchange(
@@ -64,13 +84,13 @@ fn sj_check_request(s: *ScriptInstance) -> u64 {
     ) != 0u32 {
         return SJ_YIELD;
     }
-    if sj_restore(&s -> host) != 0i32 {
-        return SJ_FP_ERROR;
-    }
+    var previous: u32 = s -> state;
+    s -> state = SJ_POLLING;
     var stop: bool = s -> callback(s -> user);
-    if !sj_default_env() {
+    if s -> state == CRUST_SCRIPT_TRAPPED {
         return SJ_FP_ERROR;
     }
+    s -> state = previous;
     if stop {
         return SJ_YIELD;
     }

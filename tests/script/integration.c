@@ -2,18 +2,12 @@
 #define _POSIX_C_SOURCE 200809L
 #include "integration.h"
 #include "crust0.h"
-#include <sys/mman.h>
-#include <sys/personality.h>
+#include "timing.h"
 #include <time.h>
 
 void integrate(double *p, double *v, size_t count, double dt);
 bool __real_crust_check_unit(CrustContext *, CrustUnit *);
 bool __wrap_crust_check_unit(CrustContext *, CrustUnit *);
-int __real_personality(unsigned long);
-int __wrap_personality(unsigned long);
-int __real_mprotect(void *, size_t, int);
-int __wrap_mprotect(void *, size_t, int);
-
 static uint64_t emit_ns, publish_ns, emission_start, publication_start;
 
 static uint64_t now(void)
@@ -30,19 +24,13 @@ bool __wrap_crust_check_unit(CrustContext *ctx, CrustUnit *unit)
     return ok;
 }
 
-int __wrap_personality(unsigned long flags)
+void publication_begin(void)
 {
     publication_start = now();
     emit_ns += publication_start - emission_start;
-    return __real_personality(flags);
 }
 
-int __wrap_mprotect(void *base, size_t size, int prot)
-{
-    int result = __real_mprotect(base, size, prot);
-    publish_ns += now() - publication_start;
-    return result;
-}
+void publication_end(void) { publish_ns += now() - publication_start; }
 
 static bool count_poll(void *user)
 {

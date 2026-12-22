@@ -56,11 +56,7 @@ fn sj_normalized(kind: u32, value: u64) -> u64 {
 const SJ_YIELD: u64 = 0x100000000u64;
 
 fn sj_check_request(s: *ScriptInstance) -> u64 {
-    if sj_load_flag(&s -> interrupt, SJ_RELAXED) != 0u32 && sj_exchange(
-        &s -> interrupt,
-        0u32,
-        SJ_ACQUIRE
-    ) != 0u32 {
+    if sj_pending(&s -> interrupt) != 0u32 && sj_swap_acquire(&s -> interrupt, 0u32) != 0u32 {
         return SJ_YIELD;
     }
     if s -> callback(s -> user) {

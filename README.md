@@ -27,9 +27,9 @@ language they need through ordinary libraries, and pay only for what they use.
 
 ## Quick start
 
-The current implementation targets Linux x86-64. It uses a pedantic C99 bootstrap
-compiler. Install GCC, GNU Make, GNU binutils, Python 3, and the libffi
-development headers and library.
+Crust supports Linux x86-64 and [Windows x64](docs/windows.md).
+The bootstrap compiler uses pedantic C99. On Linux, install GCC, GNU Make,
+GNU binutils, Python 3, and the libffi development headers and library.
 
 From the repository root:
 

@@ -314,7 +314,7 @@ fn sj_compile(
         identity: 1u64
     };
     if !sj_build(m, &input, interface_source, error) {
-        if !script_unmap(m) {
+        if !script_discard(m) {
             sj_error(error, 0usize, "cannot release incomplete script mapping");
         }
         sj_free_module(m);

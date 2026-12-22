@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const SJ_COMMIT_RESERVE: u32 = 0x3000u32;
+const SJ_RELEASE_REGION: u32 = 0x8000u32;
+const SJ_PAGE_READWRITE: u32 = 4u32;
+const SJ_PAGE_EXECUTE_READ: u32 = 0x20u32;
+
+extern fn sj_allocate(address: *u8, size: usize, flags: u32, protection: u32) -> *u8 = "VirtualAlloc";
+extern fn sj_protect(address: *u8, size: usize, protection: u32, old: *u32) -> i32 = "VirtualProtect";
+extern fn sj_free_region(address: *u8, size: usize, flags: u32) -> i32 = "VirtualFree";
+extern fn sj_process() -> *u8 = "GetCurrentProcess";
+extern fn sj_flush(process: *u8, address: *u8, size: usize) -> i32 = "FlushInstructionCache";
+
+extern fn sj_pending(ptr: *u32) -> u32 = "crust_sj_pending";
+extern fn sj_store_release(ptr: *u32, value: u32) -> unit = "crust_sj_store_release";
+extern fn sj_swap_acquire(ptr: *u32, value: u32) -> u32 = "crust_sj_swap_acquire";
+extern fn sj_retain(ptr: *usize) -> unit = "crust_sj_retain";
+extern fn sj_drop(ptr: *usize) -> usize = "crust_sj_drop";
+
+// RUNTIME_FUNCTION followed by UNWIND_INFO. The entry adapter sets R12
+// to the guest stack pointer before the first instruction of any entry.
+record ScriptWindowsImage {
+    begin: u32;
+    end: u32;
+    unwind: u32;
+    header: u32;
+    codes: u32;
+    padding: [u32; 3];
+}
+
+extern fn sj_register(image: *ScriptWindowsImage, count: u32, base: usize) -> u8 = "RtlAddFunctionTable";
+extern fn sj_unregister(image: *ScriptWindowsImage) -> u8 = "RtlDeleteFunctionTable";
+
+fn script_map(size: usize) -> *u8 {
+    var total: usize = sizeof(ScriptWindowsImage) + size;
+    var image: *ScriptWindowsImage = sj_allocate(
+        null(*u8),
+        total,
+        SJ_COMMIT_RESERVE,
+        SJ_PAGE_READWRITE
+    ) as *ScriptWindowsImage;
+    if image == null(*ScriptWindowsImage) {
+        return null(*u8);
+    }
+    image -> begin = sizeof(ScriptWindowsImage) as u32;
+    image -> end = total as u32;
+    image -> unwind = offsetof(ScriptWindowsImage, header) as u32;
+    // Version 1, zero prologue bytes, one code, frame register R12.
+    image -> header = 0x0c010001u32;
+    image -> codes = 0x0300u32; // UWOP_SET_FPREG at offset zero.
+    return (image + 1isize) as *u8;
+}
+
+fn sj_image(code: *u8) -> *ScriptWindowsImage {
+    return (code as *ScriptWindowsImage) - 1isize;
+}
+
+fn script_seal(mapping: *u8, size: usize) -> bool {
+    var old: u32 = uninit;
+    var image: *ScriptWindowsImage = sj_image(mapping);
+    return sj_protect(image as *u8, image -> end as usize, SJ_PAGE_EXECUTE_READ, &old) != 0i32 && sj_flush(
+        sj_process(),
+        mapping,
+        size
+    ) != 0i32 && sj_register(image, 1u32, image as usize) != 0u8;
+}
+
+fn script_discard(m: *ScriptModule) -> bool {
+    return m -> code == null(*u8) || sj_free_region(
+        sj_image(m -> code) as *u8,
+        0usize,
+        SJ_RELEASE_REGION
+    ) != 0i32;
+}
+
+fn script_unmap(m: *ScriptModule) -> bool {
+    if m -> code_size == 0usize {
+        return script_discard(m);
+    }
+    var image: *ScriptWindowsImage = sj_image(m -> code);
+    if sj_unregister(image) == 0u8 {
+        return false;
+    }
+    if script_discard(m) {
+        return true;
+    }
+    // Only the last owner can reach this point. If registration also fails,
+    // keep the allocation for another release attempt and stop execution.
+    if sj_register(image, 1u32, image as usize) == 0u8 {
+        m -> code_size = 0usize;
+    }
+    return false;
+}
+
+extern fn sj_windows_enter(
+    pc: *u8,
+    row: *u64,
+    arena: *u8,
+    base: usize,
+    mask: usize,
+    writable: usize,
+    instance: *ScriptInstance
+) -> u64 = "crust_sj_enter";
+extern fn sj_windows_service(s: *ScriptInstance, arg: *u64, loc: u32) -> u64 = "crust_sj_import";
+extern fn sj_windows_check(s: *ScriptInstance) -> u64 = "crust_sj_poll";
+
+fn script_services(s: *ScriptInstance) -> unit {
+    s -> service = sj_windows_service;
+    s -> check = sj_windows_check;
+}
+
+fn script_run(s: *ScriptInstance) -> u64 {
+    var m: *ScriptModule = s -> view.module;
+    return sj_windows_enter(
+        s -> pc,
+        s -> row,
+        s -> view.data,
+        s -> base,
+        m -> size - 1usize,
+        m -> writable,
+        s
+    );
+}

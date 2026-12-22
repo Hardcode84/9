@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-extern fn sj_calloc(count: usize, size: usize) -> *u8 = "calloc";
-extern fn sj_free(ptr: *u8) -> unit = "free";
-extern fn sj_move(dst: *u8, src: *u8, n: usize) -> *u8 = "memmove";
-extern fn sj_clear(dst: *u8, byte: i32, n: usize) -> *u8 = "memset";
-extern fn sj_length(s: *u8) -> usize = "strlen";
-extern fn sj_compare_names(a: *u8, b: *u8) -> i32 = "strcmp";
+const SJ_RELAXED: i32 = 0i32;
+const SJ_ACQUIRE: i32 = 2i32;
+const SJ_RELEASE: i32 = 3i32;
+const SJ_ACQ_REL: i32 = 4i32;
+extern fn sj_load_flag(ptr: *u32, order: i32) -> u32 = "__atomic_load_4";
+extern fn sj_store_flag(ptr: *u32, value: u32, order: i32) -> unit = "__atomic_store_4";
+extern fn sj_exchange(ptr: *u32, value: u32, order: i32) -> u32 = "__atomic_exchange_4";
+extern fn sj_add_ref(ptr: *usize, value: usize, order: i32) -> usize = "__atomic_fetch_add_8";
+extern fn sj_drop_ref(ptr: *usize, value: usize, order: i32) -> usize = "__atomic_fetch_sub_8";
+
 extern fn sj_personality(flags: usize) -> i32 = "personality";
 extern fn sj_map(
     address: *u8,
@@ -18,45 +22,33 @@ extern fn sj_map(
 extern fn sj_protect(address: *u8, size: usize, prot: i32) -> i32 = "mprotect";
 extern fn sj_unmap(address: *u8, size: usize) -> i32 = "munmap";
 
-const SJ_RELAXED: i32 = 0i32;
-const SJ_ACQUIRE: i32 = 2i32;
-const SJ_RELEASE: i32 = 3i32;
-const SJ_ACQ_REL: i32 = 4i32;
-extern fn sj_load_flag(ptr: *u32, order: i32) -> u32 = "__atomic_load_4";
-extern fn sj_store_flag(ptr: *u32, value: u32, order: i32) -> unit = "__atomic_store_4";
-extern fn sj_exchange(ptr: *u32, value: u32, order: i32) -> u32 = "__atomic_exchange_4";
-extern fn sj_add_ref(ptr: *usize, value: usize, order: i32) -> usize = "__atomic_fetch_add_8";
-extern fn sj_drop_ref(ptr: *usize, value: usize, order: i32) -> usize = "__atomic_fetch_sub_8";
-
 const SJ_READ_IMPLIES_EXEC: i32 = 0x400000i32;
 const SJ_RW: i32 = 3i32;
 const SJ_RX: i32 = 5i32;
 const SJ_PRIVATE_ANONYMOUS: i32 = 0x22i32;
 
-fn script_publish(m: *ScriptModule, code: *u8, size: usize) -> bool {
+fn script_map(size: usize) -> *u8 {
     var flags: i32 = sj_personality(0xffffffffusize);
     if flags == -1i32 || (flags & SJ_READ_IMPLIES_EXEC) != 0i32 {
-        return false;
+        return null(*u8);
     }
     var mapping: *u8 = sj_map(null(*u8), size, SJ_RW, SJ_PRIVATE_ANONYMOUS, -1i32, 0i64);
     if (mapping as usize) == ~0usize {
-        return false;
+        return null(*u8);
     }
-    m -> code = mapping;
-    m -> code_size = size;
-    sj_move(mapping, code, size);
-    if sj_protect(mapping, size, SJ_RX) != 0i32 {
-        return false;
-    }
-    var i: usize = m -> imports;
-    while i < m -> count {
-        m -> functions[i].invoke = (mapping as usize) + m -> functions[i].invoke;
-        i = i + 1usize;
-    }
-    return true;
+    return mapping;
 }
 
-fn script_unmap(m: *ScriptModule) -> bool {
+fn script_seal(mapping: *u8, size: usize) -> bool {
+    return sj_protect(mapping, size, SJ_RX) == 0i32;
+}
+
+fn script_services(s: *ScriptInstance) -> unit {
+    s -> service = sj_service;
+    s -> check = sj_check_request;
+}
+
+fn script_discard(m: *ScriptModule) -> bool {
     return m -> code_size == 0usize || sj_unmap(m -> code, m -> code_size) == 0i32;
 }
 
@@ -75,4 +67,28 @@ fn script_run(s: *ScriptInstance) -> u64 {
         0usize,
         s
     );
+}
+
+fn script_unmap(m: *ScriptModule) -> bool {
+    return script_discard(m);
+}
+
+fn sj_pending(ptr: *u32) -> u32 {
+    return sj_load_flag(ptr, SJ_RELAXED);
+}
+
+fn sj_store_release(ptr: *u32, value: u32) -> unit {
+    sj_store_flag(ptr, value, SJ_RELEASE);
+}
+
+fn sj_swap_acquire(ptr: *u32, value: u32) -> u32 {
+    return sj_exchange(ptr, value, SJ_ACQUIRE);
+}
+
+fn sj_retain(ptr: *usize) -> unit {
+    sj_add_ref(ptr, 1usize, SJ_RELAXED);
+}
+
+fn sj_drop(ptr: *usize) -> usize {
+    return sj_drop_ref(ptr, 1usize, SJ_ACQ_REL);
 }

@@ -13,6 +13,11 @@ if !application_backend(run, stages, &backend, c_backend_build) {
     return 1i32;
 };
 var directory: *u8 = "../../build";
+var output: *u8 = "script-host";
+if cache_strcmp(host_platform_name(), "windows") == 0i32 {
+    directory = "../../build/windows";
+    output = "script-host.exe";
+};
 if run -> argc > 1i32 {
     native_error(run -> context, "expected the script library directory");
     return 1i32;
@@ -28,7 +33,7 @@ var arguments: [*u8; 7] = make [*u8; 7] {
     "--ldflag",
     stage_path(run, directory, "libcrust0.a"),
     "-o",
-    stage_path(run, directory, "script-host")
+    stage_path(run, directory, output)
 };
 if target == null(*CrustSource) || run -> context -> error_count != 0usize {
     return 1i32;

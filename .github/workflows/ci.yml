@@ -96,7 +96,7 @@ jobs:
             make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libffi
             mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-python-pip
             mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-compiler-rt
-            mingw-w64-ucrt-x86_64-rust mingw-w64-ucrt-x86_64-sqlite3 curl unzip
+            mingw-w64-ucrt-x86_64-rust mingw-w64-ucrt-x86_64-sqlite3 curl unzip tar zstd
       - name: Fetch LLVM for Windows
         if: runner.os == 'Windows' && (matrix.suite.name == 'llvm')
         run: |
@@ -206,13 +206,24 @@ jobs:
       - name: Build seed
         run: make -j"$(nproc)" all
       - name: Check script execution and proofs
-        if: runner.os == 'Linux' && matrix.suite.name == 'core'
+        if: matrix.suite.name == 'core'
         run: |
-          archive="$RUNNER_TEMP/lean.tar.zst"
-          curl -fL --retry 3 https://github.com/leanprover/lean4/releases/download/v4.19.0/lean-4.19.0-linux.tar.zst -o "$archive"
-          printf '%s  %s\n' 6fe3ce97a58f44e2b3567d455b994eacec5bfe9ae7774f2a573444480ba813fe "$archive" | sha256sum -c -
-          tar --zstd -C "$RUNNER_TEMP" -xf "$archive"
-          make -j"$(nproc)" check-script check-script-proof LEAN="$RUNNER_TEMP/lean-4.19.0-linux/bin/lean"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            dist=lean-4.19.0-windows
+            digest=cf2eab6eb2a688d07bacdfa7fb60751d93f959aca04865ee5656523f6e885c8b
+            temp=$(cygpath -u "$RUNNER_TEMP")
+            lean=$(cygpath -m "$temp/$dist/bin/lean.exe")
+          else
+            dist=lean-4.19.0-linux
+            digest=6fe3ce97a58f44e2b3567d455b994eacec5bfe9ae7774f2a573444480ba813fe
+            temp=$RUNNER_TEMP
+            lean="$temp/$dist/bin/lean"
+          fi
+          archive="$temp/$dist.tar.zst"
+          curl -fL --retry 3 "https://github.com/leanprover/lean4/releases/download/v4.19.0/$dist.tar.zst" -o "$archive"
+          printf '%s  %s\n' "$digest" "$archive" | sha256sum -c -
+          tar --zstd -C "$temp" -xf "$archive"
+          make -j"$(nproc)" check-script check-script-proof LEAN="$lean"
       - name: Run suite
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then

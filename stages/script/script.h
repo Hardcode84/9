@@ -29,7 +29,8 @@ typedef struct {
  * Set these controls before compile, start and resume. Restore them in callbacks that change them.
  * Save and restore exception flags in the host if necessary. */
 
-/* Use the Crust pointer ABI. Borrow view as CrustScriptView *, args as
+/* Polls and imports must return normally. Catch host exceptions inside the callback.
+ * Use the Crust pointer ABI. Borrow view as CrustScriptView *, args as
  * const uint64_t * and result as uint64_t * until return. Return false to trap. */
 typedef bool (*CrustScriptCallback)(void *user, void *view, void *args, size_t count, void *result);
 
@@ -51,7 +52,7 @@ CrustScript *crust_script_create(CrustScriptModule *module, size_t data_end, siz
                                  const CrustScriptBinding *bindings, size_t binding_count,
                                  CrustScriptError *error);
 /* Stop all users, including interrupt senders, before destruction.
- * On failure the instance remains live. */
+ * If destruction fails, retain the handle and retry destruction. */
 bool crust_script_destroy(CrustScript *script);
 
 bool crust_script_write(CrustScript *script, size_t offset, const void *data, size_t length);

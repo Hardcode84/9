@@ -437,49 +437,63 @@ check-cache: $(BUILD)/windows_process.exe $(BUILD)/windows_cache_fixture.exe $(B
 check-format check-asm check-llvm: $(BUILD)/windows_library.dll
 endif
 
-ifeq ($(PROFILE),linux_x64)
 LEAN ?= lean
 SCRIPT_LIBS = $(BUILD)/libcrust_script.a $(BUILD)/libcrust0.a
-SCRIPT_TESTS = $(addprefix $(BUILD)/script-test-,integration interleave adversarial failure values boundary fenv)
+SCRIPT_TESTS = $(addprefix $(BUILD)/script-test-,$(addsuffix $(EXE),integration interleave adversarial failure values boundary fenv))
 
-$(BUILD)/script-stage.o: $(BUILD)/crust FORCE
-	$(BUILD)/crust stages/build/emit.crs $(abspath stages/script/package.crs) $(abspath $(BUILD)/script-stage.c) $(abspath $(BUILD)/script-stage.symbols)
+$(BUILD)/script-stage.o: $(BUILD)/crust$(EXE) FORCE
+	$(BUILD)/crust$(EXE) stages/build/emit.crs $(abspath stages/script/package.crs) $(abspath $(BUILD)/script-stage.c) $(abspath $(BUILD)/script-stage.symbols)
 	$(CC) $(CFLAGS) -std=c99 -pedantic-errors -fPIC -c $(BUILD)/script-stage.c -o $(BUILD)/script-stage.input.o
 	objcopy @$(BUILD)/script-stage.symbols $(BUILD)/script-stage.input.o $@
+
+ifeq ($(PROFILE),linux_x64)
+SCRIPT_OS = linux
+SCRIPT_OBJECTS = $(BUILD)/script-library.o
+SCRIPT_FAILURE = --wrap=mmap,--wrap=mprotect,--wrap=munmap
+SCRIPT_TIMING = --wrap=personality,--wrap=mprotect
 
 $(BUILD)/script-library.o: $(BUILD)/script-stage.o
 	$(CC) -r -nostdlib $< -Wl,-Bstatic -latomic -o $(BUILD)/script-linked.o
 	objcopy -w -G 'crust_script_*' $(BUILD)/script-linked.o $@
+else
+SCRIPT_OS = windows
+# Preserve COFF unwind relocations until the final link.
+SCRIPT_OBJECTS = $(BUILD)/script-stage.o $(BUILD)/script-abi.o
+SCRIPT_FAILURE = --wrap=VirtualAlloc,--wrap=VirtualProtect,--wrap=VirtualFree,--wrap=FlushInstructionCache,--wrap=RtlAddFunctionTable,--wrap=RtlDeleteFunctionTable
+SCRIPT_TIMING = --wrap=VirtualAlloc,--wrap=RtlAddFunctionTable
 
-$(BUILD)/libcrust_script.a: $(BUILD)/script-library.o
+$(BUILD)/script-abi.o: stages/script/abi_windows.s | $(BUILD)
+	$(AS) $(ASFLAGS) -o $@ $<
+endif
+
+$(BUILD)/libcrust_script.a: $(SCRIPT_OBJECTS)
 	rm -f $@
 	$(AR) rcs $@ $^
 
-$(BUILD)/script-test-%: tests/script/%.c stages/script/script.h $(SCRIPT_LIBS)
+$(BUILD)/script-test-%$(EXE): tests/script/%.c stages/script/script.h $(SCRIPT_LIBS)
 	$(CC) $(CPPFLAGS) -Istages/script $(CFLAGS) $(STRICT) $(filter-out %.h,$^) $(LDFLAGS) -lm -pthread -o $@
 
-$(BUILD)/script-test-failure: private override LDFLAGS += -Wl,--wrap=malloc,--wrap=free,--wrap=calloc,--wrap=mmap,--wrap=mprotect,--wrap=munmap
+$(BUILD)/script-test-failure$(EXE): tests/script/failure.c tests/script/failure_$(SCRIPT_OS).c tests/script/failure.h stages/script/script.h $(SCRIPT_LIBS)
+	$(CC) $(CPPFLAGS) -Istages/script $(CFLAGS) $(STRICT) $(filter-out %.h,$^) $(LDFLAGS) -Wl,--wrap=malloc,--wrap=free,--wrap=calloc,$(SCRIPT_FAILURE) -o $@
 
-$(BUILD)/script-integrate.o: tests/script/integrate.crs $(BUILD)/crust-c
-	$(BUILD)/crust-c --object --library --export integrate --cflag=-O2 -o $@ $<
+$(BUILD)/script-integrate.o: tests/script/integrate.crs $(BUILD)/crust-c$(EXE)
+	$(BUILD)/crust-c$(EXE) --object --library --export integrate --cflag=-O2 -o $@ $<
 
-$(BUILD)/script-test-interleave: tests/script/integration.h
+$(BUILD)/script-test-interleave$(EXE): tests/script/integration.h
 
-$(BUILD)/script-test-integration: tests/script/integration.c tests/script/integration.h stages/script/script.h $(BUILD)/script-integrate.o $(SCRIPT_LIBS)
-	$(CC) $(CPPFLAGS) -Istages/script $(CFLAGS) $(STRICT) $(filter-out %.h,$^) $(LDFLAGS) -Wl,--wrap=crust_check_unit,--wrap=personality,--wrap=mprotect -o $@
+$(BUILD)/script-test-integration$(EXE): tests/script/integration.c tests/script/timing_$(SCRIPT_OS).c tests/script/timing.h tests/script/integration.h stages/script/script.h $(BUILD)/script-integrate.o $(SCRIPT_LIBS)
+	$(CC) $(CPPFLAGS) -Istages/script $(CFLAGS) $(STRICT) $(filter-out %.h,$^) $(LDFLAGS) -Wl,--wrap=crust_check_unit,$(SCRIPT_TIMING) -pthread -o $@
 
 .PHONY: script check-script check-script-proof
 script: $(SCRIPT_LIBS)
 
-check-script: $(SCRIPT_TESTS) $(BUILD)/script-test-runner
-	$(BUILD)/crust examples/script/main.crs $(abspath $(BUILD))
-	$(BUILD)/script-host
-	@set -e; for test in $(SCRIPT_TESTS); do "$$test"; done
-	python3 tests/script_semantics.py $(BUILD)/script-test-runner
+check-script: $(SCRIPT_TESTS) $(BUILD)/script-test-runner$(EXE)
+	$(BUILD)/crust$(EXE) examples/script/main.crs $(abspath $(BUILD))
+	$(BUILD)/script-host$(EXE)
+	python3 tests/script_semantics.py $(BUILD)/script-test-runner$(EXE) $(SCRIPT_TESTS)
 
-$(BUILD)/script-test-trace: tests/script/trace.crs $(BUILD)/crust-c $(SCRIPT_LIBS) $(BUILD)/libcrust0_host.a
-	$(BUILD)/crust-c -o $@ api/crust0.crs api/crust0_host.crs stages/script/api.crs stages/script/model.crs $< $(addprefix --ldflag=,$(SCRIPT_LIBS) $(BUILD)/libcrust0_host.a -ldl)
+$(BUILD)/script-test-trace$(EXE): tests/script/trace.crs $(BUILD)/crust-c$(EXE) $(SCRIPT_LIBS) $(BUILD)/libcrust0_host.a
+	$(BUILD)/crust-c$(EXE) -o $@ $(API_ROOT)/api/crust0.crs $(API_ROOT)/api/crust0_host.crs stages/script/api.crs stages/script/model.crs $< $(addprefix --ldflag=,$(abspath $(SCRIPT_LIBS) $(BUILD)/libcrust0_host.a) $(HOST_LIBS))
 
-check-script-proof: $(BUILD)/script-test-trace
+check-script-proof: $(BUILD)/script-test-trace$(EXE)
 	python3 tools/check_script_proof.py --lean "$(LEAN)" --build "$(BUILD)"
-endif

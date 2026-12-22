@@ -3,7 +3,7 @@
 # In-process script JIT
 
 Use the [Crust script interface](../stages/script/api.crs) on Linux x86-64
-with the System V ABI. The [seed](bootstrap.md) and
+or [Windows x64](windows.md). The [seed](bootstrap.md) and
 [source runner](source-runner.md) keep their execution contracts.
 
 Use a **trusted code generator with constrained emission**. Compile a script
@@ -21,11 +21,24 @@ counter, execution budget, or automatic time limit.
 Build the library. Then run the [application root](../examples/script/main.crs)
 to compile the [Crust host](../examples/script/host.crs).
 
+On Linux, use these commands.
+
 ```sh
 make script
 build/crust examples/script/main.crs
 build/script-host
 ```
+
+On Windows, use an MSYS2 UCRT64 shell.
+
+```sh
+make PROFILE=windows_x64 script
+build/windows/crust.exe examples/script/main.crs
+build/windows/script-host.exe
+```
+
+If you select a different build directory, pass its absolute path as the
+argument after `examples/script/main.crs`.
 
 The host puts 20 in the arena. The script calls a Crust callback.
 The callback adds one, writes 21 to the arena and returns 21. The host
@@ -41,11 +54,13 @@ Pass each handle only to functions that accept that handle type.
 All three use `*u8` in the Crust interface. Use the
 [C header](../stages/script/script.h) for a C host.
 
-Build the Crust package with the C backend and GNU binutils. The build
-requires the static `libatomic` archive. It links the necessary atomic
-functions into `libcrust_script.a` and gives them local linkage.
-The [Linux adapter](../stages/script/platform_linux.crs) uses the x86-64
-System V ABI for native calls.
+Build the Crust package with the C backend and GNU binutils.
+On Linux, the build links the necessary functions from the static
+`libatomic` archive into `libcrust_script.a` and gives them local linkage.
+On Windows, the [assembly adapter](../stages/script/abi_windows.s) supplies
+the atomic operations. Keep the COFF objects separate in the archive.
+A partial link can change the order of the unwind entries before the
+linker resolves their addresses.
 The host needs no external compiler, assembler, linker, JavaScript engine,
 WebAssembly runtime, proof tools or child process.
 
@@ -180,10 +195,15 @@ each instance and release it when the host destroys that instance.
    Write the signed displacement from the end of the instruction.
    Limit the code image to 2³¹ − 1 bytes so that all displacements fit.
    Discard the labels after compilation.
-4. Use the [Linux adapter](../stages/script/platform_linux.crs) to copy the
-   bytes to a private, writable mapping. Reject `READ_IMPLIES_EXEC`.
-   Seal the mapping with [mprotect(2)](https://man7.org/linux/man-pages/man2/mprotect.2.html)
-   for read and execute access. Keep no writable alias.
+4. Copy the bytes to a private, writable mapping. Give the mapping read
+   and execute access and keep no writable alias.
+   The [Linux adapter](../stages/script/platform_linux.crs) rejects
+   `READ_IMPLIES_EXEC` and uses [mprotect(2)](https://man7.org/linux/man-pages/man2/mprotect.2.html).
+   The [Windows adapter](../stages/script/platform_windows.crs) uses
+   `VirtualAlloc` and [VirtualProtect](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualprotect).
+   It calls `FlushInstructionCache` and registers the unwind table with
+   [RtlAddFunctionTable](https://learn.microsoft.com/en-us/windows/win32/api/winnt/nf-winnt-rtladdfunctiontable).
+   Reject publication if any step fails.
 5. Publish the immutable module only after all steps succeed. Retain its
    layout, initial data, entry points, resume targets and source locations.
    Copy all required data before the frontend context is destroyed.
@@ -192,6 +212,12 @@ Apply the frontend depth limits to source nesting. Check sizes before
 allocation. On failure, release the incomplete module and report a
 diagnostic. If the kernel also rejects the release of an incomplete mapping,
 the diagnostic identifies this failure. The kernel retains the mapping.
+
+On Windows, remove the unwind table before you release the mapping.
+If `VirtualFree` fails, the runtime registers the table again. If this
+registration also fails, the last owner can retry release. The runtime
+rejects new instances and further execution of this module.
+See the [Windows failure tests](../tests/script/failure_windows.c).
 
 A live instance holds a reference to its module, including while suspended.
 Release the code only after the last reference is gone. Reject external
@@ -277,9 +303,16 @@ are host operations and interrupt checks. A trap, a yield or the final
 return transfers control to the host through the original return address.
 
 Use `ENDBR64` at each indirect entry. Reserve eight readable bytes before
-each host entry for the Clang function type check. The seventh System V
-argument at `rsp + 8` holds the instance address. Keep these register
-assignments at the boundaries of scalar sequences.
+each host entry for the Clang function type check. Store the instance
+address at `rsp + 8`. On Linux, this is the seventh System V argument.
+The [Windows x64 adapter](../stages/script/abi_windows.s) puts the address
+in the same location. It saves `rdi`, `rsi` and `r12` on entry. It reserves
+32 bytes of home space and aligns the stack before each Windows callback.
+Keep `r12` equal to the stack pointer at script entry on Windows. The
+[unwind table](https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64)
+uses this register to find the return address during a stack walk.
+
+Keep these register assignments at the boundaries of scalar sequences.
 
 | Register | Use |
 | --- | --- |
@@ -313,6 +346,8 @@ A direct script call jumps to the callee's frame setup code. An indirect
 call checks the function ID and signature before it uses the module table.
 An import uses the service function in the protected instance.
 Script code has no operation to address the host stack.
+Polls and imports must return normally. Catch host exceptions inside the
+callback. A nonlocal exit can leave the instance busy.
 
 1. Evaluate the callee and arguments once. Check both stack capacities
    before changing either cursor. Stack exhaustion traps.
@@ -429,6 +464,8 @@ inside a callback or retain a borrowed arena pointer across a yield.
 ## Proof boundary
 
 Use Lean 4.19.0 for the proof checks. Only the checks require Lean.
+On Windows, add `PROFILE=windows_x64` to both commands. Use the Windows
+Lean executable and the UCRT64 binutils.
 
 ```sh
 make check-script
@@ -486,7 +523,8 @@ the same theorem for the linked library, verify the correspondence of
 the instruction model with the full ISA and the compiled emitter and
 native templates with the Lean transitions. The capture checks specific
 outputs. The assembly templates, including their register and stack
-effects, remain part of the trusted code generator.
+effects, remain part of the trusted code generator. The Windows ABI
+adapter and its unwind records are outside the Lean model.
 The frontend, build tools, host callbacks and operating system remain trusted.
 
 ## Acceptance checks

@@ -12,12 +12,14 @@ from run import TYPES, integer_cases
 def execute(source):
     return int(
         subprocess.run(
-            [sys.argv[1]], input=source, text=True, check=True, stdout=subprocess.PIPE
+            [sys.argv[1]], input=source, text=True, check=True, stdout=subprocess.PIPE, timeout=30
         ).stdout
     )
 
 
 def main():
+    for test in sys.argv[2:]:
+        subprocess.run([test], check=True, timeout=30)
     total = 0
     for kind, layout in TYPES.items():
         cases = integer_cases(kind, *layout)

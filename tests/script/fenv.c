@@ -35,9 +35,12 @@ static bool change(void *user, void *view, void *args, size_t count, void *resul
     (void)view;
     (void)args;
     (void)result;
+    fexcept_t flags;
     CHECK(count == 0 && fegetround() == FE_UPWARD);
     CHECK(fetestexcept(FE_ALL_EXCEPT) == (FE_INVALID | FE_DIVBYZERO));
+    CHECK(fegetexceptflag(&flags, FE_ALL_EXCEPT) == 0);
     CHECK(fesetround(FE_DOWNWARD) == 0);
+    CHECK(fesetexceptflag(&flags, FE_ALL_EXCEPT) == 0);
     CHECK(feraiseexcept(FE_OVERFLOW) == 0);
     return true;
 }

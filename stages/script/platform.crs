@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn sj_calloc(count: usize, size: usize) -> *u8 = "calloc";
+extern fn sj_free(ptr: *u8) -> unit = "free";
+extern fn sj_move(dst: *u8, src: *u8, n: usize) -> *u8 = "memmove";
+extern fn sj_clear(dst: *u8, byte: i32, n: usize) -> *u8 = "memset";
+extern fn sj_length(s: *u8) -> usize = "strlen";
+extern fn sj_compare_names(a: *u8, b: *u8) -> i32 = "strcmp";
+
+fn script_publish(m: *ScriptModule, code: *u8, size: usize) -> bool {
+    var mapping: *u8 = script_map(size);
+    if mapping == null(*u8) {
+        return false;
+    }
+    m -> code = mapping;
+    m -> code_size = size;
+    sj_move(mapping, code, size);
+    if !script_seal(mapping, size) {
+        return false;
+    }
+    var i: usize = m -> imports;
+    while i < m -> count {
+        m -> functions[i].invoke = (mapping as usize) + m -> functions[i].invoke;
+        i = i + 1usize;
+    }
+    return true;
+}

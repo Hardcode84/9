@@ -1,32 +1,62 @@
 # SPDX-License-Identifier: Apache-2.0
 """Build the closed set of native script forms from the assembly reference."""
 
+import re
 import subprocess
+from pathlib import Path
+
+
+def assemble(work, source):
+    stem = source.stem
+    obj = work / f"{stem}.o"
+    data = work / f"{stem}.bin"
+    subprocess.run(["as", "--64", "-o", obj, source], check=True)
+    subprocess.run(["objcopy", "-O", "binary", "--only-section=.text", obj, data], check=True)
+    symbols = subprocess.check_output(["nm", "-n", obj], text=True)
+    labels = {
+        name: int(addr, 16)
+        for addr, kind, name in (s.split() for s in symbols.splitlines() if " t " in s)
+    }
+    # COFF aligns the end of .text. Exclude only the assembler's final NOP padding.
+    code = data.read_bytes()
+    end = labels["script_text_end"]
+    if end != len(code):
+        if not (end < len(code) == (end + 15) & ~15 and code[end:] == b"\x90" * (len(code) - end)):
+            raise ValueError(f"unexpected assembly suffix in {source}")
+        data.write_bytes(code[:end])
+    return obj, data, labels
+
+
+def relocations(obj, code):
+    reloc = subprocess.check_output(["objdump", "-r", "-j", ".text", obj], text=True)
+    fields = {}
+    for line in reloc.splitlines():
+        if not re.match(r"^[0-9a-fA-F]+\s", line):
+            continue
+        off, kind, name = line.split()
+        offset = int(off, 16)
+        if code[offset : offset + 4] != bytes(4) or offset in fields:
+            raise ValueError(line)
+        if (kind, name) in (
+            ("R_X86_64_PLT32", "destination-0x0000000000000004"),
+            ("IMAGE_REL_AMD64_REL32", "destination"),
+        ):
+            name = "destination"
+        elif (
+            kind not in ("R_X86_64_32", "R_X86_64_32S", "IMAGE_REL_AMD64_ADDR32")
+            or name == "destination"
+            or not name.isidentifier()
+        ):
+            raise ValueError(line)
+        fields[offset] = name
+    return fields
 
 
 def forms(work):
-    obj = work / "native.o"
-    data = work / "native.bin"
-    subprocess.run(["as", "--64", "-o", obj, "proofs/script/native.s"], check=True)
-    subprocess.run(["objcopy", "-O", "binary", "--only-section=.text", obj, data], check=True)
+    obj, data, symbols = assemble(work, Path("proofs/script/native.s"))
     code = data.read_bytes()
-    symbols = subprocess.check_output(["nm", "-n", obj], text=True)
-    labels = [
-        (int(addr, 16), name)
-        for addr, kind, name in (s.split() for s in symbols.splitlines() if " t native_" in s)
-    ]
-    reloc = subprocess.check_output(["readelf", "-rW", obj], text=True)
-    fields = {}
-    for line in reloc.splitlines():
-        if "R_X86_64_" not in line:
-            continue
-        off, _, kind, _, name, sign, add = line.split()
-        if name == "destination":
-            if (kind, sign, add) != ("R_X86_64_PLT32", "-", "4"):
-                raise ValueError(line)
-        elif kind not in ("R_X86_64_32", "R_X86_64_32S") or add != "0":
-            raise ValueError(line)
-        fields[int(off, 16)] = name
+    labels = [(addr, name) for name, addr in symbols.items() if name.startswith("native_")]
+    fields = relocations(obj, code)
     labels.append((len(code), ""))
     for (start, name), (end, _) in zip(labels, labels[1:], strict=False):
         yield name, code[start:end], {

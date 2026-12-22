@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 from script_capture import check_capture
-from script_templates import generate
+from script_templates import assemble, generate
 
 PROOFS = Path("proofs/script")
 STAGE = Path("stages/script")
@@ -34,15 +34,15 @@ def check(lean, build, work, regenerate):
         )
     with (work / "templates.crs").open("wb") as target:
         run("--run", PROOFS / "Generate.lean", stdout=target)
-    generated = (work / "templates.crs").read_bytes()
+    generated = (work / "templates.crs").read_text().encode()
     native = generate(work)
     if regenerate:
         (STAGE / "templates.crs").write_bytes(generated)
         (STAGE / "native.crs").write_bytes(native)
         return
     if (
-        native != (STAGE / "native.crs").read_bytes()
-        or generated != (STAGE / "templates.crs").read_bytes()
+        native != (STAGE / "native.crs").read_text().encode()
+        or generated != (STAGE / "templates.crs").read_text().encode()
     ):
         raise SystemExit("Run tools/check_script_proof.py with --regenerate")
     for path in STAGE.glob("*.crs"):
@@ -58,10 +58,7 @@ def check(lean, build, work, regenerate):
     capture = work / "functions.txt"
     with capture.open("wb") as target:
         subprocess.run([build / "script-test-trace"], stdout=target, check=True)
-    obj = work / "templates.o"
-    data = work / "templates.bin"
-    subprocess.run(["as", "--64", "-o", obj, "tests/script/templates.s"], check=True)
-    subprocess.run(["objcopy", "-O", "binary", "--only-section=.text", obj, data], check=True)
+    _, data, _ = assemble(work, Path("tests/script/templates.s"))
     spans = work / "spans.txt"
     check_capture(work, capture, data, spans)
     run("--run", PROOFS / "Check.lean", spans, data)

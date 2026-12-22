@@ -3,7 +3,7 @@
 
 from script_templates import forms
 
-# Independent LP64 layout for the protected fields used by native.s.
+# Independent x86-64 layout for the protected fields used by native.s.
 LAYOUT = {
     "func_size": 64,
     "func_invoke": 0,

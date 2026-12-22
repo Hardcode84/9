@@ -21,6 +21,7 @@ record CrustScriptResult {
 // Set these controls before compile, start and resume. Restore them in callbacks that change them.
 // Save and restore exception flags in the host if necessary.
 
+// Polls and imports must return normally. Catch host exceptions inside the callback.
 // The callback borrows the view and arguments until it returns. Return false to trap.
 record CrustScriptBinding {
     name: *u8;
@@ -36,6 +37,7 @@ extern fn crust_script_compile(
     interface_source: *u8,
     error: *CrustScriptError
 ) -> *u8 = "crust_script_compile";
+// If release fails, retain the reference and retry release.
 extern fn crust_script_release(module: *u8) -> bool = "crust_script_release";
 extern fn crust_script_data_start(module: *u8) -> usize = "crust_script_data_start";
 
@@ -48,7 +50,7 @@ extern fn crust_script_create(
     binding_count: usize,
     error: *CrustScriptError
 ) -> *u8 = "crust_script_create";
-// Stop all users first. On failure the instance stays live.
+// Stop all users first. If destruction fails, retain the handle and retry destruction.
 extern fn crust_script_destroy(script: *u8) -> bool = "crust_script_destroy";
 
 extern fn crust_script_write(script: *u8, offset: usize, data: *u8, length: usize) -> bool = "crust_script_write";

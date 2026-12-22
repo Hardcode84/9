@@ -3,7 +3,8 @@
 stage_api(stage, "crust0.crs");
 stage_source(stage, "api.crs");
 stage_source(stage, "model.crs");
-stage_source(stage, "platform_linux.crs");
+stage_source(stage, "platform.crs");
+stage_source(stage, stage_provider(stage -> root, "platform_", ".crs"));
 stage_source(stage, "builder.crs");
 stage_source(stage, "templates.crs");
 stage_source(stage, "native.crs");
@@ -28,3 +29,7 @@ stage_export_as(stage, "sj_set_poll", "crust_script_set_poll");
 stage_export_as(stage, "sj_interrupt", "crust_script_interrupt");
 stage_export_as(stage, "sj_begin_call", "crust_script_start");
 stage_export_as(stage, "sj_resume", "crust_script_resume");
+
+// The Windows ABI adapter calls these functions inside the library.
+stage_export_as(stage, "sj_service", "crust_sj_service");
+stage_export_as(stage, "sj_check_request", "crust_sj_check");

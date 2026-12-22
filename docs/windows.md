@@ -36,6 +36,16 @@ A Linux cross-build can use `CC=x86_64-w64-mingw32-gcc` and a Windows libffi
 installation. Run the shared checks from a native MSYS2 UCRT64 shell.
 A cross-build alone does not validate runtime behavior.
 
+## Embedded scripts
+
+Use `make PROFILE=windows_x64 script` to build the static libraries.
+Link `libcrust_script.a` before `libcrust0.a`. The process must permit
+the change from writable memory to executable memory. Run
+`make PROFILE=windows_x64 check-script` for the Crust host and runtime tests.
+With Lean 4.19.0 in `PATH`, run `make PROFILE=windows_x64 check-script-proof`.
+See the [script JIT guide](script-jit-design.md) for the embedding contract,
+the Windows x64 adapter and the proof boundary.
+
 ## Native interface
 
 The host interface exposes the generated seed declarations from `crust0`,

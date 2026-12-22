@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# Fixed x86-64 templates. The only variable fields are the ELF relocations.
+# Fixed x86-64 templates. The only variable fields are the object relocations.
 # rdi = protected row, rsi = arena, rdx = guest frame, rcx = mask,
-# r8 = writable offset, 8(%rsp) = protected instance (seventh SysV argument).
+# r8 = writable offset, 8(%rsp) = protected instance.
 .text
 .macro save
  push %rdi
@@ -350,3 +350,4 @@ native_element:
  lea slot(%rdi),%r10
  add %r10,%rax
  copy_bytes
+script_text_end:

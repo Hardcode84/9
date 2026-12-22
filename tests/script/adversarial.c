@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #define _POSIX_C_SOURCE 200809L
+#include "crust0.h"
 #include "script.h"
 
 #include <fenv.h>
@@ -9,7 +10,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <unistd.h>
 
 #define CHECK(condition) check((condition), #condition, __LINE__)
 
@@ -282,6 +282,23 @@ static void stack_limits(void)
     CHECK(crust_script_destroy(arena));
 }
 
+// The target CRT determines which exception flags a decimal conversion sets.
+static int parse_flags(const char *text, bool valid)
+{
+    CrustSource source = {"literal", (const unsigned char *)text, strlen(text), 1};
+    CrustContext ctx;
+    CrustTypeKind type;
+    uint64_t bits;
+    int flags;
+    crust_context_init(&ctx, NULL);
+    CHECK(feclearexcept(FE_ALL_EXCEPT) == 0);
+    CHECK(crust_try_float_literal(&ctx, &source, 0, source.size, &type, &bits) == valid);
+    flags = fetestexcept(FE_ALL_EXCEPT);
+    crust_context_destroy(&ctx);
+    CHECK(feclearexcept(FE_ALL_EXCEPT) == 0);
+    return flags;
+}
+
 static void float_environment(void)
 {
     const char overflow[] = "fn overflow() -> f64 { return 1e309f64; }";
@@ -291,15 +308,17 @@ static void float_environment(void)
     fenv_t saved;
     CHECK(fegetenv(&saved) == 0);
     CHECK(fesetenv(FE_DFL_ENV) == 0);
+    int overflow_flags = parse_flags("1e309f64", false);
     rejected(overflow, sizeof(overflow) - 1, ARENA);
-    CHECK(fetestexcept(FE_OVERFLOW));
+    CHECK(fetestexcept(FE_ALL_EXCEPT) == overflow_flags);
     CHECK(fesetround(FE_DOWNWARD) == 0);
-    CHECK(feclearexcept(FE_ALL_EXCEPT) == 0);
+    int literal_flags = parse_flags("1.0000000000000002f64", true);
     CHECK(feraiseexcept(FE_INVALID) == 0);
     module = compile("fn literal() -> f64 { return 1.0000000000000002f64; }"
                      "fn ratio() -> f64 { return 1f64 / 10f64; }"
                      "fn fail() -> unit { var x: f64 = 1f64 / 0f64; trap; }");
-    CHECK(fegetround() == FE_DOWNWARD && fetestexcept(FE_ALL_EXCEPT) == (FE_INVALID | FE_INEXACT));
+    CHECK(fegetround() == FE_DOWNWARD &&
+          fetestexcept(FE_ALL_EXCEPT) == (FE_INVALID | literal_flags));
     CHECK(feclearexcept(FE_INEXACT) == 0);
     script = instance(module, DATA_END, 1);
     CHECK(crust_script_release(module));
@@ -363,7 +382,6 @@ static void scheduler(void)
     CHECK(crust_script_start(a, "top", args, 2, &result) == CRUST_SCRIPT_YIELDED);
     CHECK(crust_script_start(a, "top", args, 2, NULL) == CRUST_SCRIPT_INVALID);
     CHECK(crust_script_read(a, 32, &entries, sizeof(entries)) && entries == 0);
-    alarm(15);
     do {
         interrupt_loop(a);
         CHECK(crust_script_read(a, 32, &entries, sizeof(entries)));
@@ -381,7 +399,6 @@ static void scheduler(void)
     CHECK(crust_script_resume(a, NULL) == CRUST_SCRIPT_INVALID);
     crust_script_interrupt(a);
     CHECK(crust_script_start(a, "top", args, 2, NULL) == CRUST_SCRIPT_YIELDED);
-    alarm(0);
     CHECK(crust_script_destroy(a));
     CHECK(crust_script_destroy(b));
 }

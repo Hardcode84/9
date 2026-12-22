@@ -18,7 +18,7 @@ fn sj_free_module(m: *ScriptModule) -> unit {
 }
 
 fn sj_release(m: *ScriptModule) -> bool {
-    if m == null(*ScriptModule) || sj_drop_ref(&m -> refs, 1usize, SJ_ACQ_REL) != 1usize {
+    if m == null(*ScriptModule) || sj_drop(&m -> refs) != 1usize {
         return true;
     }
     if !script_unmap(m) {
@@ -80,8 +80,7 @@ fn sj_storage(m: *ScriptModule, depth: usize) -> *ScriptInstance {
     }
     s -> functions = m -> functions;
     s -> stride = (m -> slots + 3usize) * sizeof(u64);
-    s -> service = sj_service;
-    s -> check = sj_check_request;
+    script_services(s);
     s -> view.module = m;
     s -> view.data = sj_calloc(m -> size, 1usize);
     s -> slots = sj_calloc(depth, s -> stride) as *u64;
@@ -117,6 +116,10 @@ fn sj_create(
         sj_error(error, 0usize, "invalid script capacities or bindings");
         return null(*ScriptInstance);
     }
+    if m -> code_size == 0usize {
+        sj_error(error, 0usize, "script module pending release");
+        return null(*ScriptInstance);
+    }
     var s: *ScriptInstance = sj_storage(m, depth);
     if s == null(*ScriptInstance) {
         sj_error(error, 0usize, "cannot allocate script storage");
@@ -128,7 +131,7 @@ fn sj_create(
         sj_free_instance(s);
         return null(*ScriptInstance);
     }
-    sj_add_ref(&m -> refs, 1usize, SJ_RELAXED);
+    sj_retain(&m -> refs);
     return s;
 }
 
@@ -157,11 +160,11 @@ fn sj_view_write(v: *ScriptView, off: usize, data: *u8, n: usize) -> bool {
 }
 
 fn sj_acquire(s: *ScriptInstance) -> bool {
-    return s != null(*ScriptInstance) && sj_exchange(&s -> busy, 1u32, SJ_ACQUIRE) == 0u32;
+    return s != null(*ScriptInstance) && sj_swap_acquire(&s -> busy, 1u32) == 0u32;
 }
 
 fn sj_unlock(s: *ScriptInstance) -> unit {
-    sj_store_flag(&s -> busy, 0u32, SJ_RELEASE);
+    sj_store_release(&s -> busy, 0u32);
 }
 
 fn sj_destroy(s: *ScriptInstance) -> bool {
@@ -172,6 +175,9 @@ fn sj_destroy(s: *ScriptInstance) -> bool {
         return false;
     }
     if !sj_release(s -> view.module) {
+        if s -> view.module -> code_size == 0usize {
+            s -> state = CRUST_SCRIPT_TRAPPED;
+        }
         sj_unlock(s);
         return false;
     }
@@ -203,7 +209,7 @@ fn sj_write(s: *ScriptInstance, off: usize, data: *u8, n: usize) -> bool {
 }
 
 fn sj_interrupt(s: *ScriptInstance) -> unit {
-    sj_store_flag(&s -> interrupt, 1u32, SJ_RELEASE);
+    sj_store_release(&s -> interrupt, 1u32);
 }
 
 fn sj_set_poll(s: *ScriptInstance, callback: fn(*u8) -> bool, user: *u8) -> bool {

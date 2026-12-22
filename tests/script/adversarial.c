@@ -230,6 +230,36 @@ static void arithmetic_traps(void)
     CHECK(crust_script_release(module));
 }
 
+static void *deep_call(void *user)
+{
+    const uint64_t depth = 100000;
+    CrustScript *s = user;
+    CrustScriptResult result;
+    CHECK(crust_script_start(s, "sum", &depth, 1, &result) == CRUST_SCRIPT_DONE);
+    CHECK(result.value == depth * (depth + 1) / 2);
+    return NULL;
+}
+
+static void native_stack(void)
+{
+    const char source[] = "fn sum(n: usize) -> usize {"
+                          " if n == 0usize { return 0usize; }"
+                          " return n + sum(n - 1usize); }";
+    CrustScriptModule *m = crust_script_compile(source, sizeof(source) - 1, 1u << 20, NULL, NULL);
+    CrustScript *s;
+    pthread_attr_t attr;
+    pthread_t thread;
+    CHECK(m);
+    s = instance(m, DATA_END, 100001);
+    CHECK(crust_script_release(m));
+    CHECK(pthread_attr_init(&attr) == 0);
+    CHECK(pthread_attr_setstacksize(&attr, 65536) == 0);
+    CHECK(pthread_create(&thread, &attr, deep_call, s) == 0);
+    CHECK(pthread_attr_destroy(&attr) == 0);
+    CHECK(pthread_join(thread, NULL) == 0);
+    CHECK(crust_script_destroy(s));
+}
+
 static void stack_limits(void)
 {
     const uint64_t depth = 3;
@@ -362,6 +392,7 @@ int main(void)
     control_integrity();
     arithmetic_traps();
     stack_limits();
+    native_stack();
     float_environment();
     scheduler();
     puts("script: input, confinement, stacks, FP environment, and interleaving passed");

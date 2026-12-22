@@ -82,9 +82,10 @@ int __wrap_munmap(void *address, size_t size)
     return __real_munmap(address, size);
 }
 
-static bool read_value(void *user, CrustScriptView *view, const uint64_t *args, size_t count,
-                       uint64_t *result)
+static bool read_value(void *user, void *view, void *input, size_t count, void *output)
 {
+    const uint64_t *args = input;
+    uint64_t *result = output;
     (void)user;
     return count == 1 && crust_script_view_read(view, args[0], result, sizeof(*result));
 }

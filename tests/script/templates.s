@@ -99,8 +99,3 @@ op subss xmm0, xmm1
 op mulss xmm0, xmm1
 op divss xmm0, xmm1
 op movq rax, xmm0
-
-.byte 9f - . - 1
-xor eax, eax
-ret
-9:

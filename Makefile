@@ -463,9 +463,7 @@ $(BUILD)/script-test-failure: private override LDFLAGS += -Wl,--wrap=malloc,--wr
 $(BUILD)/script-integrate.o: tests/script/integrate.crs $(BUILD)/crust-c
 	$(BUILD)/crust-c --object --library --export integrate --cflag=-O2 -o $@ $<
 
-# Insert deterministic requests at the polls before the atomic calls get local linkage.
-$(BUILD)/script-test-interleave: tests/script/interleave.c tests/script/integration.h stages/script/script.h $(BUILD)/script-stage.o $(BUILD)/libcrust0.a
-	$(CC) $(CPPFLAGS) -Istages/script $(CFLAGS) $(STRICT) $(filter-out %.h,$^) $(LDFLAGS) -Wl,--wrap=__atomic_load_4,--wrap=__atomic_exchange_4,-Bstatic,-latomic,-Bdynamic -lm -o $@
+$(BUILD)/script-test-interleave: tests/script/integration.h
 
 $(BUILD)/script-test-integration: tests/script/integration.c tests/script/integration.h stages/script/script.h $(BUILD)/script-integrate.o $(SCRIPT_LIBS)
 	$(CC) $(CPPFLAGS) -Istages/script $(CFLAGS) $(STRICT) $(filter-out %.h,$^) $(LDFLAGS) -Wl,--wrap=crust_check_unit,--wrap=personality,--wrap=mprotect -lm -o $@

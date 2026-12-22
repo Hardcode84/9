@@ -104,7 +104,7 @@ fn sj_declare(p: *ScriptBuilder, d: *CrustDecl, id: usize) -> bool {
         return false;
     }
     sj_move(f -> name, name, length);
-    f -> offset = d -> loc.offset;
+    f -> offset = d -> loc.offset as u32;
     f -> count = d -> type -> param_count;
     f -> result = d -> type -> base -> kind;
     f -> signature = sj_signature(p, d -> type);
@@ -167,6 +167,10 @@ fn sj_declarations(p: *ScriptBuilder, api: *CrustDecl, guest: *CrustDecl) -> boo
         script_reject(p, 0usize, "script has no functions");
         return false;
     }
+    if m -> count > 0x7fffffffusize {
+        script_reject(p, 0usize, "too many script functions");
+        return false;
+    }
     m -> functions = sj_persist(p, m -> count, sizeof(ScriptFunction)) as *ScriptFunction;
     if m -> functions == null(*ScriptFunction) {
         return false;
@@ -218,12 +222,10 @@ fn sj_lower(p: *ScriptBuilder, api: *CrustDecl, guest: *CrustDecl) -> bool {
     while d != null(*CrustDecl) {
         if d -> kind == CRUST_D_FUNCTION {
             p -> function = &m -> functions[script_offset(p, d -> symbol) - 1usize];
-            p -> block = null(*ScriptBlock);
-            script_lower(p, d -> body);
+            script_lower(p, d);
             if p -> ctx -> error_count != 0usize {
                 return false;
             }
-            p -> function -> bytes = (p -> function -> bytes + 7usize) & ~7usize;
         }
         d = d -> next;
     }

@@ -69,9 +69,10 @@ static void host_environment(void)
     CHECK(fetestexcept(FE_ALL_EXCEPT) == FE_INVALID);
 }
 
-static bool change(void *user, CrustScriptView *v, const uint64_t *args, size_t count,
-                   uint64_t *result)
+static bool change(void *user, void *v, void *input, size_t count, void *output)
 {
+    const uint64_t *args = input;
+    uint64_t *result = output;
     Host *host = user;
     unsigned char bytes[4];
     host_environment();
@@ -97,9 +98,10 @@ static bool change(void *user, CrustScriptView *v, const uint64_t *args, size_t 
     return !host->fail;
 }
 
-static bool marker(void *user, CrustScriptView *view, const uint64_t *args, size_t count,
-                   uint64_t *result)
+static bool marker(void *user, void *view, void *input, size_t count, void *output)
 {
+    const uint64_t *args = input;
+    uint64_t *result = output;
     (void)user;
     (void)view;
     (void)args;

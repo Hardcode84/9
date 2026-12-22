@@ -83,7 +83,7 @@ def memoryKind (store : Bool) (code : Bytes) : Kind :=
 
 def classify (code : Bytes) : Kind :=
   match code with
-  | [0x31, 0xc0, 0xc3] => .done
+  | [] => .done
   | 0x48 :: 0x8b :: 0x87 :: t
   | 0x48 :: 0x89 :: 0x87 :: t
   | 0x4c :: 0x8b :: 0x97 :: t
@@ -113,15 +113,12 @@ def accept (count : Nat) : Nat → Nat → Bytes → Bool
         accept count k loc (code.drop op.length)
 
 def audit (count : Nat) (bytes : Bytes) : Bool :=
-  match bytes with
-  | 0xf3 :: 0x0f :: 0x1e :: 0xfa :: t =>
-    bytes.all (· < 256) && accept count t.length 0 t
-  | _ => false
+  bytes.all (· < 256) && accept count (bytes.length + 1) 0 bytes
 
 def signedAddress (base disp : Nat) : Nat :=
   (base + (if disp < 2^31 then disp else disp + 2^64 - 2^32)) % 2^64
 
-/-- Only modeled data accesses appear here. The terminal return uses the host's return slot. -/
+/-- A scalar span ends at the next native control or transfer template. -/
 def Safe (s : Slots) (i : Inputs) (n : Nat) : Nat → Nat → Bytes → Prop
   | 0, _, _ => False
   | k+1, loc, code =>
@@ -180,13 +177,10 @@ theorem accepted_safe (s : Slots) {i : Inputs} {n : Nat} (valid : Layout i n)
 
 theorem audit_safe (s : Slots) {i : Inputs} {n : Nat} (valid : Layout i n)
     {bytes : Bytes} (ok : audit s.count bytes = true) :
-    ∃ t, bytes = [0xf3, 0x0f, 0x1e, 0xfa] ++ t ∧ Safe s i n t.length 0 t := by
-  unfold audit at ok
-  split at ok
-  · exact ⟨_, rfl, accepted_safe s valid _ _ _ (Bool.and_eq_true_iff.mp ok).2⟩
-  · contradiction
+    Safe s i n (bytes.length + 1) 0 bytes :=
+  accepted_safe s valid _ _ _ (Bool.and_eq_true_iff.mp ok).2
 
-/-- Check each leaf dump. Each line gives the slot count followed by unsigned decimal bytes. -/
+/-- Check each scalar span. Each line gives the slot count followed by unsigned decimal bytes. -/
 def checkFile (path : String) : IO Unit := do
   let lines ← IO.FS.lines path
   if lines.isEmpty then throw (IO.userError "empty block capture")
@@ -195,6 +189,6 @@ def checkFile (path : String) : IO Unit := do
     let some (count :: bytes) := fields | throw (IO.userError "invalid block capture")
     unless audit count bytes do
       throw (IO.userError s!"unrecognized or unsafe block at line {index + 1}")
-  IO.println s!"Checked {lines.size} native script blocks"
+  IO.println s!"Checked {lines.size} native scalar spans"
 
 end Script.Blocks

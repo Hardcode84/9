@@ -24,9 +24,9 @@ typedef struct {
     const char *reason;
 } CrustScriptResult;
 
-/* A callback borrows the view and arguments until it returns. Return false to trap. */
-typedef bool (*CrustScriptCallback)(void *user, CrustScriptView *view, const uint64_t *args,
-                                    size_t count, uint64_t *result);
+/* Use the Crust pointer ABI. Borrow view as CrustScriptView *, args as
+ * const uint64_t * and result as uint64_t * until return. Return false to trap. */
+typedef bool (*CrustScriptCallback)(void *user, void *view, void *args, size_t count, void *result);
 
 typedef struct {
     const char *name;
@@ -59,5 +59,8 @@ bool crust_script_view_read(CrustScriptView *view, size_t offset, void *data, si
 CrustScriptStatus crust_script_start(CrustScript *script, const char *function,
                                      const uint64_t *args, size_t count, CrustScriptResult *result);
 CrustScriptStatus crust_script_resume(CrustScript *script, CrustScriptResult *result);
+/* Set the poll function on an idle or suspended instance. Return true to yield.
+ * Pass NULL to use only explicit interrupt requests. */
+bool crust_script_set_poll(CrustScript *script, bool (*callback)(void *), void *user);
 void crust_script_interrupt(CrustScript *script);
 #endif

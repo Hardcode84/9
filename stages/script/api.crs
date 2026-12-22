@@ -60,4 +60,7 @@ extern fn crust_script_start(
     result: *CrustScriptResult
 ) -> u32 = "crust_script_start";
 extern fn crust_script_resume(script: *u8, result: *CrustScriptResult) -> u32 = "crust_script_resume";
+// Set the poll function on an idle or suspended instance. Return true to yield.
+// Pass a null function to use only explicit interrupt requests.
+extern fn crust_script_set_poll(script: *u8, callback: fn(*u8) -> bool, user: *u8) -> bool = "crust_script_set_poll";
 extern fn crust_script_interrupt(script: *u8) -> unit = "crust_script_interrupt";

@@ -91,20 +91,22 @@ fn sj_extend(p: *ScriptBuilder, size: u64) -> unit {
 }
 
 fn sj_cast(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
-    if crust_type_float(e -> left -> type) || crust_type_float(e -> type) {
-        sj_end(p, SJ_CONVERT, null(*ScriptBlock), dst, e -> loc.offset, e);
-        sj_start(p, null(*ScriptBlock));
+    var from: *CrustType = e -> left -> type;
+    var to: *CrustType = e -> type;
+    if from -> kind == to -> kind {
         return;
     }
     sj_get(p, dst);
-    if e -> type -> kind == CRUST_T_BOOL {
+    if crust_type_float(from) {
+        sj_from_float(p, from, to);
+    } else if crust_type_float(to) {
+        sj_from_integer(p, from, to -> kind == CRUST_T_F64);
+    } else if to -> kind == CRUST_T_BOOL {
         sj_bool(p);
-    } else {
-        if crust_type_signed(e -> left -> type) {
-            sj_extend(p, e -> left -> type -> size);
-        }
-        sj_truncate(p, e -> type -> size);
+    } else if crust_type_signed(from) {
+        sj_extend(p, from -> size);
     }
+    sj_truncate(p, to -> size);
     sj_put(p, dst);
 }
 
@@ -265,11 +267,6 @@ fn sj_float(p: *ScriptBuilder, op: u32, wide: bool) -> unit {
 fn sj_binary(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
     var t: *CrustType = e -> left -> type;
     var op: u32 = e -> op;
-    if !crust_type_float(t) && op >= CRUST_OP_DIV && op <= CRUST_OP_SHR {
-        sj_end(p, SJ_INTEGER, null(*ScriptBlock), dst, e -> loc.offset, e);
-        sj_start(p, null(*ScriptBlock));
-        return;
-    }
     if t -> kind == CRUST_T_POINTER && op <= CRUST_OP_SUB {
         sj_scaled_operands(p, dst, t -> base -> size);
     } else {
@@ -278,6 +275,8 @@ fn sj_binary(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
     }
     if crust_type_float(t) {
         sj_float(p, op, t -> kind == CRUST_T_F64);
+    } else if op >= CRUST_OP_DIV && op <= CRUST_OP_SHR {
+        sj_checked_math(p, e);
     } else {
         sj_int(p, op, t);
     }

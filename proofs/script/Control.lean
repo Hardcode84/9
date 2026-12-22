@@ -3,14 +3,13 @@
 import Std
 
 /-!
-The control model starts at the boundary between native blocks and the
-dispatcher. It assumes that each leaf can change its entire temporary area
+The control model observes native control transfers. Each scalar span can change its entire temporary area
 and the entire guest arena, but cannot change the frame links, block, cursor,
 or call descriptor. The module supplies the finite graph and call sites.
 Guest data is abstract. The host can edit the arena during suspension.
 Block IDs are ranks in order of increasing native code address.
 The model linearizes an interrupt at its store and a poll at its load or
-consuming exchange. A thread that owns the instance serializes other actions.
+consuming exchange. A host poll can also request suspension. A thread that owns the instance serializes other actions.
 Assume successful platform operations to save and restore the host numeric
 environment. The trace omits rejected API operations that preserve state.
 -/
@@ -90,36 +89,36 @@ def enter (s : Image n) (entry : Fin n) (sp : Nat)
     (t args : Slots) : Image n :=
   ⟨⟨entry, sp, args⟩, { s.top with slots := t } :: s.older⟩
 
-/-- All data results of leaf blocks and successful imports can be arbitrary. -/
+/-- All data results of scalar spans and successful imports can be arbitrary. -/
 inductive Step (g : Graph n) : Instance n → Event n → Instance n → Prop where
   | request {p b} (alive : p ≠ .discarded) :
       Step g ⟨p, b⟩ (plain .request) ⟨p, true⟩
-  | start {b pc sp t} (entry : g.entry pc) :
+  | start {b pc sp t} {stop : Bool} (entry : g.entry pc) :
       Step g ⟨.ready, b⟩
-        (checked .start ⟨⟨pc, sp, t⟩, []⟩ b)
-        (poll ⟨⟨pc, sp, t⟩, []⟩ b)
+        (checked .start ⟨⟨pc, sp, t⟩, []⟩ (b || stop))
+        (poll ⟨⟨pc, sp, t⟩, []⟩ (b || stop))
   | startFailure {b} : Step g ⟨.ready, b⟩ (plain .trap) ⟨.failed, b⟩
-  | branch {s b pc t}
+  | branch {s b pc t} {stop : Bool}
       (allowed : g.edge s.top.pc pc) (same : g.owner pc = g.owner s.top.pc) :
       Step g (running s b)
-        (if pc ≤ s.top.pc then checked .advance (advance s pc t) b else plain .advance)
-        (if pc ≤ s.top.pc then poll (advance s pc t) b else running (advance s pc t) b)
-  | invoke {s b site pc sp t args}
+        (if pc ≤ s.top.pc then checked .advance (advance s pc t) (b || stop) else plain .advance)
+        (if pc ≤ s.top.pc then poll (advance s pc t) (b || stop) else running (advance s pc t) b)
+  | invoke {s b site pc sp t args} {stop : Bool}
       (issued : g.site s.top.pc = some site)
       (next : site.next.val = s.top.pc.val + 1)
       (same : g.owner site.next = g.owner s.top.pc)
       (entry : g.entry pc) :
       Step g (running s b)
         (checked (.invoke { s.top with slots := t } site.dest)
-          (enter s pc sp t args) b)
-        (poll (enter s pc sp t args) b)
-  | callback {s b site t}
+          (enter s pc sp t args) (b || stop))
+        (poll (enter s pc sp t args) (b || stop))
+  | callback {s b site t} {stop : Bool}
       (issued : g.site s.top.pc = some site)
       (next : site.next.val = s.top.pc.val + 1)
       (same : g.owner site.next = g.owner s.top.pc) :
       Step g (running s b)
-        (checked .advance (advance s site.next t) b)
-        (poll (advance s site.next t) b)
+        (checked .advance (advance s site.next t) (b || stop))
+        (poll (advance s site.next t) (b || stop))
   | ret {top caller older b site v} (link : g.site caller.pc = some site) :
       Step g (running ⟨top, caller :: older⟩ b)
         (plain (.returned v (resumeCaller caller site v)))
@@ -250,9 +249,9 @@ theorem auditTrace {g : Graph n} {events final}
   auditTraceAux h rfl
 
 /-!
-Between two polls the dispatcher must advance in the same function or pop
+Between two polls native execution must advance in the same function or pop
 a frame. The rank may increase on a call, which always polls. The bound
-counts dispatcher steps. It gives no time limit for the host or a block.
+counts control transfers. It gives no time limit for the host or a block.
 -/
 
 def rank (v : Instance n) : Nat :=
@@ -289,7 +288,7 @@ private theorem noPollStep {g : Graph n} {v e w}
   | resume => exact False.elim (internal _ rfl)
   | discard => exact Nat.zero_le _
 
-/-- Any segment without a poll or host resume has a bound on nonterminal block dispatches. -/
+/-- Any segment without a poll or host resume has a bound on nonterminal transfers. -/
 theorem pollCoverage {g : Graph n} {v events w}
     (steps : Trace (Step g) v events w)
     (skip : ∀ e ∈ events, e.polled = false ∧ ∀ s, e.action ≠ .resume s) :

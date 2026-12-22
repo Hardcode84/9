@@ -3,7 +3,7 @@
 import Std
 
 /-!
-The dispatcher takes byte counts and field layouts from the checker. A
+The compiler takes byte counts and field layouts from the checker. A
 nonempty aggregate occupies consecutive 64-bit slots. A transfer starts at
 the selected slot of the active row. Guest addresses and element indices
 are arbitrary. The arena, temporary rows and frame links are disjoint.

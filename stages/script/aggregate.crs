@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-const SJ_COPY: u32 = 9u32;
 const SJ_LOAD: u32 = 0u32;
 const SJ_STORE: u32 = 1u32;
 const SJ_PACK: u32 = 2u32;
@@ -16,9 +15,47 @@ fn sj_transfer(
     part: *CrustType,
     offset: usize
 ) -> unit {
-    sj_end(p, SJ_COPY, null(*ScriptBlock), dst, offset, null(*CrustExpr));
-    script_copy(p, op, total, pos, part);
-    sj_start(p, null(*ScriptBlock));
+    if total > (p -> module -> size as u64) {
+        script_reject(p, offset, "aggregate exceeds arena");
+        return;
+    }
+    var words: usize = ((total + 7u64) / 8u64) as usize;
+    var end: usize = dst + words;
+    var slot: u32 = script_displacement(p, dst);
+    script_displacement(p, end - 1usize);
+    var width: u32 = part -> size as u32;
+    if op == SJ_LOAD {
+        sj_get(p, dst);
+        native_read(p, width, offset as u32, slot);
+    } else if op == SJ_STORE {
+        script_displacement(p, end);
+        sj_get(p, dst);
+        native_write(p, width, offset as u32, slot + 8u32);
+    } else if op == SJ_PACK {
+        script_displacement(p, end + sj_slots(part) - 1usize);
+        native_copy(p, script_displacement(p, end), slot + (pos as u32), width);
+    } else {
+        if op == SJ_ELEMENT {
+            native_element(
+                p,
+                script_displacement(p, end),
+                (total / part -> size) as u32,
+                offset as u32,
+                width,
+                slot
+            );
+        } else {
+            native_copy(p, slot + (pos as u32), slot, width);
+        }
+        if crust_type_scalar(part) {
+            sj_get(p, dst);
+            sj_truncate(p, part -> size);
+            if part -> kind == CRUST_T_BOOL {
+                sj_bool(p);
+            }
+            sj_put(p, dst);
+        }
+    }
 }
 
 fn sj_slots(t: *CrustType) -> usize {

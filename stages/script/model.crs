@@ -1,25 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
-record ScriptCopy {
-    size: usize;
-    width: usize;
-    pos: usize;
-    op: u32;
-    kind: u32;
+// Linux x86-64 System V, LP64. The fenv_t storage includes the x87 state and MXCSR.
+record ScriptEnvironment {
+    words: [u32; 8];
 }
 
-record ScriptBlock {
-    copy: *ScriptCopy;
-    next: *ScriptBlock;
-    target: *ScriptBlock;
-    signature: usize;
+record ScriptFixup {
+    next: *ScriptFixup;
+    at: usize;
+}
+
+record ScriptLabel {
+    pending: *ScriptFixup;
     code: usize;
-    offset: usize;
-    slot: usize;
-    exit: u32;
-    op: u32;
-    from: u32;
-    to: u32;
 }
 
 record ScriptParam {
@@ -27,15 +20,17 @@ record ScriptParam {
     kind: u32;
 }
 
+// Native calls index this table by a checked one-based function ID.
 record ScriptFunction {
-    entry: *ScriptBlock;
+    invoke: usize;
+    signature: usize;
+    entry: usize;
     params: *ScriptParam;
     name: *u8;
     count: usize;
-    signature: usize;
     bytes: usize;
-    offset: usize;
     result: u32;
+    offset: u32;
 }
 
 record ScriptModule {
@@ -56,7 +51,6 @@ record ScriptBuilder {
     ctx: *CrustContext;
     module: *ScriptModule;
     function: *ScriptFunction;
-    block: *ScriptBlock;
     types: **CrustType;
     signatures: usize;
     initial: *u8;
@@ -68,24 +62,27 @@ record ScriptBuilder {
     capacity: usize;
 }
 
-record ScriptFrame {
-    block: *ScriptBlock;
-    base: usize;
-}
-
 record ScriptView {
     data: *u8;
     module: *ScriptModule;
 }
 
 record ScriptInstance {
+    host: ScriptEnvironment;
     view: ScriptView;
-    frames: *ScriptFrame;
+    functions: *ScriptFunction;
     slots: *u64;
-    bindings: *CrustScriptBinding;
-    depth: usize;
-    capacity: usize;
+    row: *u64;
+    last: *u64;
+    stride: usize;
+    pc: *u8;
+    base: usize;
     limit: usize;
+    bindings: *CrustScriptBinding;
+    service: fn(*ScriptInstance, *u64, u32) -> u64;
+    check: fn(*ScriptInstance) -> u64;
+    callback: fn(*u8) -> bool;
+    user: *u8;
     interrupt: u32;
     busy: u32;
     state: u32;

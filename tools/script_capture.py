@@ -1,0 +1,180 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Check native function captures against the assembly and scalar vocabularies."""
+
+from script_templates import forms
+
+# Independent LP64 layout for the protected fields used by native.s.
+LAYOUT = {
+    "func_size": 64,
+    "func_invoke": 0,
+    "func_signature": 8,
+    "inst_functions": 48,
+    "inst_row": 64,
+    "inst_last": 72,
+    "inst_stride": 80,
+    "inst_pc": 88,
+    "inst_base": 96,
+    "inst_limit": 104,
+    "inst_service": 120,
+    "inst_check": 128,
+    "inst_callback": 136,
+    "inst_interrupt": 152,
+}
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def scalar_forms(data):
+    code = data.read_bytes()
+    # The first seven forms have fixed positions in Check.lean.
+    args = [{}, {2: "lo", 6: "hi"}, *[{3: "disp"}] * 4, {2: "loc"}]
+    i = 0
+    while code:
+        n = code[0]
+        require(0 < n < len(code), "invalid reference length")
+        yield "landing" if i == 0 else "scalar", code[1 : n + 1], args[i] if i < len(args) else {}
+        code = code[n + 1 :]
+        i += 1
+
+
+def decode(code, pc, vocabulary):
+    for name, template, fields in vocabulary:
+        actual = bytearray(code[pc : pc + len(template)])
+        if len(actual) != len(template):
+            continue
+        values = {}
+        for i, key in fields.items():
+            value = int.from_bytes(actual[i : i + 4], "little", signed=key == "destination")
+            if key in values and values[key] != value:
+                break
+            values[key] = value
+            actual[i : i + 4] = template[i : i + 4]
+        else:
+            if actual == template:
+                if "destination" in values:
+                    offset = next(i for i, key in fields.items() if key == "destination")
+                    values["destination"] += pc + offset + 4
+                return name, values, pc + len(template)
+    raise ValueError(f"unrecognized instruction at {pc}: {code[pc:pc+16].hex()}")
+
+
+def check_fields(name, fields, slots, signatures, count):
+    for key, value in fields.items():
+        if key.startswith(("inst_", "func_")):
+            require(value == LAYOUT[key], f"wrong offset for {key}")
+    if "bits" in fields:
+        require(fields["bits"] in (8, 16, 32, 64), "bad arithmetic width")
+    if name == "native_invoke":
+        require(fields["count"] == count, "incorrect function count")
+        arity = signatures.get(fields["signature"])
+        require(arity is not None, "missing signature in capture")
+        offset = fields["slot"]
+        require(offset % 8 == 0 and offset + (1 + arity) * 8 <= slots * 8, "call row overflow")
+    if "width" in fields:
+        width = fields["width"]
+        offset = fields["slot"]
+        require(0 < width <= 2**31 and offset + width <= slots * 8, "copy row overflow")
+        if name == "native_copy":
+            require(offset <= fields["source"] <= slots * 8 - width, "invalid forward copy")
+        if name == "native_element":
+            require(
+                fields["source"] + 8 <= slots * 8
+                and 0 < fields["count"]
+                and offset + fields["count"] * width <= fields["source"],
+                "invalid element range",
+            )
+
+
+def check_function(record, vocabulary, signatures, entries, base, spans):
+    slots, _, arity, frame, invoke, *raw = record
+    code = bytes(raw)
+    pc, names, targets = 0, {}, []
+    while pc < len(code):
+        name, fields, end = decode(code, pc, vocabulary)
+        names[pc] = name
+        check_fields(name, fields, slots, signatures, len(entries))
+        if name == "native_direct":
+            callee = entries.get(base + fields["destination"])
+            require(callee is not None, "direct call outside entry table")
+            require(
+                fields["slot"] % 8 == 0 and fields["slot"] + (callee + 1) * 8 <= slots * 8,
+                "direct call overflow",
+            )
+        elif "destination" in fields:
+            targets.append((pc, fields["destination"]))
+        if name == "native_enter":
+            require(pc == invoke and fields["frame"] == frame, "incorrect callee entry")
+        if name.startswith("native_param"):
+            require(
+                pc > invoke and fields["field"] + int(name[-1]) <= frame, "parameter outside frame"
+            )
+            require(
+                fields["source"] == 8 * (len(names) - list(names).index(invoke) - 1),
+                "parameter order",
+            )
+        pc = end
+    pcs = list(names)
+    sequence = list(names.values())
+    require(sequence[:3] == ["native_prefix", "landing", "native_poll"], "missing entry poll")
+    require(sequence.count("native_prefix") == sequence.count("landing") == 1, "extra entry")
+    require(names.get(invoke) == "native_enter" and sequence[-1] == "native_jump", "bad call entry")
+    require(
+        sequence[-arity - 3 : -arity - 1] == ["native_return", "native_enter"],
+        "fallthrough into call entry",
+    )
+    require(all(op.startswith("native_param") for op in sequence[-arity - 1 : -1]), "bad prologue")
+    boundaries = set()
+    for src, dst in targets:
+        i = pcs.index(src)
+        require(dst in names and pcs[2] <= dst < invoke, "transfer outside function body")
+        if src > invoke:
+            require(dst == pcs[2], "callee skipped entry poll")
+        elif names[src] == "native_invoke":
+            require(sequence[i + 1] == "native_poll" and dst == pcs[i + 2], "bad continuation")
+        elif dst <= src:
+            require(
+                names[src] == "native_jump" and sequence[i - 1] == "native_poll" and dst < src,
+                "missing poll",
+            )
+        boundaries.add(dst)
+    for src, dst in targets:
+        if dst < src < invoke:
+            require(src not in boundaries, "branch skips poll")
+    start = None
+    for pc, name in names.items():
+        if start is not None and (name != "scalar" or pc in boundaries):
+            print(slots, *code[start:pc], file=spans)
+            start = None
+        if start is None and name == "scalar":
+            start = pc
+    return set(sequence)
+
+
+def check_capture(work, capture, data, span_file):
+    native = list(forms(work))
+    vocabulary = sorted(native + list(scalar_forms(data)), key=lambda form: -len(form[1]))
+    records = [list(map(int, line.split())) for line in capture.read_text().splitlines()]
+    signatures = {record[1]: record[2] for record in records}
+    entries = {}
+    bases = []
+    base = 0
+    for record in records:
+        bases.append(base)
+        entries[base + record[4]] = record[2]
+        base += len(record) - 5
+    covered = set()
+    with span_file.open("w") as spans:
+        for i, record in enumerate(records):
+            try:
+                require(signatures[record[1]] == record[2], "signature arity mismatch")
+                covered.update(
+                    check_function(record, vocabulary, signatures, entries, bases[i], spans)
+                )
+            except ValueError as error:
+                raise SystemExit(f"function {i}: {error}") from error
+    missing = {name for name, _, _ in native} - covered
+    require(not missing, f"uncovered native templates: {sorted(missing)}")
+    print(f"Checked {len(records)} functions and {len(native)} native templates")

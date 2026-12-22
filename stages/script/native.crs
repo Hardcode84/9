@@ -1,0 +1,343 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Generated from proofs/script/native.s.
+
+fn native_prefix(p: *ScriptBuilder) -> unit {
+    script_append(p, "\x00\x00\x00\x00\x00\x00\x00\x00", 8usize);
+}
+
+fn native_poll(p: *ScriptBuilder) -> unit {
+    var start: usize = p -> used;
+    script_append(
+        p,
+        "\x4c\x8b\x5c\x24\x08\x41\x8b\x83\x00\x00\x00\x00\x49\x0b\x83\x00\x00\x00\x00\x74\x3c\x57\x56\x52\x51\x41\x50\x4c\x89\xdf\xff\x97\x00\x00\x00\x00\x41\x58\x59\x5a\x5e\x5f\x48\x85\xc0\x74\x22\x4c\x8b\x5c\x24\x08\x49\x89\xbb\x00\x00\x00\x00\x49\x89\x93\x00\x00\x00\x00\x4c\x8d\x15\x08\x00\x00\x00\x4d\x89\x93\x00\x00\x00\x00\xc3\xf3\x0f\x1e\xfa",
+        85usize
+    );
+    sj_patch(p, start + 8usize, offsetof(ScriptInstance, interrupt) as u32);
+    sj_patch(p, start + 15usize, offsetof(ScriptInstance, callback) as u32);
+    sj_patch(p, start + 32usize, offsetof(ScriptInstance, check) as u32);
+    sj_patch(p, start + 55usize, offsetof(ScriptInstance, row) as u32);
+    sj_patch(p, start + 62usize, offsetof(ScriptInstance, base) as u32);
+    sj_patch(p, start + 76usize, offsetof(ScriptInstance, pc) as u32);
+}
+
+fn native_jump(p: *ScriptBuilder, destination: *ScriptLabel) -> unit {
+    var start: usize = p -> used;
+    script_append(p, "\xe9\x00\x00\x00\x00", 5usize);
+    sj_link(p, start + 1usize, destination);
+}
+
+fn native_false(p: *ScriptBuilder, destination: *ScriptLabel) -> unit {
+    var start: usize = p -> used;
+    script_append(p, "\x48\x85\xc0\x0f\x84\x00\x00\x00\x00", 9usize);
+    sj_link(p, start + 5usize, destination);
+}
+
+fn native_true(p: *ScriptBuilder, destination: *ScriptLabel) -> unit {
+    var start: usize = p -> used;
+    script_append(p, "\x48\x85\xc0\x0f\x85\x00\x00\x00\x00", 9usize);
+    sj_link(p, start + 5usize, destination);
+}
+
+fn native_trap(p: *ScriptBuilder, loc: u32) -> unit {
+    var start: usize = p -> used;
+    script_append(
+        p,
+        "\x41\xbb\x02\x00\x00\x00\x49\xc1\xe3\x20\xb8\x00\x00\x00\x00\x4c\x09\xd8\xc3",
+        19usize
+    );
+    sj_patch(p, start + 11usize, loc);
+}
+
+fn native_direct(p: *ScriptBuilder, slot: u32, loc: u32, destination: *ScriptLabel) -> unit {
+    var start: usize = p -> used;
+    script_append(
+        p,
+        "\x4c\x8d\x97\x00\x00\x00\x00\x4c\x8d\x0d\x0b\x00\x00\x00\x41\xbb\x00\x00\x00\x00\xe9\x00\x00\x00\x00\xf3\x0f\x1e\xfa",
+        29usize
+    );
+    sj_patch(p, start + 3usize, slot);
+    sj_patch(p, start + 16usize, loc);
+    sj_link(p, start + 21usize, destination);
+}
+
+fn native_invoke(
+    p: *ScriptBuilder,
+    slot: u32,
+    count: u32,
+    loc: u32,
+    signature: u32,
+    destination: *ScriptLabel
+) -> unit {
+    var start: usize = p -> used;
+    script_append(
+        p,
+        "\x4c\x8d\x97\x00\x00\x00\x00\x49\x8b\x02\x48\xff\xc8\x48\x3d\x00\x00\x00\x00\x72\x13\x41\xbb\x04\x00\x00\x00\x49\xc1\xe3\x20\xb8\x00\x00\x00\x00\x4c\x09\xd8\xc3\x4c\x8b\x5c\x24\x08\x48\x69\xc0\x00\x00\x00\x00\x49\x03\x83\x00\x00\x00\x00\x48\x81\xb8\x00\x00\x00\x00\x00\x00\x00\x00\x74\x13\x41\xbb\x05\x00\x00\x00\x49\xc1\xe3\x20\xb8\x00\x00\x00\x00\x4c\x09\xd8\xc3\x48\x83\xb8\x00\x00\x00\x00\x00\x74\x16\x4c\x8d\x0d\x32\x00\x00\x00\x48\x8b\x80\x00\x00\x00\x00\x41\xbb\x00\x00\x00\x00\xff\xe0\x57\x56\x52\x51\x41\x50\x4c\x89\xdf\x4c\x89\xd6\xba\x00\x00\x00\x00\xff\x97\x00\x00\x00\x00\x41\x58\x59\x5a\x5e\x5f\x48\x85\xc0\x74\x0a\xc3\xf3\x0f\x1e\xfa\xe9\x00\x00\x00\x00",
+        167usize
+    );
+    sj_patch(p, start + 3usize, slot);
+    sj_patch(p, start + 15usize, count);
+    sj_patch(p, start + 32usize, loc);
+    sj_patch(p, start + 48usize, sizeof(ScriptFunction) as u32);
+    sj_patch(p, start + 55usize, offsetof(ScriptInstance, functions) as u32);
+    sj_patch(p, start + 62usize, offsetof(ScriptFunction, signature) as u32);
+    sj_patch(p, start + 66usize, signature);
+    sj_patch(p, start + 83usize, loc);
+    sj_patch(p, start + 94usize, offsetof(ScriptFunction, invoke) as u32);
+    sj_patch(p, start + 111usize, offsetof(ScriptFunction, invoke) as u32);
+    sj_patch(p, start + 117usize, loc);
+    sj_patch(p, start + 136usize, loc);
+    sj_patch(p, start + 142usize, offsetof(ScriptInstance, service) as u32);
+    sj_link(p, start + 163usize, destination);
+}
+
+fn native_enter(p: *ScriptBuilder, frame: u32) -> unit {
+    var start: usize = p -> used;
+    script_append(
+        p,
+        "\xf3\x0f\x1e\xfa\x48\x8b\x44\x24\x08\x48\x3b\xb8\x00\x00\x00\x00\x73\x40\xb8\x00\x00\x00\x00\x41\x53\x4c\x8b\x5c\x24\x10\x49\x03\x83\x00\x00\x00\x00\x41\x5b\x48\x39\xc2\x72\x26\x48\x8b\x44\x24\x08\x48\x03\xb8\x00\x00\x00\x00\x4c\x89\x4f\xe8\x48\x89\x57\xf0\x4c\x89\x57\xf8\xb8\x00\x00\x00\x00\x48\x29\xc2\x4c\x8d\x1c\x16\xeb\x0d\xb8\x03\x00\x00\x00\x48\xc1\xe0\x20\x4c\x09\xd8\xc3",
+        95usize
+    );
+    sj_patch(p, start + 12usize, offsetof(ScriptInstance, last) as u32);
+    sj_patch(p, start + 19usize, frame);
+    sj_patch(p, start + 33usize, offsetof(ScriptInstance, limit) as u32);
+    sj_patch(p, start + 52usize, offsetof(ScriptInstance, stride) as u32);
+    sj_patch(p, start + 69usize, frame);
+}
+
+fn native_param1(p: *ScriptBuilder, source: u32, field: u32) -> unit {
+    var start: usize = p -> used;
+    script_append(p, "\x49\x8b\x82\x00\x00\x00\x00\x41\x88\x83\x00\x00\x00\x00", 14usize);
+    sj_patch(p, start + 3usize, source);
+    sj_patch(p, start + 10usize, field);
+}
+
+fn native_param2(p: *ScriptBuilder, source: u32, field: u32) -> unit {
+    var start: usize = p -> used;
+    script_append(p, "\x49\x8b\x82\x00\x00\x00\x00\x66\x41\x89\x83\x00\x00\x00\x00", 15usize);
+    sj_patch(p, start + 3usize, source);
+    sj_patch(p, start + 11usize, field);
+}
+
+fn native_param4(p: *ScriptBuilder, source: u32, field: u32) -> unit {
+    var start: usize = p -> used;
+    script_append(p, "\x49\x8b\x82\x00\x00\x00\x00\x41\x89\x83\x00\x00\x00\x00", 14usize);
+    sj_patch(p, start + 3usize, source);
+    sj_patch(p, start + 10usize, field);
+}
+
+fn native_param8(p: *ScriptBuilder, source: u32, field: u32) -> unit {
+    var start: usize = p -> used;
+    script_append(p, "\x49\x8b\x82\x00\x00\x00\x00\x49\x89\x83\x00\x00\x00\x00", 14usize);
+    sj_patch(p, start + 3usize, source);
+    sj_patch(p, start + 10usize, field);
+}
+
+fn native_return(p: *ScriptBuilder) -> unit {
+    var start: usize = p -> used;
+    script_append(
+        p,
+        "\x4c\x8b\x5f\xe8\x4d\x85\xdb\x75\x03\x31\xc0\xc3\x48\x8b\x07\x4c\x8b\x57\xf8\x49\x89\x02\x48\x8b\x57\xf0\x48\x8b\x44\x24\x08\x48\x2b\xb8\x00\x00\x00\x00\x41\xff\xe3",
+        41usize
+    );
+    sj_patch(p, start + 34usize, offsetof(ScriptInstance, stride) as u32);
+}
+
+fn native_rhs8(p: *ScriptBuilder) -> unit {
+    script_append(p, "\x4d\x0f\xbe\xd2", 4usize);
+}
+
+fn native_rhs16(p: *ScriptBuilder) -> unit {
+    script_append(p, "\x4d\x0f\xbf\xd2", 4usize);
+}
+
+fn native_rhs32(p: *ScriptBuilder) -> unit {
+    script_append(p, "\x4d\x63\xd2", 3usize);
+}
+
+fn native_shl(p: *ScriptBuilder, bits: u32, loc: u32) -> unit {
+    var start: usize = p -> used;
+    script_append(
+        p,
+        "\x49\x81\xfa\x00\x00\x00\x00\x72\x13\x41\xbb\x07\x00\x00\x00\x49\xc1\xe3\x20\xb8\x00\x00\x00\x00\x4c\x09\xd8\xc3\x51\x44\x89\xd1\x48\xd3\xe0\x59",
+        36usize
+    );
+    sj_patch(p, start + 3usize, bits);
+    sj_patch(p, start + 20usize, loc);
+}
+
+fn native_shr(p: *ScriptBuilder, bits: u32, loc: u32) -> unit {
+    var start: usize = p -> used;
+    script_append(
+        p,
+        "\x49\x81\xfa\x00\x00\x00\x00\x72\x13\x41\xbb\x07\x00\x00\x00\x49\xc1\xe3\x20\xb8\x00\x00\x00\x00\x4c\x09\xd8\xc3\x51\x44\x89\xd1\x48\xd3\xe8\x59",
+        36usize
+    );
+    sj_patch(p, start + 3usize, bits);
+    sj_patch(p, start + 20usize, loc);
+}
+
+fn native_sar(p: *ScriptBuilder, bits: u32, loc: u32) -> unit {
+    var start: usize = p -> used;
+    script_append(
+        p,
+        "\x49\x81\xfa\x00\x00\x00\x00\x72\x13\x41\xbb\x07\x00\x00\x00\x49\xc1\xe3\x20\xb8\x00\x00\x00\x00\x4c\x09\xd8\xc3\x51\x44\x89\xd1\x48\xd3\xf8\x59",
+        36usize
+    );
+    sj_patch(p, start + 3usize, bits);
+    sj_patch(p, start + 20usize, loc);
+}
+
+fn native_idiv_quot(p: *ScriptBuilder, bits: u32, loc: u32) -> unit {
+    var start: usize = p -> used;
+    script_append(
+        p,
+        "\x4d\x85\xd2\x74\x27\x49\x83\xfa\xff\x75\x18\x51\xb9\x00\x00\x00\x00\xff\xc9\x49\xc7\xc3\xff\xff\xff\xff\x49\xd3\xe3\x59\x4c\x39\xd8\x74\x09\x52\x48\x99\x49\xf7\xfa\x5a\xeb\x13\x41\xbb\x07\x00\x00\x00\x49\xc1\xe3\x20\xb8\x00\x00\x00\x00\x4c\x09\xd8\xc3",
+        63usize
+    );
+    sj_patch(p, start + 13usize, bits);
+    sj_patch(p, start + 55usize, loc);
+}
+
+fn native_idiv_rem(p: *ScriptBuilder, bits: u32, loc: u32) -> unit {
+    var start: usize = p -> used;
+    script_append(
+        p,
+        "\x4d\x85\xd2\x74\x2a\x49\x83\xfa\xff\x75\x18\x51\xb9\x00\x00\x00\x00\xff\xc9\x49\xc7\xc3\xff\xff\xff\xff\x49\xd3\xe3\x59\x4c\x39\xd8\x74\x0c\x52\x48\x99\x49\xf7\xfa\x48\x89\xd0\x5a\xeb\x13\x41\xbb\x07\x00\x00\x00\x49\xc1\xe3\x20\xb8\x00\x00\x00\x00\x4c\x09\xd8\xc3",
+        66usize
+    );
+    sj_patch(p, start + 13usize, bits);
+    sj_patch(p, start + 58usize, loc);
+}
+
+fn native_div_quot(p: *ScriptBuilder, loc: u32) -> unit {
+    var start: usize = p -> used;
+    script_append(
+        p,
+        "\x4d\x85\xd2\x74\x09\x52\x31\xd2\x49\xf7\xf2\x5a\xeb\x13\x41\xbb\x07\x00\x00\x00\x49\xc1\xe3\x20\xb8\x00\x00\x00\x00\x4c\x09\xd8\xc3",
+        33usize
+    );
+    sj_patch(p, start + 25usize, loc);
+}
+
+fn native_div_rem(p: *ScriptBuilder, loc: u32) -> unit {
+    var start: usize = p -> used;
+    script_append(
+        p,
+        "\x4d\x85\xd2\x74\x0c\x52\x31\xd2\x49\xf7\xf2\x48\x89\xd0\x5a\xeb\x13\x41\xbb\x07\x00\x00\x00\x49\xc1\xe3\x20\xb8\x00\x00\x00\x00\x4c\x09\xd8\xc3",
+        36usize
+    );
+    sj_patch(p, start + 28usize, loc);
+}
+
+fn native_widen(p: *ScriptBuilder) -> unit {
+    script_append(p, "\xf3\x0f\x5a\xc0", 4usize);
+}
+
+fn native_narrow(p: *ScriptBuilder) -> unit {
+    script_append(p, "\xf2\x0f\x5a\xc0", 4usize);
+}
+
+fn native_truth(p: *ScriptBuilder) -> unit {
+    script_append(p, "\x48\xd1\xe0\x0f\x95\xc0\x0f\xb6\xc0", 9usize);
+}
+
+fn native_signedss(p: *ScriptBuilder) -> unit {
+    script_append(p, "\xf3\x48\x0f\x2a\xc0", 5usize);
+}
+
+fn native_unsignedss(p: *ScriptBuilder) -> unit {
+    script_append(
+        p,
+        "\x48\x85\xc0\x79\x18\x49\x89\xc2\x41\x83\xe2\x01\x48\xd1\xe8\x4c\x09\xd0\xf3\x48\x0f\x2a\xc0\xf3\x0f\x58\xc0\xeb\x05\xf3\x48\x0f\x2a\xc0",
+        34usize
+    );
+}
+
+fn native_signedsd(p: *ScriptBuilder) -> unit {
+    script_append(p, "\xf2\x48\x0f\x2a\xc0", 5usize);
+}
+
+fn native_unsignedsd(p: *ScriptBuilder) -> unit {
+    script_append(
+        p,
+        "\x48\x85\xc0\x79\x18\x49\x89\xc2\x41\x83\xe2\x01\x48\xd1\xe8\x4c\x09\xd0\xf2\x48\x0f\x2a\xc0\xf2\x0f\x58\xc0\xeb\x05\xf2\x48\x0f\x2a\xc0",
+        34usize
+    );
+}
+
+fn native_to_signed(p: *ScriptBuilder) -> unit {
+    script_append(
+        p,
+        "\x66\x0f\x2e\xc0\x7a\x2d\x49\xbb\x00\x00\x00\x00\x00\x00\xe0\x43\x66\x49\x0f\x6e\xcb\x66\x0f\x2e\xc1\x73\x1a\xf2\x4c\x0f\x2c\xd0\x49\x39\xc2\x4c\x0f\x4f\xd0\x48\xf7\xd0\x49\x39\xc2\x49\x0f\x4d\xc2\xeb\x02\x31\xc0",
+        53usize
+    );
+}
+
+fn native_to_unsigned(p: *ScriptBuilder) -> unit {
+    script_append(
+        p,
+        "\x66\x0f\xef\xc9\x66\x0f\x2e\xc1\x76\x2b\x49\xbb\x00\x00\x00\x00\x00\x00\xe0\x43\x66\x49\x0f\x6e\xcb\x66\x0f\x2e\xc1\x72\x1a\xf2\x0f\x5c\xc1\x66\x0f\x2e\xc1\x73\x1c\xf2\x4c\x0f\x2c\xd0\x49\x0f\xba\xea\x3f\xeb\x09\x31\xc0\xeb\x0c\xf2\x4c\x0f\x2c\xd0\x49\x39\xc2\x49\x0f\x42\xc2",
+        69usize
+    );
+}
+
+fn native_read(p: *ScriptBuilder, width: u32, loc: u32, slot: u32) -> unit {
+    var start: usize = p -> used;
+    script_append(
+        p,
+        "\x48\x21\xc8\x48\x83\xf8\x08\x72\x10\x41\xb9\x00\x00\x00\x00\x4e\x8d\x5c\x08\xff\x49\x39\xcb\x76\x13\x41\xbb\x08\x00\x00\x00\x49\xc1\xe3\x20\xb8\x00\x00\x00\x00\x4c\x09\xd8\xc3\x48\x01\xf0\x4c\x8d\x97\x00\x00\x00\x00\x56\x57\x51\x48\x89\xc6\x4c\x89\xd7\xb9\x00\x00\x00\x00\xf3\xa4\x59\x5f\x5e",
+        73usize
+    );
+    sj_patch(p, start + 11usize, width);
+    sj_patch(p, start + 36usize, loc);
+    sj_patch(p, start + 50usize, slot);
+    sj_patch(p, start + 64usize, width);
+}
+
+fn native_write(p: *ScriptBuilder, width: u32, loc: u32, slot: u32) -> unit {
+    var start: usize = p -> used;
+    script_append(
+        p,
+        "\x48\x21\xc8\x4c\x39\xc0\x72\x10\x41\xb9\x00\x00\x00\x00\x4e\x8d\x5c\x08\xff\x49\x39\xcb\x76\x13\x41\xbb\x08\x00\x00\x00\x49\xc1\xe3\x20\xb8\x00\x00\x00\x00\x4c\x09\xd8\xc3\x4c\x8d\x14\x06\x48\x8d\x87\x00\x00\x00\x00\x56\x57\x51\x48\x89\xc6\x4c\x89\xd7\xb9\x00\x00\x00\x00\xf3\xa4\x59\x5f\x5e",
+        73usize
+    );
+    sj_patch(p, start + 10usize, width);
+    sj_patch(p, start + 35usize, loc);
+    sj_patch(p, start + 50usize, slot);
+    sj_patch(p, start + 64usize, width);
+}
+
+fn native_copy(p: *ScriptBuilder, source: u32, slot: u32, width: u32) -> unit {
+    var start: usize = p -> used;
+    script_append(
+        p,
+        "\x48\x8d\x87\x00\x00\x00\x00\x4c\x8d\x97\x00\x00\x00\x00\x56\x57\x51\x48\x89\xc6\x4c\x89\xd7\xb9\x00\x00\x00\x00\xf3\xa4\x59\x5f\x5e",
+        33usize
+    );
+    sj_patch(p, start + 3usize, source);
+    sj_patch(p, start + 10usize, slot);
+    sj_patch(p, start + 24usize, width);
+}
+
+fn native_element(
+    p: *ScriptBuilder,
+    source: u32,
+    count: u32,
+    loc: u32,
+    width: u32,
+    slot: u32
+) -> unit {
+    var start: usize = p -> used;
+    script_append(
+        p,
+        "\x48\x8b\x87\x00\x00\x00\x00\x48\x3d\x00\x00\x00\x00\x72\x13\x41\xbb\x08\x00\x00\x00\x49\xc1\xe3\x20\xb8\x00\x00\x00\x00\x4c\x09\xd8\xc3\x48\x69\xc0\x00\x00\x00\x00\x4c\x8d\x97\x00\x00\x00\x00\x4c\x01\xd0\x56\x57\x51\x48\x89\xc6\x4c\x89\xd7\xb9\x00\x00\x00\x00\xf3\xa4\x59\x5f\x5e",
+        70usize
+    );
+    sj_patch(p, start + 3usize, source);
+    sj_patch(p, start + 9usize, count);
+    sj_patch(p, start + 26usize, loc);
+    sj_patch(p, start + 37usize, width);
+    sj_patch(p, start + 44usize, slot);
+    sj_patch(p, start + 61usize, width);
+}

@@ -24,7 +24,7 @@ fn script_append(p: *ScriptBuilder, data: *u8, count: usize) -> unit {
     if p -> ctx -> error_count != 0usize {
         return;
     }
-    if count > 0xffffffffusize - p -> used {
+    if count > 0x7fffffffusize - p -> used {
         script_reject(p, 0usize, "native code too large");
         return;
     }
@@ -64,42 +64,64 @@ fn script_displacement(p: *ScriptBuilder, index: usize) -> u32 {
     return (index * 8usize) as u32;
 }
 
-fn script_label(p: *ScriptBuilder, key: *CrustStmt) -> *ScriptBlock {
+fn script_label(p: *ScriptBuilder, key: usize) -> *ScriptLabel {
     if p -> ctx -> error_count != 0usize {
-        return null(*ScriptBlock);
+        return null(*ScriptLabel);
     }
-    if key != null(*CrustStmt) {
-        var found: *u8 = crust_map_get(&p -> labels, key as usize);
+    if key != 0usize {
+        var found: *u8 = crust_map_get(&p -> labels, key);
         if found != null(*u8) {
-            return found as *ScriptBlock;
+            return found as *ScriptLabel;
         }
     }
-    var block: *u8 = sj_persist(p, 1usize, sizeof(ScriptBlock));
-    if block != null(*u8) && key != null(*CrustStmt) && !crust_try_map_set(
+    var block: *u8 = crust_try_alloc(p -> ctx, sizeof(ScriptLabel), alignof(ScriptLabel));
+    if block != null(*u8) && key != 0usize && !crust_try_map_set(
         p -> ctx,
         &p -> labels,
-        key as usize,
+        key,
         block
     ) {
-        return null(*ScriptBlock);
+        return null(*ScriptLabel);
     }
-    return block as *ScriptBlock;
+    return block as *ScriptLabel;
 }
 
-fn script_enter(p: *ScriptBuilder, block: *ScriptBlock) -> unit {
-    if block == null(*ScriptBlock) {
-        block = script_label(p, null(*CrustStmt));
-        if block == null(*ScriptBlock) {
-            return;
-        }
+fn sj_patch(p: *ScriptBuilder, at: usize, value: u32) -> unit {
+    if p -> ctx -> error_count == 0usize {
+        sj_move(&p -> bytes[at], (&value) as *u8, 4usize);
     }
-    if p -> block == null(*ScriptBlock) {
-        p -> function -> entry = block;
-    } else {
-        p -> block -> next = block;
+}
+
+fn sj_link(p: *ScriptBuilder, at: usize, destination: *ScriptLabel) -> unit {
+    if p -> ctx -> error_count != 0usize {
+        return;
     }
-    p -> block = block;
+    if destination -> code != 0usize {
+        sj_patch(p, at, (destination -> code - at - 4usize) as u32);
+        return;
+    }
+    var fix: *ScriptFixup = crust_try_alloc(
+        p -> ctx,
+        sizeof(ScriptFixup),
+        alignof(ScriptFixup)
+    ) as *ScriptFixup;
+    if fix != null(*ScriptFixup) {
+        fix -> next = destination -> pending;
+        fix -> at = at;
+        destination -> pending = fix;
+    }
+}
+
+fn sj_mark(p: *ScriptBuilder, block: *ScriptLabel) -> unit {
+    if p -> ctx -> error_count != 0usize {
+        return;
+    }
     block -> code = p -> used;
+    var fix: *ScriptFixup = block -> pending;
+    while fix != null(*ScriptFixup) {
+        sj_patch(p, fix -> at, (p -> used - fix -> at - 4usize) as u32);
+        fix = fix -> next;
+    }
 }
 
 fn sj_signature(p: *ScriptBuilder, t: *CrustType) -> usize {
@@ -115,62 +137,6 @@ fn sj_signature(p: *ScriptBuilder, t: *CrustType) -> usize {
         i = i + 1usize;
     }
     return 0usize;
-}
-
-fn script_exit(
-    p: *ScriptBuilder,
-    kind: u32,
-    target: *ScriptBlock,
-    slot: usize,
-    offset: usize,
-    expr: *CrustExpr
-) -> unit {
-    if p -> ctx -> error_count != 0usize {
-        return;
-    }
-    var b: *ScriptBlock = p -> block;
-    b -> exit = kind;
-    b -> target = target;
-    b -> slot = slot;
-    b -> offset = offset;
-    script_displacement(p, slot);
-    if kind == SJ_CALL {
-        b -> signature = sj_signature(p, expr -> left -> type);
-        script_displacement(p, slot + expr -> arg_count);
-    } else if expr != null(*CrustExpr) {
-        b -> from = expr -> left -> type -> kind;
-        b -> to = expr -> type -> kind;
-        b -> op = expr -> op;
-    }
-}
-
-fn script_copy(p: *ScriptBuilder, op: u32, total: u64, pos: u64, part: *CrustType) -> unit {
-    if p -> ctx -> error_count != 0usize {
-        return;
-    }
-    var b: *ScriptBlock = p -> block;
-    if total > (p -> module -> size as u64) {
-        script_reject(p, b -> offset, "aggregate exceeds arena");
-        return;
-    }
-    var end: usize = b -> slot + ((total + 7u64) / 8u64) as usize;
-    if op == SJ_PACK {
-        end = end + sj_slots(part);
-    }
-    if op == SJ_STORE || op == SJ_ELEMENT {
-        end = end + 1usize;
-    }
-    script_displacement(p, end - 1usize);
-    b -> copy = sj_persist(p, 1usize, sizeof(ScriptCopy)) as *ScriptCopy;
-    if b -> copy != null(*ScriptCopy) {
-        *b -> copy = make ScriptCopy {
-            size: total as usize,
-            width: part -> size as usize,
-            pos: pos as usize,
-            op: op,
-            kind: part -> kind
-        };
-    }
 }
 
 fn sj_associate(p: *ScriptBuilder, symbol: *CrustSymbol, value: usize) -> bool {

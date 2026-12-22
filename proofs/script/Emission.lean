@@ -3,8 +3,7 @@
 import Blocks
 
 /-!
-A generated leaf has one entry and one terminal return. Each instruction
-before that return comes from the fixed vocabulary. Every displacement
+Each instruction in a scalar span comes from the fixed vocabulary. Every displacement
 denotes an allocated temporary slot. A source location fits after the
 addition of one for the trap status. Neither a bound on the number of
 operations nor a restriction on guest values is required.
@@ -54,10 +53,10 @@ def encode : Op count → Bytes
   | .store off w (some s) => location off ++ slotBytes .rhs s ++ template true w
 
 def body : List (Op count) → Bytes
-  | [] => [0x31, 0xc0, 0xc3]
+  | [] => []
   | op :: ops => encode op ++ body ops
 
-def emit (ops : List (Op count)) := [0xf3, 0x0f, 0x1e, 0xfa] ++ body ops
+def landing : Bytes := [0xf3, 0x0f, 0x1e, 0xfa]
 
 private theorem regDecode (t : Bytes) :
     ∀ b ∈ pureOps, classify (b ++ t) = .alu t := by
@@ -108,10 +107,10 @@ theorem bytesFit (op : Op count) : (encode op).all (· < 256) = true := by
   | store off w rhs => cases rhs <;> simp [encode, location, le32Fits, slotFits, fits]
 
 private def Ready (count loc : Nat) (code : Bytes) :=
-  ∀ k, code.length ≤ k → accept count k loc code = true
+  ∀ k, code.length < k → accept count k loc code = true
 
 private theorem next {b t : Bytes} {k : Nat}
-    (size : (b ++ t).length ≤ k + 1) (pos : 0 < b.length) : t.length ≤ k := by
+    (size : (b ++ t).length < k + 1) (pos : 0 < b.length) : t.length < k := by
   rw [List.length_append] at size
   omega
 
@@ -184,18 +183,16 @@ private theorem ready (ops : List (Op count)) (loc : Nat) : Ready count loc (bod
         rw [encode, List.append_assoc, List.append_assoc]
         exact locReady off loc (slotReady .rhs s (memReady off true w (ih _)))
 
-theorem emitted_audits (ops : List (Op count)) : audit count (emit ops) = true := by
+theorem emitted_audits (ops : List (Op count)) : audit count (body ops) = true := by
   have bounded : (body ops).all (· < 256) = true := by
     induction ops with
     | nil => rfl
     | cons op ops ih => simp only [body, List.all_append, bytesFit, ih, Bool.and_self]
-  change ((emit ops).all (· < 256) && accept count (body ops).length 0 (body ops)) = true
-  rw [ready ops 0 _ (Nat.le_refl _)]
-  simp [emit, bounded]
+  exact Bool.and_eq_true_iff.mpr ⟨bounded, ready ops 0 _ (Nat.lt_succ_self _)⟩
 
 theorem emitted_safe (s : Slots) {i : Inputs} {n : Nat} (valid : Layout i n)
     (ops : List (Op s.count)) :
-    ∃ t, emit ops = [0xf3, 0x0f, 0x1e, 0xfa] ++ t ∧ Safe s i n t.length 0 t :=
+    Safe s i n ((body ops).length + 1) 0 (body ops) :=
   audit_safe s valid (emitted_audits ops)
 
 end Script.Emission

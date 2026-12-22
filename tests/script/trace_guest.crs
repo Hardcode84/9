@@ -47,3 +47,36 @@ fn narrow(a: *u8, b: *u16, c: *u32, d: u64) -> bool {
 fn arithmetic(p: *u64, x: u64, y: u64) -> unit {
     *(p + 1isize) = (x << 1u64) / (y >> 1u64) + x % y;
 }
+
+fn select(p: *Sample, i: usize) -> u64 {
+    *p = *p;
+    var a: [u64; 2] = make [u64; 2] {
+        p -> id,
+        p -> value as u64
+    };
+    *p = make Sample {
+        id: a[0usize],
+        value: a[1usize] as f64
+    };
+    return (
+        make [u64; 2] {
+            p -> id,
+            0u64
+        }
+    )[i];
+}
+fn signed(a: i8, b: i16, c: i32, d: i64) -> i64 {
+    return ((a / a) as i64) + ((b % b) as i64) + ((c / c) as i64) + (d >> d);
+}
+fn casts(n: u64, x: i32, r: f64) -> bool {
+    return ((n as f32) + (x as f32) > 0f32 && r as bool) || (r as i64) < (x as f64) as i64;
+}
+fn indirect(f: fn(f32, f32) -> f32, x: f32) -> f32 {
+    return f(x, 2f32);
+}
+fn recurse(n: usize) -> usize {
+    if n == 0usize {
+        return 0usize;
+    }
+    return recurse(n - 1usize) + n;
+}

@@ -17,37 +17,33 @@ fn decimal(value: usize) -> bool {
     return true;
 }
 
-fn emit(m: *ScriptModule, start: usize, end: usize) -> bool {
-    if start >= end || end > m -> code_size || !decimal(m -> slots) {
-        return false;
-    }
-    while start < end {
-        if putchar(32i32) < 0i32 || !decimal(m -> code[start] as usize) {
-            return false;
-        }
-        start = start + 1usize;
-    }
-    return putchar(10i32) >= 0i32;
+fn column(value: usize) -> bool {
+    return putchar(32i32) >= 0i32 && decimal(value);
 }
 
 fn capture(m: *ScriptModule) -> bool {
     var i: usize = 0usize;
     while i < m -> count {
-        var block: *ScriptBlock = m -> functions[i].entry;
+        var f: *ScriptFunction = &m -> functions[i];
+        var start: usize = f -> entry - 8usize;
         var end: usize = m -> code_size;
         i = i + 1usize;
         if i < m -> count {
-            end = m -> functions[i].entry -> code;
+            end = m -> functions[i].entry - 8usize;
         }
-        while block != null(*ScriptBlock) {
-            var limit: usize = end;
-            if block -> next != null(*ScriptBlock) {
-                limit = block -> next -> code;
-            }
-            if !emit(m, block -> code, limit) {
+        if start >= end || end > m -> code_size || !decimal(m -> slots) || !column(f -> signature) || !column(
+            f -> count
+        ) || !column(f -> bytes) || !column(f -> invoke - (m -> code as usize) - start) {
+            return false;
+        }
+        while start < end {
+            if !column(m -> code[start] as usize) {
                 return false;
             }
-            block = block -> next;
+            start = start + 1usize;
+        }
+        if putchar(10i32) < 0i32 {
+            return false;
         }
     }
     return flush(null(*u8)) == 0i32;

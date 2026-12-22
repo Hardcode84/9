@@ -4,8 +4,8 @@ import Emission
 
 /-!
 The byte model permits an arbitrary change to each written byte. It
-overapproximates every temporary access as a write. Hardware reads the
-native return address on exit. The entry and exit stubs own that address.
+overapproximates every temporary access as a write. A trap exits through the
+host return address. Normal execution continues at the next template.
 -/
 namespace Script.Isolation
 
@@ -109,14 +109,12 @@ theorem frame {s : Slots} {i : Inputs} {n x loc : Nat} {code : Bytes}
         exact write x (by have := out.2; omega)
       · rw [write]
 
-/-- Every protected byte survives any complete or trapped native block. -/
+/-- Every protected byte survives any complete or trapped native scalar span. -/
 theorem preserved (s : Slots) {i : Inputs} {n : Nat} (layout : Layout i n)
     (ops : List (Op s.count)) {before after : Heap}
-    (exec : Run s i 0 ((emit ops).drop 4) before after)
+    (exec : Run s i 0 (body ops) before after)
     (x : Nat) (out : Protected s i n x) :
     after x = before x := by
-  obtain ⟨t, start, safe⟩ := emitted_safe s layout ops
-  rw [start] at exec
-  exact frame exec out safe
+  exact frame exec out (emitted_safe s layout ops)
 
 end Script.Isolation

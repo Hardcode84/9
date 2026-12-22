@@ -1,34 +1,26 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "integration.h"
 
-uint32_t __real___atomic_load_4(const volatile void *, int);
-uint32_t __wrap___atomic_load_4(const volatile void *, int);
-uint32_t __real___atomic_exchange_4(volatile void *, uint32_t, int);
-uint32_t __wrap___atomic_exchange_4(volatile void *, uint32_t, int);
+#include <fenv.h>
 
-static CrustScript *interrupt_target;
-static unsigned polls;
-static const volatile void *interrupt_flag;
+typedef struct {
+    CrustScript *active;
+    unsigned polls;
+} Scheduler;
 
-uint32_t __wrap___atomic_load_4(const volatile void *ptr, int order)
+static bool schedule(void *user)
 {
-    if (interrupt_target && ++polls == 2) {
-        interrupt_flag = ptr;
-        crust_script_interrupt(interrupt_target);
-        interrupt_target = NULL;
+    Scheduler *host = user;
+    CHECK(fegetround() == FE_UPWARD);
+    CHECK(fesetround(FE_DOWNWARD) == 0);
+    CHECK(!crust_script_set_poll(host->active, NULL, NULL));
+    CHECK(crust_script_resume(host->active, NULL) == CRUST_SCRIPT_INVALID);
+    ++host->polls;
+    if (host->polls == 2) {
+        crust_script_interrupt(host->active);
+        return true;
     }
-    return __real___atomic_load_4(ptr, order);
-}
-
-uint32_t __wrap___atomic_exchange_4(volatile void *ptr, uint32_t value, int order)
-{
-    uint32_t previous = __real___atomic_exchange_4(ptr, value, order);
-    if (interrupt_target && ptr == interrupt_flag) {
-        CHECK(previous == 1 && value == 0);
-        crust_script_interrupt(interrupt_target);
-        interrupt_target = NULL;
-    }
-    return previous;
+    return false;
 }
 
 static void interleave(CrustScriptModule *m)
@@ -36,15 +28,18 @@ static void interleave(CrustScriptModule *m)
     double p[] = {1, 2}, v[] = {4, -2}, q[] = {7, 9}, w[] = {2, 4};
     const uint64_t args[] = {P, V, 2, UINT64_C(0x3fe0000000000000)};
     CrustScript *a = instance(m, p, v, 2), *b = instance(m, q, w, 2);
-    interrupt_target = a;
+    Scheduler host = {a, 0};
+    CHECK(fesetround(FE_UPWARD) == 0);
+    CHECK(crust_script_set_poll(a, schedule, &host));
     CHECK(crust_script_start(a, "integrate", args, 4, NULL) == CRUST_SCRIPT_YIELDED);
     CHECK(crust_script_read(a, P, p, 16) && p[0] == 3 && p[1] == 2);
     CHECK(crust_script_start(b, "integrate", args, 4, NULL) == CRUST_SCRIPT_DONE);
-    crust_script_interrupt(a);
-    interrupt_target = a;
+    CHECK(host.polls == 2 && fegetround() == FE_UPWARD);
     CHECK(crust_script_resume(a, NULL) == CRUST_SCRIPT_YIELDED);
     CHECK(crust_script_read(a, P, p, 16) && p[0] == 3 && p[1] == 1);
-    CHECK(!interrupt_target);
+    CHECK(host.polls == 2);
+    CHECK(crust_script_set_poll(a, NULL, NULL));
+    crust_script_interrupt(a);
     CHECK(crust_script_resume(a, NULL) == CRUST_SCRIPT_DONE);
     CHECK(crust_script_read(a, P, p, 16) && p[0] == 3 && p[1] == 1);
     CHECK(crust_script_read(b, P, q, 16) && q[0] == 8 && q[1] == 11);
@@ -54,6 +49,39 @@ static void interleave(CrustScriptModule *m)
     CHECK(crust_script_read(a, P, p, 16) && p[0] == 5 && p[1] == 0);
     CHECK(crust_script_destroy(a));
     CHECK(crust_script_destroy(b));
+    CHECK(fesetround(FE_TONEAREST) == 0);
+}
+
+static bool always_yield(void *user)
+{
+    ++*(unsigned *)user;
+    return true;
+}
+
+static void nested(void)
+{
+    const char source[] = "fn sum(n: usize) -> usize {"
+                          " if n == 0usize { return 0usize; }"
+                          " return n + sum(n - 1usize); }"
+                          "fn run() -> usize { var k: usize = 0usize;"
+                          " while k < 2usize { k = k + 1usize; continue; }"
+                          " return k + sum(4usize); }";
+    CrustScriptModule *m = crust_script_compile(source, sizeof(source) - 1, 4096, NULL, NULL);
+    CrustScript *s;
+    unsigned i, polls = 0;
+    CrustScriptResult result;
+    CHECK(m);
+    s = crust_script_create(m, 128, 6, NULL, 0, NULL);
+    CHECK(s && crust_script_release(m));
+    CHECK(crust_script_set_poll(s, always_yield, &polls));
+    CHECK(crust_script_start(s, "run", NULL, 0, &result) == CRUST_SCRIPT_YIELDED);
+    for (i = 1; i < 8; ++i) {
+        CHECK(polls == i);
+        CHECK(crust_script_resume(s, &result) == CRUST_SCRIPT_YIELDED);
+    }
+    CHECK(crust_script_resume(s, &result) == CRUST_SCRIPT_DONE);
+    CHECK(polls == 8 && result.value == 12);
+    CHECK(crust_script_destroy(s));
 }
 
 int main(void)
@@ -66,6 +94,7 @@ int main(void)
         fprintf(stderr, "%zu: %s\n", error.offset, error.message);
     CHECK(m);
     interleave(m);
+    nested();
     CHECK(crust_script_release(m));
     return EXIT_SUCCESS;
 }

@@ -2,7 +2,7 @@
 
 import Lean
 import Isolation
-import Control
+import Native
 import Transfers
 
 open Lean in
@@ -16,6 +16,11 @@ run_cmd do
       total := total + 1
   if total == 0 then throwError "No script theorems found"
 
+#check Script.Native.patchedTarget
+#check Script.Native.backwardPoll
+#check Script.Native.protectedLinks
+#check Script.Native.push
+#check Script.Native.functionIndex
 #check Script.Emission.emitted_safe
 #check Script.Isolation.progress
 #check Script.Isolation.preserved
@@ -29,9 +34,9 @@ def checkAssembly (file : String) : IO Unit := do
   let slot : Slot 10000 := ⟨⟨0x2469, by decide⟩, by decide⟩
   let memory := [false, true].flatMap fun store =>
     [Width.byte, .word, .dword, .qword].map (template store)
-  let forms := [(emit (count := 0) []).take 4, literal 0x1122334455667788,
+  let forms := [landing, literal 0x1122334455667788,
       slotBytes .get slot, slotBytes .rhs slot, slotBytes .put slot, slotBytes .add slot,
-      location ⟨0x12345677, by decide⟩] ++ memory ++ pureOps ++ [body (count := 0) []]
+      location ⟨0x12345677, by decide⟩] ++ memory ++ pureOps
   let actual ← IO.FS.readBinFile file
   let mut offset := 0
   for form in forms, index in [:forms.length] do

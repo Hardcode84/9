@@ -13,113 +13,85 @@ fn script_width(k: u32) -> usize {
     return 8usize;
 }
 
-fn sj_negative_type(k: u32) -> bool {
-    return k <= CRUST_T_ISIZE && (k & 1u32) == 0u32;
+fn sj_div_operands(p: *ScriptBuilder, width: u64) -> unit {
+    sj_extend(p, width);
+    if width == 1u64 {
+        native_rhs8(p);
+    } else if width == 2u64 {
+        native_rhs16(p);
+    } else if width == 4u64 {
+        native_rhs32(p);
+    }
 }
 
-fn sj_signed(v: u64, bits: u64) -> i64 {
-    var shift: u64 = 64u64 - bits;
-    return ((v << shift) as i64) >> (shift as i64);
-}
-
-fn script_integer(op: u32, kind: u32, args: *u64) -> bool {
-    var bits: u64 = (script_width(kind) as u64) * 8u64;
-    var mask: u64 = 0xffffffffffffffffu64 >> (64u64 - bits);
-    var a: u64 = args[0usize];
-    var b: u64 = args[1usize];
-    var signed: bool = sj_negative_type(kind);
-    if op == CRUST_OP_SHL || op == CRUST_OP_SHR {
-        if b >= bits {
-            return false;
-        }
-        if op == CRUST_OP_SHL {
-            a = a << b;
-        } else if signed {
-            a = (sj_signed(a, bits) >> (b as i64)) as u64;
-        } else {
-            a = a >> b;
-        }
-    } else {
-        if b == 0u64 || (signed && a == (1u64 << (bits - 1u64)) && b == mask) {
-            return false;
-        }
+fn sj_checked_math(p: *ScriptBuilder, e: *CrustExpr) -> unit {
+    var t: *CrustType = e -> left -> type;
+    var signed: bool = crust_type_signed(t);
+    var bits: u32 = (8u64 * t -> size) as u32;
+    var loc: u32 = e -> loc.offset as u32;
+    if e -> op == CRUST_OP_SHL {
+        native_shl(p, bits, loc);
+    } else if e -> op == CRUST_OP_SHR {
         if signed {
-            if op == CRUST_OP_DIV {
-                a = (sj_signed(a, bits) / sj_signed(b, bits)) as u64;
-            } else {
-                a = (sj_signed(a, bits) % sj_signed(b, bits)) as u64;
-            }
-        } else if op == CRUST_OP_DIV {
-            a = a / b;
+            sj_extend(p, t -> size);
+            native_sar(p, bits, loc);
         } else {
-            a = a % b;
+            native_shr(p, bits, loc);
+        }
+    } else if signed {
+        sj_div_operands(p, t -> size);
+        if e -> op == CRUST_OP_DIV {
+            native_idiv_quot(p, bits, loc);
+        } else {
+            native_idiv_rem(p, bits, loc);
+        }
+    } else if e -> op == CRUST_OP_DIV {
+        native_div_quot(p, loc);
+    } else {
+        native_div_rem(p, loc);
+    }
+}
+
+fn sj_from_integer(p: *ScriptBuilder, t: *CrustType, wide: bool) -> unit {
+    if crust_type_signed(t) {
+        sj_extend(p, t -> size);
+    }
+    var large: bool = !crust_type_signed(t) && t -> size == 8u64;
+    if wide {
+        if large {
+            native_unsignedsd(p);
+        } else {
+            native_signedsd(p);
+        }
+    } else if large {
+        native_unsignedss(p);
+    } else {
+        native_signedss(p);
+    }
+    sj_fp_result(p);
+}
+
+fn sj_from_float(p: *ScriptBuilder, from: *CrustType, to: *CrustType) -> unit {
+    sj_left_fp(p);
+    if from -> kind == CRUST_T_F32 {
+        native_widen(p);
+    }
+    if to -> kind == CRUST_T_F32 {
+        native_narrow(p);
+        sj_fp_result(p);
+    } else if to -> kind == CRUST_T_F64 {
+        sj_fp_result(p);
+    } else if to -> kind == CRUST_T_BOOL {
+        sj_fp_result(p);
+        native_truth(p);
+    } else {
+        var mask: u64 = (~0u64) >> (64u64 - to -> size * 8u64);
+        if crust_type_signed(to) {
+            sj_immediate(p, mask >> 1u64);
+            native_to_signed(p);
+        } else {
+            sj_immediate(p, mask);
+            native_to_unsigned(p);
         }
     }
-    args[0usize] = a & mask;
-    return true;
-}
-
-fn sj_to_double(k: u32, v: u64) -> f64 {
-    if k == CRUST_T_F64 {
-        return *((&v) as *f64);
-    }
-    if k == CRUST_T_F32 {
-        return (*((&v) as *f32)) as f64;
-    }
-    if sj_negative_type(k) {
-        return sj_signed(v, 8u64 * (script_width(k) as u64)) as f64;
-    }
-    return v as f64;
-}
-
-fn sj_to_single(k: u32, v: u64) -> f32 {
-    if k == CRUST_T_F32 {
-        return *((&v) as *f32);
-    }
-    if k == CRUST_T_F64 {
-        return (*((&v) as *f64)) as f32;
-    }
-    if sj_negative_type(k) {
-        return sj_signed(v, 8u64 * (script_width(k) as u64)) as f32;
-    }
-    return v as f32;
-}
-
-fn script_convert(from: u32, to: u32, value: u64) -> u64 {
-    if from == to {
-        return value;
-    }
-    if to == CRUST_T_F32 {
-        var single: f32 = sj_to_single(from, value);
-        return (*((&single) as *u32)) as u64;
-    }
-    var wide: f64 = sj_to_double(from, value);
-    if to == CRUST_T_F64 {
-        return *((&wide) as *u64);
-    }
-    if to == CRUST_T_BOOL {
-        return (wide as bool) as u64;
-    }
-    if to == CRUST_T_I8 {
-        return ((wide as i8) as u8) as u64;
-    }
-    if to == CRUST_T_U8 {
-        return (wide as u8) as u64;
-    }
-    if to == CRUST_T_I16 {
-        return ((wide as i16) as u16) as u64;
-    }
-    if to == CRUST_T_U16 {
-        return (wide as u16) as u64;
-    }
-    if to == CRUST_T_I32 {
-        return ((wide as i32) as u32) as u64;
-    }
-    if to == CRUST_T_U32 {
-        return (wide as u32) as u64;
-    }
-    if sj_negative_type(to) {
-        return (wide as i64) as u64;
-    }
-    return wide as u64;
 }

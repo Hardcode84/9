@@ -69,7 +69,6 @@ fn sj_bind(s: *ScriptInstance, bindings: *CrustScriptBinding) -> bool {
 fn sj_free_instance(s: *ScriptInstance) -> unit {
     sj_free(s -> bindings as *u8);
     sj_free(s -> slots as *u8);
-    sj_free(s -> frames as *u8);
     sj_free(s -> view.data);
     sj_free(s as *u8);
 }
@@ -79,20 +78,23 @@ fn sj_storage(m: *ScriptModule, depth: usize) -> *ScriptInstance {
     if s == null(*ScriptInstance) {
         return s;
     }
-    s -> capacity = depth;
+    s -> functions = m -> functions;
+    s -> stride = (m -> slots + 3usize) * sizeof(u64);
+    s -> service = sj_service;
+    s -> check = sj_check_request;
     s -> view.module = m;
     s -> view.data = sj_calloc(m -> size, 1usize);
-    s -> frames = sj_calloc(depth, sizeof(ScriptFrame)) as *ScriptFrame;
-    s -> slots = sj_calloc(depth * m -> slots, sizeof(u64)) as *u64;
+    s -> slots = sj_calloc(depth, s -> stride) as *u64;
     if m -> imports != 0usize {
         s -> bindings = sj_calloc(m -> imports, sizeof(CrustScriptBinding)) as *CrustScriptBinding;
     }
-    if s -> view.data == null(*u8) || s -> frames == null(*ScriptFrame) || s -> slots == null(
-        *u64
-    ) || (m -> imports != 0usize && s -> bindings == null(*CrustScriptBinding)) {
+    if s -> view.data == null(*u8) || s -> slots == null(*u64) || (
+        m -> imports != 0usize && s -> bindings == null(*CrustScriptBinding)
+    ) {
         sj_free_instance(s);
         return null(*ScriptInstance);
     }
+    s -> last = &s -> slots[(depth - 1usize) * (m -> slots + 3usize) + 3usize];
     if m -> initial != null(*u8) {
         sj_move(s -> view.data, m -> initial, m -> writable);
     }
@@ -109,7 +111,7 @@ fn sj_create(
 ) -> *ScriptInstance {
     if m == null(*ScriptModule) || data_end < m -> writable || data_end > m -> size || depth == 0usize || depth > (
         ~0usize
-    ) / sizeof(ScriptFrame) || depth > (~0usize) / sizeof(u64) / m -> slots || (
+    ) / sizeof(u64) / (m -> slots + 3usize) || (
         count != 0usize && bindings == null(*CrustScriptBinding)
     ) || count != m -> imports {
         sj_error(error, 0usize, "invalid script capacities or bindings");
@@ -204,10 +206,15 @@ fn sj_interrupt(s: *ScriptInstance) -> unit {
     sj_store_flag(&s -> interrupt, 1u32, SJ_RELEASE);
 }
 
-fn sj_interrupted(s: *ScriptInstance) -> bool {
-    return sj_load_flag(&s -> interrupt, SJ_RELAXED) != 0u32 && sj_exchange(
-        &s -> interrupt,
-        0u32,
-        SJ_ACQUIRE
-    ) != 0u32;
+fn sj_set_poll(s: *ScriptInstance, callback: fn(*u8) -> bool, user: *u8) -> bool {
+    if !sj_acquire(s) {
+        return false;
+    }
+    var ok: bool = s -> state != CRUST_SCRIPT_TRAPPED;
+    if ok {
+        s -> callback = callback;
+        s -> user = user;
+    }
+    sj_unlock(s);
+    return ok;
 }

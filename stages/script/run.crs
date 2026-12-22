@@ -2,10 +2,7 @@
 
 fn sj_push(s: *ScriptInstance, callee: *ScriptFunction, args: *u64) -> bool {
     var top: usize = s -> view.module -> size;
-    if s -> depth != 0usize {
-        top = s -> frames[s -> depth - 1usize].base;
-    }
-    if s -> depth == s -> capacity || callee -> bytes > top - s -> limit {
+    if callee -> bytes > top - s -> limit {
         return false;
     }
     top = top - callee -> bytes;
@@ -19,26 +16,9 @@ fn sj_push(s: *ScriptInstance, callee: *ScriptFunction, args: *u64) -> bool {
         );
         i = i + 1usize;
     }
-    s -> frames[s -> depth] = make ScriptFrame {
-        block: callee -> entry,
-        base: top
-    };
-    s -> depth = s -> depth + 1usize;
-    return true;
-}
-
-fn sj_temporaries(s: *ScriptInstance) -> *u64 {
-    return &s -> slots[(s -> depth - 1usize) * s -> view.module -> slots];
-}
-
-fn sj_pop(s: *ScriptInstance, value: u64) -> bool {
-    s -> depth = s -> depth - 1usize;
-    if s -> depth == 0usize {
-        return false;
-    }
-    var caller: *ScriptFrame = &s -> frames[s -> depth - 1usize];
-    sj_temporaries(s)[caller -> block -> slot] = value;
-    caller -> block = caller -> block -> next;
+    s -> row = &s -> slots[3usize];
+    s -> pc = &s -> view.module -> code[callee -> entry];
+    s -> base = top;
     return true;
 }
 
@@ -63,15 +43,6 @@ fn sj_trap(out: *CrustScriptResult, offset: usize, reason: *u8) -> u32 {
     return sj_report(out, CRUST_SCRIPT_TRAPPED, 0u64, offset, reason);
 }
 
-fn sj_branch(b: *ScriptBlock, condition: u64) -> *ScriptBlock {
-    if b -> exit == SJ_JUMP || (b -> exit == SJ_TRUE && condition != 0u64) || (
-        b -> exit == SJ_FALSE && condition == 0u64
-    ) {
-        return b -> target;
-    }
-    return b -> next;
-}
-
 fn sj_normalized(kind: u32, value: u64) -> u64 {
     if kind == CRUST_T_UNIT {
         return 0u64;
@@ -82,31 +53,37 @@ fn sj_normalized(kind: u32, value: u64) -> u64 {
     return value & ((~0u64) >> (64u64 - 8u64 * (script_width(kind) as u64)));
 }
 
-fn sj_invoke(
-    s: *ScriptInstance,
-    frame: *ScriptFrame,
-    arg: *u64,
-    host: *ScriptEnvironment
-) -> *u8 {
-    var m: *ScriptModule = s -> view.module;
-    var id: usize = *arg as usize;
-    if id == 0usize || id > m -> count {
-        return "invalid function index";
+const SJ_YIELD: u64 = 0x100000000u64;
+const SJ_FP_ERROR: u64 = 0x900000000u64;
+
+fn sj_check_request(s: *ScriptInstance) -> u64 {
+    if sj_load_flag(&s -> interrupt, SJ_RELAXED) != 0u32 && sj_exchange(
+        &s -> interrupt,
+        0u32,
+        SJ_ACQUIRE
+    ) != 0u32 {
+        return SJ_YIELD;
     }
-    var callee: *ScriptFunction = &m -> functions[id - 1usize];
-    if callee -> signature != frame -> block -> signature {
-        return "function signature mismatch";
+    if sj_restore(&s -> host) != 0i32 {
+        return SJ_FP_ERROR;
     }
-    if id > m -> imports {
-        if !sj_push(s, callee, arg + 1isize) {
-            return "script stack exhausted";
-        }
-        return null(*u8);
+    var stop: bool = s -> callback(s -> user);
+    if !sj_default_env() {
+        return SJ_FP_ERROR;
     }
-    var binding: *CrustScriptBinding = &s -> bindings[id - 1usize];
+    if stop {
+        return SJ_YIELD;
+    }
+    return 0u64;
+}
+
+fn sj_service(s: *ScriptInstance, arg: *u64, loc: u32) -> u64 {
+    var id: usize = (*arg as usize) - 1usize;
+    var binding: *CrustScriptBinding = &s -> bindings[id];
+    var callee: *ScriptFunction = &s -> functions[id];
     var result: u64 = 0u64;
-    if sj_restore(host) != 0i32 {
-        return "cannot restore callback numeric environment";
+    if sj_restore(&s -> host) != 0i32 {
+        return SJ_FP_ERROR | (loc as u64);
     }
     if !binding -> call(
         binding -> user,
@@ -115,133 +92,65 @@ fn sj_invoke(
         callee -> count,
         &result
     ) {
-        return "host operation failed";
+        return 0x600000000u64 | (loc as u64);
     }
     if !sj_default_env() {
-        return "cannot set numeric environment";
+        return SJ_FP_ERROR | (loc as u64);
     }
     * arg = sj_normalized(callee -> result, result);
-    frame -> block = frame -> block -> next;
-    return null(*u8);
+    return 0u64;
 }
 
-fn sj_copy_value(v: *ScriptView, copy: *ScriptCopy, slots: *u64) -> bool {
-    var data: *u8 = slots as *u8;
-    var pos: usize = copy -> pos;
-    if copy -> op == SJ_LOAD {
-        return sj_view_read(
-            v,
-            (*slots as usize) & (v -> module -> size - 1usize),
-            data,
-            copy -> size
-        );
+fn sj_reason(kind: u64) -> *u8 {
+    if kind == 2u64 {
+        return "explicit trap";
     }
-    if copy -> op == SJ_STORE {
-        return sj_view_write(
-            v,
-            (*slots as usize) & (v -> module -> size - 1usize),
-            (slots + 1isize) as *u8,
-            copy -> size
-        );
+    if kind == 3u64 {
+        return "script stack exhausted";
     }
-    var words: usize = (copy -> size + 7usize) / 8usize;
-    if copy -> op == SJ_PACK {
-        sj_move(&data[pos], (&slots[words]) as *u8, copy -> width);
-        return true;
+    if kind == 4u64 {
+        return "invalid function index";
     }
-    if copy -> op == SJ_ELEMENT {
-        var index: usize = slots[words] as usize;
-        if index >= copy -> size / copy -> width {
-            return false;
-        }
-        pos = index * copy -> width;
+    if kind == 5u64 {
+        return "function signature mismatch";
     }
-    if copy -> kind == CRUST_T_ARRAY || copy -> kind == CRUST_T_RECORD {
-        sj_move(data, &data[pos], copy -> width);
-    } else {
-        var value: u64 = 0u64;
-        sj_move((&value) as *u8, &data[pos], copy -> width);
-        *slots = sj_normalized(copy -> kind, value);
+    if kind == 6u64 {
+        return "host operation failed";
     }
-    return true;
-}
-
-fn sj_dispatch(
-    s: *ScriptInstance,
-    poll: bool,
-    host: *ScriptEnvironment,
-    out: *CrustScriptResult
-) -> u32 {
-    while true {
-        if poll && sj_interrupted(s) {
-            return sj_report(out, CRUST_SCRIPT_YIELDED, 0u64, 0usize, null(*u8));
-        }
-        poll = false;
-        var frame: *ScriptFrame = &s -> frames[s -> depth - 1usize];
-        var b: *ScriptBlock = frame -> block;
-        var slots: *u64 = sj_temporaries(s);
-        var fault: u32 = script_run_block(s -> view.module, frame, s -> view.data, slots);
-        if fault != 0u32 {
-            return sj_trap(out, (fault - 1u32) as usize, "invalid arena access");
-        }
-        var arg: *u64 = &slots[b -> slot];
-        if b -> exit <= SJ_TRUE {
-            frame -> block = sj_branch(b, *arg);
-            poll = frame -> block -> code <= b -> code;
-        } else if b -> exit == SJ_RETURN {
-            if !sj_pop(s, *arg) {
-                return sj_report(out, CRUST_SCRIPT_DONE, *arg, 0usize, null(*u8));
-            }
-        } else if b -> exit == SJ_CALL {
-            var failure: *u8 = sj_invoke(s, frame, arg, host);
-            if failure != null(*u8) {
-                return sj_trap(out, b -> offset, failure);
-            }
-            poll = true;
-        } else {
-            var reason: *u8 = sj_operation(&s -> view, b, arg);
-            if reason != null(*u8) {
-                return sj_trap(out, b -> offset, reason);
-            }
-            frame -> block = b -> next;
-        }
+    if kind == 7u64 {
+        return "invalid integer operation";
+    }
+    if kind == 8u64 {
+        return "invalid aggregate access";
+    }
+    if kind == 9u64 {
+        return "cannot switch numeric environment";
     }
     trap;
 }
 
-fn sj_operation(v: *ScriptView, b: *ScriptBlock, arg: *u64) -> *u8 {
-    if b -> exit == SJ_TRAP {
-        return "explicit trap";
-    }
-    if b -> exit == SJ_INTEGER {
-        if !script_integer(b -> op, b -> from, arg) {
-            return "invalid integer operation";
-        }
-    } else if b -> exit == SJ_COPY {
-        if !sj_copy_value(v, b -> copy, arg) {
-            return "invalid aggregate access";
-        }
-    } else {
-        *arg = script_convert(b -> from, b -> to, *arg);
-    }
-    return null(*u8);
-}
-
-fn sj_execute(s: *ScriptInstance, entry: bool, out: *CrustScriptResult) -> u32 {
-    var host: ScriptEnvironment = uninit;
-    if sj_save(&host) != 0i32 {
+fn sj_execute(s: *ScriptInstance, out: *CrustScriptResult) -> u32 {
+    if sj_save(&s -> host) != 0i32 {
         return sj_trap(out, 0usize, "cannot save numeric environment");
     }
-    var status: u32 = uninit;
+    var status: u64 = SJ_FP_ERROR;
     if sj_default_env() {
-        status = sj_dispatch(s, entry, &host, out);
-    } else {
-        status = sj_trap(out, 0usize, "cannot set numeric environment");
+        status = script_run(s);
     }
-    if sj_restore(&host) != 0i32 {
+    if sj_restore(&s -> host) != 0i32 {
         return sj_trap(out, 0usize, "cannot restore numeric environment");
     }
-    return status;
+    if status == 0u64 {
+        return sj_report(out, CRUST_SCRIPT_DONE, s -> slots[3usize], 0usize, null(*u8));
+    }
+    if status == SJ_YIELD {
+        return sj_report(out, CRUST_SCRIPT_YIELDED, 0u64, 0usize, null(*u8));
+    }
+    var kind: u64 = status >> 32u64;
+    if kind == 0u64 {
+        return sj_trap(out, (status - 1u64) as usize, "invalid arena access");
+    }
+    return sj_trap(out, (status & 0xffffffffu64) as usize, sj_reason(kind));
 }
 
 fn sj_invalid(out: *CrustScriptResult) -> u32 {
@@ -275,10 +184,10 @@ fn sj_begin_call(
                 if !sj_push(s, callee, args) {
                     return sj_complete(
                         s,
-                        sj_trap(out, callee -> offset, "script stack exhausted")
+                        sj_trap(out, callee -> offset as usize, "script stack exhausted")
                     );
                 }
-                return sj_complete(s, sj_execute(s, true, out));
+                return sj_complete(s, sj_execute(s, out));
             }
             i = i + 1usize;
         }
@@ -293,5 +202,5 @@ fn sj_resume(s: *ScriptInstance, out: *CrustScriptResult) -> u32 {
     if s -> state != CRUST_SCRIPT_YIELDED {
         return sj_complete(s, sj_invalid(out));
     }
-    return sj_complete(s, sj_execute(s, false, out));
+    return sj_complete(s, sj_execute(s, out));
 }

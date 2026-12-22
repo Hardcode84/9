@@ -44,6 +44,12 @@ int __wrap_mprotect(void *base, size_t size, int prot)
     return result;
 }
 
+static bool count_poll(void *user)
+{
+    ++*(size_t *)user;
+    return false;
+}
+
 static void measure(CrustScriptModule *m)
 {
     double p[COUNT], v[COUNT], actual[COUNT];
@@ -67,6 +73,18 @@ static void measure(CrustScriptModule *m)
     CHECK(crust_script_read(s, P, actual, sizeof(actual)) && !memcmp(actual, p, sizeof(p)));
     printf("ns/update C %.3f JIT %.3f\n", native / (double)(COUNT * RUNS),
            jit / (double)(COUNT * RUNS));
+    size_t polls = 0;
+    CHECK(crust_script_set_poll(s, count_poll, &polls));
+    start = now();
+    for (i = 0; i < RUNS; ++i)
+        CHECK(crust_script_start(s, "integrate", args, 4, NULL) == CRUST_SCRIPT_DONE);
+    jit = now() - start;
+    for (i = 0; i < RUNS; ++i)
+        integrate(p, v, COUNT, 0.5);
+    CHECK(polls == RUNS * (COUNT + 1));
+    CHECK(crust_script_read(s, P, actual, sizeof(actual)) && !memcmp(actual, p, sizeof(p)));
+    printf("ns/update with host poll %.3f\n", jit / (double)(COUNT * RUNS));
+    CHECK(crust_script_set_poll(s, NULL, NULL));
     args[2] = 0;
     start = now();
     for (i = 0; i < 10000; ++i)

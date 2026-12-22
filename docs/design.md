@@ -377,7 +377,8 @@ no instruction emitter.
 | Native toolchain | GNU assembler and linker | GCC, `objcopy`, and linker |
 | Code optimization | Direct emission without an optimization pipeline | GCC optimizes the generated C |
 | Customization | Public preparation data and expression, place, and statement operations | Public buffers, types, emission helpers, and complete body callback |
-| Command wrapper | `build/crust0` | `build/crust-c` |
+| Linux command wrapper | `build/crust0` | `build/crust-c` |
+| Windows command wrapper | `build/windows/crust0.exe` | `build/windows/crust-c.exe` |
 
 The [LLVM stage](../stages/llvm/README.md) emits LLVM IR and a native-symbol
 response file. Its generic package compiler and toolchain callbacks select
@@ -385,11 +386,18 @@ a pinned local Clang. Public lowering helpers and an expression callback let
 a caller replace operations. LLVM optimization levels are explicit toolchain
 inputs. The [tutorial](../examples/llvm/README.md) shows package selection.
 
-The current backends select Linux x86-64 and the System V scalar ABI for
-seed functions. The C output uses GCC-specific operations to preserve seed
-arithmetic, evaluation order, and raw address behavior. It is not a portable
-C target for arbitrary machines. A different target needs explicit layout
-and ABI rules; the host's `sizeof` is not a target description.
+The assembly, C, and LLVM packages select a platform provider for each
+[native profile](crust0-spec.md#2-target-profile).
+
+| Profile | C data model | Scalar calling convention | Backends for `f32` and `f64` |
+| --- | --- | --- | --- |
+| `linux_x64` (default) | LP64 | System V AMD64 | C and LLVM |
+| [`windows_x64`](windows.md) | LLP64 | Windows x64 | Assembly, C, and LLVM |
+
+The native C output uses GCC-specific operations to preserve seed arithmetic,
+evaluation order, and raw address behavior. Each target requires explicit
+layout and ABI rules. The C backend also supports a separate
+[WebAssembly application profile](c-backend.md#webassembly-target).
 
 The `crust` executable and `libcrust0.a` contain no emitter. `crust0`
 is a standalone consumer linked to the external assembly stage. The C stage

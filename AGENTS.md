@@ -173,6 +173,8 @@ Code changes: `make all`, then applicable checks:
 | Cache/source bootstrap | `check-cache` |
 | Root/reader extensions | `check-stage check-reader` |
 | Native bootstrap/handoff | `check-native` |
+| Embedded script JIT and runtime | `check-script` |
+| Script JIT proofs | `check-script-proof` (Lean 4.19.0, set `LEAN` to the executable) |
 | Ownership/RAII/defer | `check-resources check-resource-alloc` |
 | Ownership/field contracts | `check-ownership check-ownership-alloc` |
 | Ownership/Rust client budget | `check-ownership-ergonomics` |
@@ -186,6 +188,7 @@ Code changes: `make all`, then applicable checks:
 | External union syntax/layout | `check-union check-union-alloc` |
 | Generic ownership/contracts/imports | `check-ownership-generics` |
 | Native jobs | `check-parallel` |
+| Task scheduler and ownership | `check-tasks` (Linux also runs ThreadSanitizer with `TSAN_CC`, default `clang-20`) |
 | Formatter layout, services, allocation, file writes | `check-format` |
 | Highlight/editor | `check-highlight check-vscode` |
 | Crust CCN | `check-ccn` |

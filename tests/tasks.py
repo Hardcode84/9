@@ -14,7 +14,30 @@ CASES = [
     ("fn bad(t:Task!(usize))->unit{drop t;task_event!(usize)(read t);}", "moved"),
     ("fn bad()->Event{return make Event{state:null(*TsEvent)};}", "opaque values"),
     ("fn bad(s:read Scope)->Context{return scope_context(read s);}", "from parameter"),
-    ("fn bad()->unit{ts_worker_set(null(*TsWorker));}", "pointer argument"),
+    ("fn bad()->unit{ts_enqueue(null(*TsNode),null(*TsWorker));}", "pointer argument"),
+    ("fn bad(ctx:read Context)->unit{ts_admit(&ctx);}", "pointer argument"),
+    (
+        "fn bad(e:mut Event,ctx:read Context)->Step{"
+        "var h:TaskHost=uninit;event_join(read h,read e);return done();}",
+        "uninitialized",
+    ),
+    ("fn bad()->TaskHost{return make TaskHost{marker:0u8};}", "opaque values"),
+    (
+        "fn bad(e:mut Event,ctx:read Context)->Step{event_join(read e);return done();}",
+        "wrong number of call arguments",
+    ),
+    (
+        "fn bad(e:mut Event,ctx:read Context)->Step{event_join(read ctx,read e);return done();}",
+        "incompatible type or borrow mode",
+    ),
+    (
+        "fn bad(ctx:read Context)->unit{pool_open(read ctx,1u32);}",
+        "incompatible type or borrow mode",
+    ),
+    (
+        "fn bad(ctx:read Context,p:mut Pool)->unit{pool_shutdown(read ctx,mut p);}",
+        "incompatible type or borrow mode",
+    ),
     (
         "fn bad(ctx:read Context)->unit{"
         "spawn!(usize)(read ctx,9usize,null(fn(mut usize,read Context)->Step),deps_new());}",
@@ -24,8 +47,10 @@ CASES = [
 for field, message in [
     ("*u8", "persistent pointers"),
     ("read usize", "closed ownership"),
+    ("read TaskHost", "transfers contract"),
     ("Scope", "transfers contract"),
     ("Pool", "transfers contract"),
+    ("TaskHost", "transfers contract"),
     ("Context", "transfers contract"),
 ]:
     CASES.append(
@@ -101,7 +126,16 @@ def main():
     command([compile_program("suite", "tests/tasks/suite.crs")])
     contracts = compile_program("contracts", "tests/tasks/contracts.crs")
     command([contracts], expected=-4)
-    command([contracts, "worker-join"], expected=-4)
+    client = work / "client.crs"
+    client.write_text("fn observe(e:read Event)->usize{return event_poll(read e);}")
+    command([*root, "--library", "--check", client])
+    client.write_text("fn alternate(argc:i32,argv:**u8)->i32{return 0i32;}")
+    command([compile_program("alternate", client, "--entry", "alternate")])
+    client.write_text(
+        "fn bad(e:mut Event,ctx:read Context)->Step{main(0i32,null(**u8));return done();}"
+    )
+    result = command([*root, "--check", "examples/tasks/program.crs", client], expected=1)
+    assert b"pointer argument" in result.stderr, result.stderr
     if not WINDOWS:
         flags = [
             "--cflag",
@@ -128,7 +162,9 @@ def main():
         path.write_text(source)
         result = command([*root, "--library", "--check", path], expected=1)
         assert message in result.stderr.decode(), result.stderr
-    print(f"Tasks passed with one and four workers, two contract traps and {len(CASES)} rejections")
+    print(
+        f"Tasks passed with one and four workers, one contract trap and {len(CASES)+1} rejections"
+    )
 
 
 if __name__ == "__main__":

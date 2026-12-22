@@ -9,7 +9,10 @@ The [file example](../../examples/owned-result/README.md) selects the
 [union layout](../union/storage/README.md).
 
 Use `conditional_trusted_program` to supply a root-selected array of trusted
-providers and its count. Keep the sources live through context destruction.
+providers and its count. Pass a trusted source for the default `main`
+entry or a null pointer. The stage skips this source for `--library` and
+for an `--entry` name other than `main`. Keep the sources live through
+context destruction.
 The stage checks the remaining inputs, including the clients of the
 [task library](../../lib/tasks/README.md).
 

@@ -34,16 +34,27 @@ the checked [Result library](../result.crs), and native link arguments.
 Pass the scheduler directory relative to the application root. The root
 must keep all input sources live during compilation.
 
+For the default entry point, define this function in the checked client.
+
+```text
+fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32
+```
+
+The [trusted entry point](entry.crs) creates the only `TaskHost` and lends
+it to `task_main`. Pass `read host` to functions that open or shut down a
+pool or join an event. The checker rejects attempts to create a `TaskHost`
+or transfer it to a worker. Library builds and executables with a different
+entry point omit this startup code.
+
 The scheduler uses Crust, the system thread library, and `libatomic`.
-The x86-64 adapters supply a storage address for one process-lifetime
-thread key and the Linux futex call. The Linux target uses pthreads.
-The Windows target uses the UCRT, Windows TLS, and address waits.
-The example uses the standard Crust C backend.
+Linux uses pthreads and an [x86-64 futex adapter](linux.s). Windows uses
+the UCRT and address waits. The example uses the standard Crust C backend.
 
 ## Submit work
 
-1. Call `pool_open` with a positive worker count. Call `scope_open` for
-   each group. Both operations return a `Result` with a `usize` error.
+1. Call `pool_open(read host, workers)` with a positive worker count.
+   Call `scope_open` for each group. Both operations return a `Result`
+   with a `usize` error.
 2. Get a `Context` with `scope_context(read scope)`. End its loan before
    `scope_finish(mut scope)`.
 3. Call `spawn!(S)(read ctx, move state, callback, move deps)`. Use
@@ -63,7 +74,8 @@ A [checked callback](../../docs/ownership-model.md#transfer-and-sharing-capabili
 has the type `fn(mut S, read Context) -> Step`. Move all necessary data into
 `S`. The checker requires closed ownership, transfer permission, and
 domain-free cleanup. A callback has exclusive access during each invocation.
-Its next invocation can run on a different worker. Keep callbacks and
+Each invocation receives a new `Context` for the worker that runs it.
+The next invocation can run on a different worker. Keep callbacks and
 destructors bounded. Never block a worker on a device, task, or lock held
 by a suspended task.
 
@@ -88,9 +100,9 @@ external completion to connect pools.
 ## Observe results
 
 `event_clone` makes another observer. `event_poll` returns `TASK_PENDING`
-or a terminal code. `event_join` blocks a host thread until a terminal
-code is available. Worker calls to join, open a pool, or shut down a pool
-trap, including calls across pools.
+or a terminal code. `event_join(read host, read event)` blocks the host
+until a terminal code is available. In a callback, use `await_tasks` to
+release the worker during the wait.
 
 `TASK_OK` means success. `TASK_CANCELLED` indicates cancellation. The
 [status constants](types.crs) also identify closed admission, allocation
@@ -127,9 +139,9 @@ for the provider to confirm retirement before reusing its buffers.
 Finish or cancel each scope before drop. A dropped closed scope can still
 have live work. Keep external services active until retirement. If the
 host services device events, poll the finish event while pumping the
-device queue. Call `pool_shutdown(mut pool)` before pool drop. It closes
-roots, drains accepted work, and joins workers. Terminal handles remain
-valid after shutdown.
+device queue. Call `pool_shutdown(read host, mut pool)` before pool drop.
+It closes roots, drains accepted work, and joins workers. Terminal handles
+remain valid after shutdown.
 
 See the [tests](../../tests/tasks/suite.crs) for nested submission,
 external completion, and cancellation. See the [benchmark](../../benchmarks/tasks/README.md)

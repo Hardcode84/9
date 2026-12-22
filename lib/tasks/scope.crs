@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 fn scope_open(pool: read Pool) -> Result!(Scope, usize) {
-    ts_host();
     var p: *TsPool = pool.runtime;
     if ts_read(&p -> closed) != 0usize {
         return err!(Scope, usize)(TASK_CLOSED);
@@ -10,7 +9,7 @@ fn scope_open(pool: read Pool) -> Result!(Scope, usize) {
     if s == null(*TsScope) {
         return err!(Scope, usize)(TASK_CAPACITY);
     }
-    s -> finish = ts_slot(p, sizeof(TsEvent)) as *TsEvent;
+    s -> finish = ts_slot(&p -> host, sizeof(TsEvent)) as *TsEvent;
     if s -> finish == null(*TsEvent) {
         ts_free(s as *u8);
         return err!(Scope, usize)(TASK_CAPACITY);
@@ -35,7 +34,7 @@ fn scope_open(pool: read Pool) -> Result!(Scope, usize) {
 }
 fn ts_scope_release(s: *TsScope) -> unit {
     if ts_last(&s -> refs) {
-        ts_event_release(s -> finish);
+        ts_event_release(s -> finish, null(*TsWorker));
         ts_free(s as *u8);
     }
 }
@@ -49,12 +48,12 @@ fn ts_detach(s: *TsScope) -> unit {
         s -> next -> prev = s -> prev;
     }
 }
-fn ts_scope_publish(s: *TsScope) -> unit {
+fn ts_scope_publish(s: *TsScope, w: *TsWorker) -> unit {
     ts_publish(s -> finish, ts_read(&s -> outcome));
-    ts_notify(s -> finish);
+    ts_notify(s -> finish, w);
     ts_scope_release(s);
 }
-fn ts_retire(s: *TsScope, outcome: usize) -> unit {
+fn ts_retire(s: *TsScope, outcome: usize, w: *TsWorker) -> unit {
     if outcome != TASK_OK {
         ts_cas(&s -> outcome, TASK_OK, outcome);
     }
@@ -62,12 +61,12 @@ fn ts_retire(s: *TsScope, outcome: usize) -> unit {
         ts_lock(&s -> pool -> lock);
         ts_detach(s);
         ts_unlock(&s -> pool -> lock);
-        ts_scope_publish(s);
+        ts_scope_publish(s, w);
     }
 }
 fn ts_close_scope(s: *TsScope) -> unit {
     if ts_change(&s -> closed, 1usize, TS_ACQ_REL) == 0usize {
-        ts_retire(s, TASK_OK);
+        ts_retire(s, TASK_OK, null(*TsWorker));
     }
 }
 fn scope_finish(scope: mut Scope) -> Event {
@@ -95,18 +94,19 @@ fn scope_drop(scope: mut Scope) -> unit {
 fn scope_context(scope: read Scope) -> Context from scope {
     return make Context {
         scope: read * scope.state,
-        root: true
+        worker: null(*TsWorker)
     };
 }
 fn context_drop(ctx: mut Context) -> unit {}
 fn cancelled(ctx: read Context) -> bool {
     return ts_read(&ctx.scope.cancel) != 0usize;
 }
-fn ts_admit(s: *TsScope, root: bool) -> usize {
+fn ts_admit(ctx: *Context) -> usize {
+    var s: *TsScope = &ctx -> scope;
     if ts_read(&s -> cancel) != 0usize {
         return TASK_CANCELLED;
     }
-    if root && ts_read(&s -> closed) != 0usize {
+    if ctx -> worker == null(*TsWorker) && ts_read(&s -> closed) != 0usize {
         return TASK_CLOSED;
     }
     ts_retain(&s -> outstanding);

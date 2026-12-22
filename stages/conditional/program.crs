@@ -248,6 +248,7 @@ fn cf_extension(
     *extension = make OgExtension {
         hooks: hooks,
         library_profile: null(*u8),
+        default_entry: null(*CrustSource),
         prepare: cf_prepare
     };
 }
@@ -261,6 +262,7 @@ fn conditional_program(
         request,
         null(*CrustSource),
         0usize,
+        null(*CrustSource),
         read_layout,
         emit
     );
@@ -270,11 +272,13 @@ fn conditional_trusted_program(
     request: *CrustBuild,
     trusted: *CrustSource,
     count: usize,
+    default_entry: *CrustSource,
     read_layout: fn(*CrustReader) -> *RsRecordLayout,
     emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
 ) -> i32 {
     var stage: CfStage = uninit;
     var extension: OgExtension = uninit;
     cf_extension(&stage, &extension, read_layout);
+    extension.default_entry = default_entry;
     return og_driver(request, trusted, count, emit, &extension);
 }

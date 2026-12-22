@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn main(argc: i32, argv: **u8) -> i32 {
+    var host: TaskHost = make TaskHost {
+        marker: 0u8
+    };
+    return task_main(read host, argc, argv);
+}

@@ -11,7 +11,7 @@ fn tasks_build(
     if native == null(*u8) {
         return 1i32;
     }
-    var paths: [*u8; 9] = make [*u8; 9] {
+    var paths: [*u8; 10] = make [*u8; 10] {
         "types.crs",
         "storage.crs",
         "queues.crs",
@@ -20,11 +20,12 @@ fn tasks_build(
         "event.crs",
         "wait.crs",
         "task.crs",
-        native
+        native,
+        "entry.crs"
     };
-    var providers: [CrustSource; 9] = uninit;
+    var providers: [CrustSource; 10] = uninit;
     var i: usize = 0usize;
-    while i < 9usize {
+    while i < 10usize {
         var path: *u8 = stage_path(root, base, paths[i]);
         if path == null(*u8) {
             return 1i32;
@@ -47,26 +48,29 @@ fn tasks_build(
     if args == null(**u8) {
         return 1i32;
     }
-    var platform: *u8 = stage_provider(root, "", ".s");
-    if platform == null(*u8) {
-        return 1i32;
-    }
     args[0usize] = "--ldflag";
-    args[1usize] = stage_path(root, base, platform);
+    args[1usize] = "-latomic";
     args[2usize] = "--ldflag";
-    args[3usize] = "-latomic";
-    args[4usize] = "--ldflag";
-    args[5usize] = "-pthread";
+    var first: usize = 4usize;
     if cache_strcmp(host_platform_name(), "windows") == 0i32 {
-        args[5usize] = "-lsynchronization";
+        args[3usize] = "-lsynchronization";
+    } else {
+        args[3usize] = "-pthread";
+        args[4usize] = "--ldflag";
+        args[5usize] = stage_path(root, base, "linux.s");
+        if args[5usize] == null(*u8) {
+            return 1i32;
+        }
+        first = 6usize;
     }
-    args[6usize] = stage_path(root, base, "../result.crs");
-    if args[1usize] == null(*u8) || args[6usize] == null(*u8) {
+    args[first] = stage_path(root, base, "../result.crs");
+    if args[first] == null(*u8) {
         return 1i32;
     }
+    first = first + 1usize;
     i = 0usize;
     while i < argc as usize {
-        args[i + 7usize] = argv[i];
+        args[first + i] = argv[i];
         i = i + 1usize;
     }
     var context: CrustContext = uninit;
@@ -75,13 +79,14 @@ fn tasks_build(
         context: &context,
         source: null(*CrustSource),
         target_begin: 0usize,
-        argc: argc + 7i32,
+        argc: argc + first as i32,
         argv: args
     };
     var rc: i32 = conditional_trusted_program(
         &request,
         &providers[0usize],
         9usize,
+        &providers[9usize],
         ul_read_layout,
         emit
     );

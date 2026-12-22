@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn open_pool(width: u32) -> Pool {
-    let value(pool) = pool_open(width) else error(code) {
+fn open_pool(host: read TaskHost, width: u32) -> Pool {
+    let value(pool) = pool_open(read host, width) else error(code) {
         trap;
     }
     return move pool;
@@ -87,7 +87,7 @@ fn launch_parent(scope: read Scope, start: Event, last: Event) -> Task!(Parent) 
     }
     return move task;
 }
-fn nested(pool: read Pool) -> unit {
+fn nested(host: read TaskHost, pool: read Pool) -> unit {
     var control: Scope = open_scope(read pool);
     var start: ExternalPair = gate(read control);
     var last: ExternalPair = gate(read control);
@@ -103,7 +103,7 @@ fn nested(pool: read Pool) -> unit {
     var parent: Event = task_event!(Parent)(read task);
     var finish: Event = scope_finish(mut scope);
     complete(external_completion(move start), TASK_OK);
-    if event_join(read parent) != TASK_OK || event_poll(read finish) != TASK_PENDING {
+    if event_join(read host, read parent) != TASK_OK || event_poll(read finish) != TASK_PENDING {
         trap;
     }
     let value(result) = try_take!(Parent)(move task) else error(pending) {
@@ -113,11 +113,11 @@ fn nested(pool: read Pool) -> unit {
         trap;
     }
     complete(external_completion(move last), TASK_OK);
-    if event_join(read finish) != TASK_OK {
+    if event_join(read host, read finish) != TASK_OK {
         trap;
     }
     var end: Event = scope_finish(mut control);
-    if event_join(read end) != TASK_OK {
+    if event_join(read host, read end) != TASK_OK {
         trap;
     }
 }
@@ -142,7 +142,7 @@ fn repeated_inputs(a: read ExternalPair, b: read ExternalPair) -> Dependencies {
     }
     return move d;
 }
-fn fan_in(pool: read Pool, mode: usize) -> unit {
+fn fan_in(host: read TaskHost, pool: read Pool, mode: usize) -> unit {
     var producers: Scope = open_scope(read pool);
     var a: ExternalPair = gate(read producers);
     var b: ExternalPair = gate(read producers);
@@ -156,19 +156,19 @@ fn fan_in(pool: read Pool, mode: usize) -> unit {
             trap;
         }
         complete(external_completion(move b), TASK_OK);
-        if event_join(read finish) != TASK_OK || task_take!(usize)(mut t) != 42usize {
+        if event_join(read host, read finish) != TASK_OK || task_take!(usize)(mut t) != 42usize {
             trap;
         }
     } else {
         if mode == 1usize {
             complete(external_completion(move a), 17usize);
-            if event_join(read finish) != 17usize {
+            if event_join(read host, read finish) != 17usize {
                 trap;
             }
         } else {
             complete(external_completion(move a), TASK_OK);
             scope_cancel(read consumers);
-            if event_join(read finish) != TASK_CANCELLED {
+            if event_join(read host, read finish) != TASK_CANCELLED {
                 trap;
             }
         }
@@ -178,8 +178,36 @@ fn fan_in(pool: read Pool, mode: usize) -> unit {
         complete(external_completion(move b), TASK_OK);
     }
     var retired: Event = scope_finish(mut producers);
-    var code: usize = event_join(read retired);
+    var code: usize = event_join(read host, read retired);
     if (mode == 1usize && code != 17usize) || (mode != 1usize && code != TASK_OK) {
+        trap;
+    }
+}
+fn failed_input(host: read TaskHost, pool: read Pool) -> unit {
+    var scope: Scope = open_scope(read pool);
+    var pending: ExternalPair = gate(read scope);
+    var failed: ExternalPair = gate(read scope);
+    var deps: Dependencies = deps_new();
+    var i: usize = 0usize;
+    while i < 8usize {
+        if deps_add(mut deps, external_event(read pending)) != TASK_OK {
+            trap;
+        }
+        i = i + 1usize;
+    }
+    if deps_add(mut deps, external_event(read failed)) != TASK_OK {
+        trap;
+    }
+    complete(external_completion(move failed), TASK_CAPACITY);
+    // A failed input must preserve the task handle even if the status matches an allocation error.
+    var task: Task!(usize) = wait_for(read scope, move deps);
+    var event: Event = task_event!(usize)(read task);
+    if event_join(read host, read event) != TASK_CAPACITY || task_take!(usize)(mut task) != 41usize {
+        trap;
+    }
+    complete(external_completion(move pending), TASK_OK);
+    var finish: Event = scope_finish(mut scope);
+    if event_join(read host, read finish) != TASK_CAPACITY {
         trap;
     }
 }
@@ -193,7 +221,7 @@ fn fan_out(count: mut usize, ctx: read Context) -> Step {
     }
     return done();
 }
-fn overflow(pool: read Pool) -> unit {
+fn overflow(host: read TaskHost, pool: read Pool) -> unit {
     var scope: Scope = open_scope(read pool);
     {
         var ctx: Context = scope_context(read scope);
@@ -202,11 +230,11 @@ fn overflow(pool: read Pool) -> unit {
         }
     }
     var finish: Event = scope_finish(mut scope);
-    if event_join(read finish) != TASK_OK {
+    if event_join(read host, read finish) != TASK_OK {
         trap;
     }
 }
-fn cancelled_external(pool: read Pool) -> unit {
+fn cancelled_external(host: read TaskHost, pool: read Pool) -> unit {
     var scope: Scope = open_scope(read pool);
     var pair: ExternalPair = gate(read scope);
     scope_cancel(read scope);
@@ -215,7 +243,7 @@ fn cancelled_external(pool: read Pool) -> unit {
         trap;
     }
     complete(external_completion(move pair), TASK_OK);
-    if event_join(read finish) != TASK_CANCELLED {
+    if event_join(read host, read finish) != TASK_CANCELLED {
         trap;
     }
 }
@@ -228,15 +256,15 @@ fn rejected(scope: read Scope, event: Event, code: usize) -> unit {
         trap;
     }
 }
-fn reject_and_retain(pool: read Pool) -> unit {
-    var other: Pool = open_pool(1u32);
+fn reject_and_retain(host: read TaskHost, pool: read Pool) -> unit {
+    var other: Pool = open_pool(read host, 1u32);
     var source: Scope = open_scope(read pool);
     var sink: Scope = open_scope(read other);
     var t: Task!(usize) = wait_for(read source, deps_new());
     rejected(read sink, task_event!(usize)(read t), TASK_FOREIGN_POOL);
     var task: Task!(usize) = wait_for(read sink, deps_new());
     var e: Event = task_event!(usize)(read task);
-    pool_shutdown(mut other);
+    pool_shutdown(read host, mut other);
     drop other;
     if event_poll(read e) != TASK_OK || task_take!(usize)(mut task) != 42usize {
         trap;
@@ -244,36 +272,37 @@ fn reject_and_retain(pool: read Pool) -> unit {
     rejected(read sink, event_clone(read e), TASK_CLOSED);
     scope_cancel(read source);
     var finish: Event = scope_finish(mut source);
-    event_join(read finish);
+    event_join(read host, read finish);
 }
-fn exercise(width: u32) -> unit {
-    var pool: Pool = open_pool(width);
-    nested(read pool);
-    chain(read pool, TASK_OK);
-    chain(read pool, 42usize);
-    inline_completion(read pool);
-    overflow(read pool);
-    cancelled_external(read pool);
-    reject_and_retain(read pool);
+fn exercise(host: read TaskHost, width: u32) -> unit {
+    var pool: Pool = open_pool(read host, width);
+    nested(read host, read pool);
+    chain(read host, read pool, TASK_OK);
+    chain(read host, read pool, 42usize);
+    inline_completion(read host, read pool);
+    failed_input(read host, read pool);
+    overflow(read host, read pool);
+    cancelled_external(read host, read pool);
+    reject_and_retain(read host, read pool);
     var i: usize = 0usize;
     while i < 200usize {
-        fan_in(read pool, i % 3usize);
+        fan_in(read host, read pool, i % 3usize);
         i = i + 1usize;
     }
-    pool_shutdown(mut pool);
+    pool_shutdown(read host, mut pool);
 }
-fn main(argc: i32, argv: **u8) -> i32 {
-    let error(e) = pool_open(0u32) else value(p) {
+fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
+    let error(e) = pool_open(read host, 0u32) else value(p) {
         trap;
     }
     if e != TASK_CAPACITY || sizeof(Task!(Parent)) != sizeof(usize) {
         trap;
     }
-    exercise(1u32);
-    exercise(4u32);
+    exercise(read host, 1u32);
+    exercise(read host, 4u32);
     return 0i32;
 }
-fn chain(pool: read Pool, code: usize) -> unit {
+fn chain(host: read TaskHost, pool: read Pool, code: usize) -> unit {
     var scope: Scope = open_scope(read pool);
     var pair: ExternalPair = gate(read scope);
     var link: Event = external_event(read pair);
@@ -286,7 +315,7 @@ fn chain(pool: read Pool, code: usize) -> unit {
     var finish: Event = scope_finish(mut scope);
     drop scope;
     complete(external_completion(move pair), code);
-    if event_join(read finish) != code || event_poll(read link) != code {
+    if event_join(read host, read finish) != code || event_poll(read link) != code {
         trap;
     }
 }
@@ -305,7 +334,7 @@ fn launch_step(state: mut Launch, ctx: read Context) -> Step {
     complete(external_completion(move pair), TASK_OK);
     return await_tasks(one_dep(move event));
 }
-fn inline_completion(pool: read Pool) -> unit {
+fn inline_completion(host: read TaskHost, pool: read Pool) -> unit {
     var scope: Scope = open_scope(read pool);
     {
         var ctx: Context = scope_context(read scope);
@@ -321,7 +350,7 @@ fn inline_completion(pool: read Pool) -> unit {
         }
     }
     var finish: Event = scope_finish(mut scope);
-    if event_join(read finish) != TASK_OK {
+    if event_join(read host, read finish) != TASK_OK {
         trap;
     }
 }

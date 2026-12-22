@@ -13,15 +13,15 @@ fn ts_release!(S)(data: *u8) -> unit {
         ts_free(data);
     }
 }
-fn ts_owner_release(n: *TsNode) -> unit {
+fn ts_owner_release(n: *TsNode, w: *TsWorker) -> unit {
     if ts_last(&n -> owners) {
         n -> release(n -> payload);
-        ts_event_release(&n -> event);
+        ts_event_release(&n -> event, w);
     }
 }
 fn task_drop!(S)(task: mut Task!(S)) -> unit {
     if task.node != null(*TsNode) {
-        ts_owner_release(task.node);
+        ts_owner_release(task.node, null(*TsWorker));
     }
 }
 fn task_event!(S)(task: read Task!(S)) -> Event {
@@ -49,7 +49,7 @@ fn task_take!(S)(task: mut Task!(S)) -> S {
     var payload: *TsPayload!(S) = n -> payload as *TsPayload!(S);
     payload -> taken = true;
     var state: S = move payload -> state;
-    ts_owner_release(n);
+    ts_owner_release(n, null(*TsWorker));
     return move state;
 }
 fn try_take!(S)(task: Task!(S)) -> Result!(S, Task!(S)) {
@@ -70,7 +70,8 @@ fn ts_new_node(
         return null(*TsNode);
     }
     * fault = TASK_CAPACITY;
-    var n: *TsNode = ts_slot(p, sizeof(TsNode)) as *TsNode;
+    var a: *TsArena = ts_arena(&ctx);
+    var n: *TsNode = ts_slot(a, sizeof(TsNode)) as *TsNode;
     if n == null(*TsNode) {
         return n;
     }
@@ -79,22 +80,22 @@ fn ts_new_node(
     if bytes > sizeof(TsSlot) - sizeof(TsBlock) - sizeof(TsNode) {
         n -> payload = ts_alloc(1usize, bytes);
         if n -> payload == null(*u8) {
-            ts_recycle(n as *u8);
+            ts_recycle(n as *u8, ctx.worker);
             return null(*TsNode);
         }
     } else {
         n -> payload = (n + 1isize) as *u8;
     }
-    var status: usize = ts_prepare_wait(n, read prerequisites);
+    var status: usize = ts_prepare_wait(n, read prerequisites, a);
     if status == TASK_OK {
-        *fault = ts_admit(&ctx.scope, ctx.root);
+        *fault = ts_admit(&ctx);
     }
     if *fault != TASK_OK {
-        ts_clear_edges(n);
+        ts_clear_edges(n, ctx.worker);
         if bytes > sizeof(TsSlot) - sizeof(TsBlock) - sizeof(TsNode) {
             ts_free(n -> payload);
         }
-        ts_recycle(n as *u8);
+        ts_recycle(n as *u8, ctx.worker);
         return null(*TsNode);
     }
     ts_event_init(&n -> event, p);
@@ -133,41 +134,41 @@ fn spawn!(S)(
     var task: Task!(S) = make Task!(S) {
         node: n
     };
-    ts_register(n);
+    ts_register(n, ctx.worker);
     return ok!(Task!(S), Rejected!(S))(move task);
 }
-fn ts_finish(n: *TsNode, status: usize) -> unit {
+fn ts_finish(n: *TsNode, status: usize, w: *TsWorker) -> unit {
     var scope: *TsScope = n -> scope;
     ts_publish(&n -> event, status);
-    ts_notify(&n -> event);
-    ts_owner_release(n);
-    ts_retire(scope, status);
+    ts_notify(&n -> event, w);
+    ts_owner_release(n, w);
+    ts_retire(scope, status, w);
 }
 fn ts_run(n: *TsNode, w: *TsWorker) -> unit {
     if n -> execute == null(fn(*u8, read Context) -> Step) {
         var s: *TsScope = n -> scope;
         var result: usize = ts_status(&n -> event);
-        ts_notify(&n -> event);
-        ts_event_release(&n -> event);
-        ts_retire(s, result);
+        ts_notify(&n -> event, w);
+        ts_event_release(&n -> event, w);
+        ts_retire(s, result, w);
         return;
     }
-    ts_clear_edges(n);
+    ts_clear_edges(n, w);
     var ctx: Context = make Context {
         scope: read * n -> scope,
-        root: false
+        worker: w
     };
     if n -> fault != 0usize {
-        ts_finish(n, n -> fault);
+        ts_finish(n, n -> fault, w);
         return;
     }
     if cancelled(read ctx) {
-        ts_finish(n, TASK_CANCELLED);
+        ts_finish(n, TASK_CANCELLED, w);
         return;
     }
     var next_step: Step = n -> execute(n -> payload, read ctx);
     if next_step.status != TASK_PENDING {
-        ts_finish(n, next_step.status);
+        ts_finish(n, next_step.status, w);
         return;
     }
     if next_step.deps.count == 0usize && next_step.deps.fault == 0usize {
@@ -176,7 +177,7 @@ fn ts_run(n: *TsNode, w: *TsWorker) -> unit {
     }
     var status: usize = ts_dep_error(read next_step.deps, w -> pool);
     if status == TASK_OK {
-        status = ts_prepare_wait(n, read next_step.deps);
+        status = ts_prepare_wait(n, read next_step.deps, &w -> arena);
     }
     if status != TASK_OK {
         n -> fault = status;
@@ -184,6 +185,6 @@ fn ts_run(n: *TsNode, w: *TsWorker) -> unit {
     if n -> edges == null(*TsEdge) {
         ts_fifo_push(&w -> yields, n);
     } else {
-        ts_register(n);
+        ts_register(n, w);
     }
 }

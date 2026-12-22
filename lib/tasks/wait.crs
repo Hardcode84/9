@@ -45,13 +45,13 @@ fn ts_cancel_shard(shard: *TsShard) -> unit {
         ts_abort_wait(n, TASK_CANCELLED);
         if n -> pending == 0usize {
             ts_remove_wait(n);
-            ts_enqueue(n);
+            ts_enqueue(n, null(*TsWorker));
         }
         n = next;
     }
     ts_unlock(&shard -> lock);
 }
-fn ts_notify(e: *TsEvent) -> unit {
+fn ts_notify(e: *TsEvent, w: *TsWorker) -> unit {
     var status: usize = ts_status(e);
     ts_lock(&e -> lock);
     while e -> head != null(*TsEdge) {
@@ -72,52 +72,55 @@ fn ts_notify(e: *TsEvent) -> unit {
         }
         ts_unlock(&shard -> lock);
         if ready {
-            ts_enqueue(n);
+            ts_enqueue(n, w);
         }
         ts_lock(&e -> lock);
     }
     ts_unlock(&e -> lock);
 }
-fn ts_clear_edges(n: *TsNode) -> unit {
+fn ts_clear_edges(n: *TsNode, w: *TsWorker) -> unit {
     while n -> edges != null(*TsEdge) {
         var edge: *TsEdge = n -> edges;
         n -> edges = edge -> sibling;
-        ts_event_release(edge -> event);
-        ts_recycle(edge as *u8);
+        ts_event_release(edge -> event, w);
+        ts_recycle(edge as *u8, w);
     }
 }
-fn ts_input(n: *TsNode, e: *TsEvent) -> usize {
-    var status: usize = ts_status(e);
-    if status != TASK_PENDING {
-        if status != TASK_OK {
-            n -> fault = status;
-        }
-        return TASK_OK;
-    }
-    var edge: *TsEdge = ts_slot(e -> pool, sizeof(TsEdge)) as *TsEdge;
+fn ts_reserve_edge(n: *TsNode, e: *TsEvent, a: *TsArena) -> bool {
+    var edge: *TsEdge = ts_slot(a, sizeof(TsEdge)) as *TsEdge;
     if edge == null(*TsEdge) {
-        return TASK_CAPACITY;
+        return false;
     }
     ts_retain(&e -> refs);
     edge -> event = e;
     edge -> target = n;
     edge -> sibling = n -> edges;
     n -> edges = edge;
-    return TASK_OK;
+    return true;
 }
-fn ts_prepare_wait(n: *TsNode, d: read Dependencies) -> usize {
-    var status: usize = TASK_OK;
+fn ts_prepare_wait(n: *TsNode, d: read Dependencies, a: *TsArena) -> usize {
     var i: usize = 0usize;
-    while i < d.count && i < 8usize && status == TASK_OK && n -> fault == 0usize {
-        status = ts_input(n, d.items[i]);
+    var extra: *TsExtra = d.extra;
+    while i < d.count {
+        var e: *TsEvent = uninit;
+        if i < 8usize {
+            e = d.items[i];
+        } else {
+            e = extra -> event;
+            extra = extra -> next;
+        }
+        var status: usize = ts_status(e);
+        if status == TASK_PENDING {
+            if !ts_reserve_edge(n, e, a) {
+                return TASK_CAPACITY;
+            }
+        } else if status != TASK_OK {
+            n -> fault = status;
+            return TASK_OK;
+        }
         i = i + 1usize;
     }
-    var extra: *TsExtra = d.extra;
-    while extra != null(*TsExtra) && status == TASK_OK && n -> fault == 0usize {
-        status = ts_input(n, extra -> event);
-        extra = extra -> next;
-    }
-    return status;
+    return TASK_OK;
 }
 fn ts_link(n: *TsNode, edge: *TsEdge) -> usize {
     var e: *TsEvent = edge -> event;
@@ -136,9 +139,9 @@ fn ts_link(n: *TsNode, edge: *TsEdge) -> usize {
     ts_unlock(&e -> lock);
     return status;
 }
-fn ts_register(n: *TsNode) -> unit {
+fn ts_register(n: *TsNode, w: *TsWorker) -> unit {
     if n -> fault != 0usize || n -> edges == null(*TsEdge) {
-        ts_enqueue(n);
+        ts_enqueue(n, w);
         return;
     }
     var shard: *TsShard = n -> shard;
@@ -166,6 +169,6 @@ fn ts_register(n: *TsNode) -> unit {
     }
     ts_unlock(&shard -> lock);
     if ready {
-        ts_enqueue(n);
+        ts_enqueue(n, w);
     }
 }

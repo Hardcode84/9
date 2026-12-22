@@ -50,6 +50,7 @@ and a device boundary.
 
 | Value | Owner and rights |
 | --- | --- |
+| `TaskHost` | The trusted entry point lends this capability to the application. |
 | `Pool` | One host owns the workers and queues. |
 | `Scope` | One host admits roots, cancels work, and requests a finish event. |
 | `Context` | Borrowed submission authority. The host gets root authority. A running step gets child authority. |
@@ -66,7 +67,7 @@ success or an allocation or size error. On error, discard the list and
 propagate the error before scheduling.
 
 ```text
-pool_open(workers: u32) -> Result!(Pool, Error)
+pool_open(host: read TaskHost, workers: u32) -> Result!(Pool, Error)
 scope_open(pool: read Pool) -> Result!(Scope, Error)
 scope_context(scope: read Scope) -> Context from scope
 spawn!(S)(ctx: read Context, state: S, run: fn(mut S, read Context) -> Step,
@@ -81,8 +82,8 @@ external_begin(ctx: read Context) -> Result!(ExternalPair, Error)
 complete(token: Completion, result: Outcome) -> unit
 scope_cancel(scope: read Scope) -> unit
 scope_finish(scope: mut Scope) -> Event
-event_join(event: read Event) -> Outcome
-pool_shutdown(pool: mut Pool) -> unit
+event_join(host: read TaskHost, event: read Event) -> Outcome
+pool_shutdown(host: read TaskHost, pool: mut Pool) -> unit
 ```
 
 Use the [ownership stage](../ownership-model.md) at the package boundary.
@@ -156,9 +157,10 @@ providers can create cycles. For example, a child that waits for its own
 scope to finish prevents that scope from finishing. Such waits can stall
 until the host cancels them. Cancellation cannot retire a device operation.
 
-Only a host can open a pool, join an event, or shut down a pool. Identify
-workers across pools with a native thread key. Reject these calls from a
-worker. A join never executes tasks.
+Only a host can open a pool, join an event, or shut down a pool. Require
+a loan of the opaque `TaskHost` for these operations. The trusted entry
+point supplies this loan to `task_main`. Give `TaskHost` no transfer or
+sharing permission. A join never executes tasks.
 Steps and state cleanup must be bounded and nonblocking. The type checker
 cannot prove this property for arbitrary application code.
 
@@ -189,6 +191,9 @@ move a separate owned reply channel or buffer lease into the request.
 
 ## Scheduling and storage
 
+- Pass the current worker in the borrowed `Context` for each step. Use a
+  null worker for root submissions. A resumed task can change workers.
+  Keep the worker pointer out of the saved task state.
 - Give each worker a bounded [Chase–Lev deque](https://doi.org/10.1145/2517327.2442524).
   Push and pop the newest item locally. Start a steal at a random peer and
   take its oldest item. Use atomic slots and one winner for the last item.
@@ -205,9 +210,12 @@ move a separate owned reply channel or buffer lease into the request.
   sees the work. Wake one idle worker when work becomes available. A worker
   that finds a backlog can wake another. Avoid a system call per local push.
 - Allocate a task header, event, and small aligned state in one worker-local
-  slab slot. Use separate storage for large state. Return remote frees in
-  batches. An event can pin a slot after state destruction. Retain the slab
-  until the last handle and internal reference retire, even after shutdown.
+  slab slot. Use separate storage for large state. Only the current worker
+  can return a slot directly to its local list. For other workers and for
+  drops without a worker, use the remote list of the original arena.
+  Collect these slots in batches. An event can pin a slot after state
+  destruction. Retain the slab until the last handle and internal reference
+  retire, even after shutdown.
 - Keep the scheduling policy in Crust. Compile the queue and wait code once
   and specialize the step and drop adapters for each state type. Select Linux
   x64 and Windows x64 thread, parking, and atomic providers in the package.

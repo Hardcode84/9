@@ -20,8 +20,7 @@ fn ts_stop_pool(p: *TsPool, started: usize) -> unit {
         i = i + 1usize;
     }
 }
-fn pool_open(workers: u32) -> Result!(Pool, usize) {
-    ts_host();
+fn pool_open(host: read TaskHost, workers: u32) -> Result!(Pool, usize) {
     if workers == 0u32 {
         return err!(Pool, usize)(TASK_CAPACITY);
     }
@@ -57,8 +56,7 @@ fn pool_open(workers: u32) -> Result!(Pool, usize) {
         }
     );
 }
-fn pool_shutdown(pool: mut Pool) -> unit {
-    ts_host();
+fn pool_shutdown(host: read TaskHost, pool: mut Pool) -> unit {
     var p: *TsPool = pool.runtime;
     if ts_change(&p -> closed, 1usize, TS_ACQ_REL) != 0usize {
         return;
@@ -78,14 +76,14 @@ fn pool_shutdown(pool: mut Pool) -> unit {
     ts_unlock(&p -> lock);
     while ready != null(*TsScope) {
         var next: *TsScope = ready -> next;
-        ts_scope_publish(ready);
+        ts_scope_publish(ready, null(*TsWorker));
         ready = next;
     }
     ts_lock(&p -> lock);
     while p -> scopes != null(*TsScope) {
         var finish: Event = ts_handle(p -> scopes -> finish);
         ts_unlock(&p -> lock);
-        event_join(read finish);
+        event_join(read host, read finish);
         ts_lock(&p -> lock);
     }
     ts_unlock(&p -> lock);

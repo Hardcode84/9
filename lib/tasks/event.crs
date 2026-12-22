@@ -5,10 +5,10 @@ fn ts_event_init(e: *TsEvent, p: *TsPool) -> unit {
     e -> pool = p;
     e -> refs = 1usize;
 }
-fn ts_event_release(e: *TsEvent) -> unit {
+fn ts_event_release(e: *TsEvent, w: *TsWorker) -> unit {
     if ts_last(&e -> refs) {
         var p: *TsPool = e -> pool;
-        ts_recycle(e as *u8);
+        ts_recycle(e as *u8, w);
         ts_pool_release(p);
     }
 }
@@ -23,7 +23,7 @@ fn event_clone(event: read Event) -> Event {
 }
 fn event_drop(event: mut Event) -> unit {
     if event.state != null(*TsEvent) {
-        ts_event_release(event.state);
+        ts_event_release(event.state, null(*TsWorker));
     }
 }
 fn ts_status(e: *TsEvent) -> usize {
@@ -36,8 +36,7 @@ fn ts_status(e: *TsEvent) -> usize {
 fn event_poll(event: read Event) -> usize {
     return ts_status(event.state);
 }
-fn event_join(event: read Event) -> usize {
-    ts_host();
+fn event_join(host: read TaskHost, event: read Event) -> usize {
     var addr: *usize = &event.state -> status;
     ts_cas(addr, 0usize, ~0usize);
     var status: usize = ts_read(addr);
@@ -54,13 +53,13 @@ fn ts_publish(e: *TsEvent, status: usize) -> unit {
 }
 fn external_begin(ctx: read Context) -> Result!(ExternalPair, usize) {
     var p: *TsPool = ctx.scope.pool;
-    var n: *TsNode = ts_slot(p, sizeof(TsNode)) as *TsNode;
+    var n: *TsNode = ts_slot(ts_arena(&ctx), sizeof(TsNode)) as *TsNode;
     if n == null(*TsNode) {
         return err!(ExternalPair, usize)(TASK_CAPACITY);
     }
-    var fault: usize = ts_admit(&ctx.scope, ctx.root);
+    var fault: usize = ts_admit(&ctx);
     if fault != TASK_OK {
-        ts_recycle(n as *u8);
+        ts_recycle(n as *u8, ctx.worker);
         return err!(ExternalPair, usize)(fault);
     }
     n -> scope = &ctx.scope;
@@ -100,7 +99,7 @@ fn complete(token: Completion, status: usize) -> unit {
     // A worker can retire the last operation before enqueue returns.
     var p: *TsPool = n -> event.pool;
     ts_retain(&p -> refs);
-    ts_enqueue(n);
+    ts_enqueue(n, null(*TsWorker));
     ts_pool_release(p);
 }
 fn ts_deps_init(d: *Dependencies) -> unit initializes(d) {
@@ -147,13 +146,13 @@ fn ts_dep_error(d: read Dependencies, p: *TsPool) -> usize {
 fn deps_drop(d: mut Dependencies) -> unit {
     var i: usize = 0usize;
     while i < d.count && i < 8usize {
-        ts_event_release(d.items[i]);
+        ts_event_release(d.items[i], null(*TsWorker));
         i = i + 1usize;
     }
     while d.extra != null(*TsExtra) {
         var item: *TsExtra = d.extra;
         d.extra = item -> next;
-        ts_event_release(item -> event);
+        ts_event_release(item -> event, null(*TsWorker));
         ts_free(item as *u8);
     }
 }

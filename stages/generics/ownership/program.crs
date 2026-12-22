@@ -13,6 +13,14 @@ fn og_driver_sources(
         }
         index = index + 1usize;
     }
+    if !cli -> library && c_equal(cli -> entry_name, "main") && program -> extension != null(
+        *OgExtension
+    ) {
+        var entry: *CrustSource = program -> extension -> default_entry;
+        if entry != null(*CrustSource) && !og_read(program, entry, true) {
+            return false;
+        }
+    }
     if (*cli).root != null(*CrustSource) && !og_read_range(
         program,
         (*cli).root,

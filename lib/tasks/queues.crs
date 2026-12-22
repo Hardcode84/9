@@ -70,10 +70,9 @@ fn ts_signal(pool: *TsPool) -> unit {
     }
     ts_unlock(&pool -> park_lock);
 }
-fn ts_enqueue(n: *TsNode) -> unit {
+fn ts_enqueue(n: *TsNode, w: *TsWorker) -> unit {
     var pool: *TsPool = n -> event.pool;
-    var w: *TsWorker = ts_current();
-    if w == null(*TsWorker) || w -> pool != pool || !ts_push(w, n) {
+    if w == null(*TsWorker) || !ts_push(w, n) {
         var index: usize = ts_add(&pool -> next, 1usize, TS_RELAXED) % pool -> width;
         var q: *TsFifo = &pool -> workers[index].inbox;
         ts_lock(&q -> lock);
@@ -153,7 +152,6 @@ fn ts_park(w: *TsWorker) -> *TsNode {
 }
 fn ts_entry(data: *u8) -> *u8 {
     var w: *TsWorker = data as *TsWorker;
-    ts_worker_set(w);
     while ts_read(&w -> pool -> phase) == TS_STARTING {
         ts_sleep(&w -> pool -> phase, TS_STARTING);
     }

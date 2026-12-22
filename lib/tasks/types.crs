@@ -124,6 +124,11 @@ record TsExtra {
 }
 opaque;
 
+resource TaskHost {
+    marker: u8;
+}
+opaque drop task_host_drop;
+fn task_host_drop(host: mut TaskHost) -> unit {}
 resource Pool {
     runtime: *TsPool;
 }
@@ -134,7 +139,7 @@ resource Scope {
 opaque drop scope_drop;
 resource Context {
     scope: read TsScope;
-    root: bool;
+    worker: *TsWorker;
 }
 opaque drop context_drop;
 resource Event {

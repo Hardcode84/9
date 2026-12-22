@@ -37,7 +37,7 @@ fn parent_step(parent: mut Parent, ctx: read Context) -> Step {
     parent.result = result.value;
     return done();
 }
-fn run_example(pool: read Pool) -> i32 {
+fn run_example(host: read TaskHost, pool: read Pool) -> i32 {
     let value(scope) = scope_open(read pool) else error(code) {
         return code as i32;
     }
@@ -58,7 +58,7 @@ fn run_example(pool: read Pool) -> i32 {
         task_replace!(Parent)(mut task, move handle);
     }
     var finish: Event = scope_finish(mut scope);
-    var status: usize = event_join(read finish);
+    var status: usize = event_join(read host, read finish);
     if status != TASK_OK {
         return status as i32;
     }
@@ -67,11 +67,11 @@ fn run_example(pool: read Pool) -> i32 {
     }
     return (value.result != 42u64) as i32;
 }
-fn main(argc: i32, argv: **u8) -> i32 {
-    let value(pool) = pool_open(1u32) else error(code) {
+fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
+    let value(pool) = pool_open(read host, 1u32) else error(code) {
         return code as i32;
     }
-    var result: i32 = run_example(read pool);
-    pool_shutdown(mut pool);
+    var result: i32 = run_example(read host, read pool);
+    pool_shutdown(read host, mut pool);
     return result;
 }

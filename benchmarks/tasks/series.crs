@@ -40,12 +40,12 @@ fn series_start(scope: read Scope, fan_in: bool) -> Task!(Series) {
     }
     return move task;
 }
-fn main(argc: i32, argv: **u8) -> i32 {
+fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
     var width: u32 = 1u32;
     if argc > 2i32 {
         width = 4u32;
     }
-    let value(pool) = pool_open(width) else error(code) {
+    let value(pool) = pool_open(read host, width) else error(code) {
         trap;
     }
     var i: usize = 0usize;
@@ -55,7 +55,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
         }
         var task: Task!(Series) = series_start(read scope, argc == 2i32 || argc == 4i32);
         var finish: Event = scope_finish(mut scope);
-        if event_join(read finish) != TASK_OK {
+        if event_join(read host, read finish) != TASK_OK {
             trap;
         }
         var result: Series = task_take!(Series)(mut task);
@@ -64,6 +64,6 @@ fn main(argc: i32, argv: **u8) -> i32 {
         }
         i = i + 1usize;
     }
-    pool_shutdown(mut pool);
+    pool_shutdown(read host, mut pool);
     return 0i32;
 }

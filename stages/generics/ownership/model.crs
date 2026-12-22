@@ -12,6 +12,7 @@ record OgSourceRange {
 record OgExtension {
     hooks: CrustReaderHooks;
     library_profile: *u8;
+    default_entry: *CrustSource;
     prepare: fn(*OgProgram, *u8) -> bool;
 }
 

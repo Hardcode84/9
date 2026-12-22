@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn bad_join(event: mut Event, ctx: read Context) -> Step {
-    event_join(read event);
-    return done();
-}
-fn main(argc: i32, argv: **u8) -> i32 {
-    let value(pool) = pool_open(1u32) else error(code) {
+fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
+    let value(pool) = pool_open(read host, 1u32) else error(code) {
         return 1i32;
     }
     let value(scope) = scope_open(read pool) else error(code) {
@@ -16,20 +12,10 @@ fn main(argc: i32, argv: **u8) -> i32 {
         let value(pair) = external_begin(read ctx) else error(code) {
             return 3i32;
         }
-        if argc == 1i32 {
-            drop pair;
-        } else {
-            var event: Event = external_event(read pair);
-            complete(external_completion(move pair), TASK_OK);
-            let value(handle) = spawn!(Event)(read ctx, move event, bad_join, deps_new()) else error(
-                e
-            ) {
-                return 4i32;
-            }
-        }
+        drop pair;
     }
     var finish: Event = scope_finish(mut scope);
-    event_join(read finish);
-    pool_shutdown(mut pool);
+    event_join(read host, read finish);
+    pool_shutdown(read host, mut pool);
     return 0i32;
 }

@@ -9,7 +9,6 @@ const TS_SEQ_CST: i32 = 5i32;
 extern fn ts_alloc(count: usize, bytes: usize) -> *u8 = "calloc";
 extern fn ts_free(data: *u8) -> unit = "free";
 extern fn ts_clear(data: *u8, value: i32, len: usize) -> *u8 = "memset";
-extern fn ts_key_address() -> *usize = "ts_key_address";
 extern fn ts_load(addr: *usize, order: i32) -> usize = "__atomic_load_8";
 extern fn ts_store(addr: *usize, value: usize, order: i32) -> unit = "__atomic_store_8";
 extern fn ts_change(addr: *usize, value: usize, order: i32) -> usize = "__atomic_exchange_8";
@@ -42,29 +41,11 @@ fn ts_retain(addr: *usize) -> unit {
 fn ts_last(addr: *usize) -> bool {
     return ts_sub(addr, 1usize, TS_ACQ_REL) == 1usize;
 }
-fn ts_key() -> u32 {
-    var addr: *usize = ts_key_address();
-    var value: usize = ts_read(addr);
-    if value == 0usize {
-        ts_key_init(addr);
-        value = ts_read(addr);
+fn ts_arena(ctx: *Context) -> *TsArena {
+    if ctx -> worker != null(*TsWorker) {
+        return &ctx -> worker -> arena;
     }
-    return (value - 1usize) as u32;
-}
-fn ts_current() -> *TsWorker {
-    return ts_get(ts_key());
-}
-fn ts_host() -> unit {
-    if ts_current() != null(*TsWorker) {
-        trap;
-    }
-}
-fn ts_arena(pool: *TsPool) -> *TsArena {
-    var w: *TsWorker = ts_current();
-    if w != null(*TsWorker) && w -> pool == pool {
-        return &w -> arena;
-    }
-    return &pool -> host;
+    return &ctx -> scope.pool -> host;
 }
 fn ts_refill(a: *TsArena) -> unit {
     ts_lock(&a -> lock);
@@ -89,8 +70,7 @@ fn ts_refill(a: *TsArena) -> unit {
         i = i + 1usize;
     }
 }
-fn ts_slot(pool: *TsPool, size: usize) -> *u8 {
-    var a: *TsArena = ts_arena(pool);
+fn ts_slot(a: *TsArena, size: usize) -> *u8 {
     if a -> local == null(*TsBlock) {
         ts_refill(a);
     }
@@ -101,10 +81,9 @@ fn ts_slot(pool: *TsPool, size: usize) -> *u8 {
     a -> local = slot -> next;
     return ts_clear((slot + 1isize) as *u8, 0i32, size);
 }
-fn ts_recycle(ptr: *u8) -> unit {
+fn ts_recycle(ptr: *u8, w: *TsWorker) -> unit {
     var slot: *TsBlock = (ptr as *TsBlock) - 1isize;
     var a: *TsArena = slot -> home;
-    var w: *TsWorker = ts_current();
     if w != null(*TsWorker) && &w -> arena == a {
         slot -> next = a -> local;
         a -> local = slot;

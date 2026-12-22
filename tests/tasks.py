@@ -70,6 +70,48 @@ for field, message in [
     )
 
 
+def steal_checks(root, work):
+    sizes = work / "sizes.crs"
+    sizes.write_text("fn worker_size()->usize{return sizeof(TsWorker);}")
+    obj = work / "deque.o"
+    command(
+        [
+            *root,
+            "--library",
+            "--object",
+            "-o",
+            obj,
+            "--export",
+            "worker_size",
+            "--export",
+            "ts_push",
+            "--export",
+            "ts_steal",
+            sizes,
+        ]
+    )
+    exe = work / "steal"
+    command(
+        [
+            root[0],
+            "stages/build/run.crs",
+            "stages/c/tool.crs",
+            "-o",
+            exe,
+            "tests/tasks/steal.crs",
+            "--export",
+            "__wrap___atomic_compare_exchange_8",
+            "--ldflag",
+            obj,
+            "--ldflag",
+            "-Wl,--wrap=__atomic_compare_exchange_8",
+            "--ldflag",
+            "-latomic",
+        ]
+    )
+    command([exe])
+
+
 def thread_checks(root, work, compiler):
     raw = work / "instrumented.o"
     obj = work / "thread.o"
@@ -142,6 +184,7 @@ def main():
     result = command([*root, "--check", "examples/tasks/program.crs", client], expected=1)
     assert b"pointer argument" in result.stderr, result.stderr
     if not WINDOWS:
+        steal_checks(root, work)
         flags = [
             "--cflag",
             "-fno-sanitize-recover=all",
@@ -167,9 +210,7 @@ def main():
         path.write_text(source)
         result = command([*root, "--library", "--check", path], expected=1)
         assert message in result.stderr.decode(), result.stderr
-    print(
-        f"Tasks passed with one and four workers, one contract trap and {len(CASES)+1} rejections"
-    )
+    print(f"Tasks passed with 1, 4 and 8 workers, one contract trap and {len(CASES)+1} rejections")
 
 
 if __name__ == "__main__":

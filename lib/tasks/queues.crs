@@ -46,14 +46,25 @@ fn ts_pop(w: *TsWorker) -> *TsNode {
     return ptr as *TsNode;
 }
 fn ts_steal(w: *TsWorker) -> *TsNode {
-    var t: usize = ts_load(&w -> top, TS_SEQ_CST);
-    var count: usize = ts_load(&w -> bottom, TS_SEQ_CST) - t;
-    if count == 0usize || count > 1024usize {
-        return null(*TsNode);
-    }
-    var ptr: usize = ts_read(&w -> slots[t & 1023usize]);
-    if ts_cas(&w -> top, t, t + 1usize) {
-        return ptr as *TsNode;
+    while true {
+        var t: usize = ts_load(&w -> top, TS_SEQ_CST);
+        var count: usize = ts_load(&w -> bottom, TS_SEQ_CST) - t;
+        if count == 0usize {
+            break;
+        }
+        if count > 1024usize {
+            // An empty owner pop can put bottom below top. A stale top
+            // can also span more than one full deque.
+            if ts_load(&w -> top, TS_SEQ_CST) == t {
+                break;
+            }
+            continue;
+        }
+        var ptr: usize = ts_read(&w -> slots[t & 1023usize]);
+        if ts_cas(&w -> top, t, t + 1usize) {
+            return ptr as *TsNode;
+        }
+        // A competing claim leaves the rest of the deque unexamined.
     }
     return null(*TsNode);
 }
@@ -77,7 +88,7 @@ fn ts_enqueue(n: *TsNode, w: *TsWorker) -> unit {
         var q: *TsFifo = &pool -> workers[index].inbox;
         ts_lock(&q -> lock);
         ts_fifo_push(q, n);
-        ts_store(&q -> lock, 0usize, TS_SEQ_CST);
+        ts_unlock(&q -> lock);
     }
     ts_signal(pool);
 }

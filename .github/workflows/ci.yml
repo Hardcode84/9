@@ -130,6 +130,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential libffi-dev curl unzip zstd
           python -m pip install lizard==1.21.6
+      - name: Install the task race detector
+        if: runner.os == 'Linux' && matrix.suite.name == 'ownership'
+        run: sudo apt-get install -y clang-20 libclang-rt-20-dev
       - name: Free runner space for the LLVM distribution
         if: runner.os == 'Linux' && (matrix.suite.name == 'llvm')
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet

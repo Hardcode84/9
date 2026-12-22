@@ -27,11 +27,32 @@ fn ts_read(addr: *usize) -> usize {
 fn ts_cas(addr: *usize, expected: usize, value: usize) -> bool {
     return ts_compare(addr, &expected, value, TS_SEQ_CST, TS_ACQUIRE);
 }
+const TS_LOCKED: usize = 1usize;
+const TS_CONTENDED: usize = 2usize;
+
 fn ts_lock(addr: *usize) -> unit {
-    while ts_read(addr) != 0usize || !ts_cas(addr, 0usize, 1usize) {}
+    var spins: usize = 16usize;
+    while spins != 0usize {
+        var state: usize = ts_load(addr, TS_RELAXED);
+        if state == 0usize && ts_cas(addr, 0usize, TS_LOCKED) {
+            return;
+        }
+        if state == TS_CONTENDED {
+            break;
+        }
+        spins = spins - 1usize;
+    }
+    // Keep the wake obligation when a sleeper acquires the lock. Other
+    // waiters can still be asleep on this address.
+    while ts_change(addr, TS_CONTENDED, TS_ACQUIRE) != 0usize {
+        ts_sleep(addr, TS_CONTENDED);
+    }
 }
 fn ts_unlock(addr: *usize) -> unit {
-    ts_store(addr, 0usize, TS_RELEASE);
+    // Inbox publication must precede the idle check in ts_signal.
+    if ts_change(addr, 0usize, TS_SEQ_CST) == TS_CONTENDED {
+        ts_wake(addr, false);
+    }
 }
 fn ts_retain(addr: *usize) -> unit {
     if ts_add(addr, 1usize, TS_RELAXED) == ~0usize {

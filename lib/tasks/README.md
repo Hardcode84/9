@@ -17,6 +17,10 @@ build/tasks-example
 make check-tasks
 ```
 
+On Linux, `make check-tasks` includes ThreadSanitizer. Install `clang-20`
+and `libclang-rt-20-dev` on Ubuntu 24.04. To select a different linker
+for this check, set `TSAN_CC`.
+
 The [example](../../examples/tasks/program.crs) uses one worker. The parent
 spawns a child, suspends, and checks the child's result. Exit status zero
 means that the result was 42.
@@ -146,6 +150,6 @@ It closes roots, drains accepted work, and joins workers. Terminal handles
 remain valid after shutdown.
 
 See the [tests](../../tests/tasks/suite.crs) for nested submission,
-external completion, and cancellation. See the [benchmark](../../benchmarks/tasks/README.md)
-for scheduling measurements. On Linux, run the race checks with a
-ThreadSanitizer linker, for example `python3 tests/tasks.py --thread-sanitizer clang-20`.
+external completion, and cancellation. The [steal test](../../tests/tasks/steal.crs)
+forces two competing claims on the same queue. See the
+[benchmark](../../benchmarks/tasks/README.md) for scheduling measurements.

@@ -6,6 +6,7 @@ AS ?= as
 ASFLAGS ?= --64
 CFLAGS ?= -O2 -g
 JS_RUNTIME ?= bun
+TSAN_CC ?= clang-20
 STRICT = -std=c99 -pedantic-errors -Wall -Wextra -Werror -Wstrict-prototypes -Wmissing-prototypes -Wshadow -Wvla
 PROFILE ?= linux_x64
 AMALGAMATION ?= 1
@@ -389,6 +390,9 @@ PARALLEL = $(or $(shell python3 tests/prepare.py --build $(BUILD) --sources para
 
 check-tasks: all
 	python3 tests/tasks.py --build $(BUILD)
+ifeq ($(PROFILE),linux_x64)
+	python3 tests/tasks.py --build $(BUILD) --thread-sanitizer '$(TSAN_CC)'
+endif
 
 check-parallel: all test-tools
 	python3 tests/parallel.py --build $(BUILD) --cc '$(CC)' --cflags='$(CFLAGS)' --ldflags='$(LDFLAGS)'

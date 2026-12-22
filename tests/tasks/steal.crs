@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn worker_size() -> usize = "worker_size";
+extern fn allocate(count: usize, size: usize) -> *u8 = "calloc";
+extern fn release(data: *u8) -> unit = "free";
+extern fn push(worker: *u8, node: *u8) -> bool = "ts_push";
+extern fn steal(worker: *u8) -> *u8 = "ts_steal";
+extern fn compare(addr: *usize, expected: *usize, value: usize, order: i32, miss: i32) -> bool = "__real___atomic_compare_exchange_8";
+
+// Another thief claims the first two slots between the load and the CAS.
+fn __wrap___atomic_compare_exchange_8(
+    addr: *usize,
+    expected: *usize,
+    value: usize,
+    order: i32,
+    miss: i32
+) -> bool {
+    var other: usize = *expected;
+    if other < 2usize && !compare(addr, &other, value, order, miss) {
+        trap;
+    }
+    return compare(addr, expected, value, order, miss);
+}
+
+fn main(argc: i32, argv: **u8) -> i32 {
+    var worker: *u8 = allocate(1usize, worker_size());
+    if worker == null(*u8) {
+        return 1i32;
+    }
+    var nodes: [u8; 3] = uninit;
+    var i: usize = 0usize;
+    while i < 3usize {
+        if !push(worker, &nodes[i]) {
+            trap;
+        }
+        i = i + 1usize;
+    }
+    var won: bool = steal(worker) == &nodes[2usize] && steal(worker) == null(*u8);
+    release(worker);
+    return (!won) as i32;
+}

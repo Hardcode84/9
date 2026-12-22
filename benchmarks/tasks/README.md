@@ -30,3 +30,19 @@ The driver rotates the test order and reports a median over 11 processes.
 Divide elapsed time by one million to obtain time per step. The interval
 includes process startup, pool startup, ten scopes, and shutdown. It
 excludes compilation. Use the same CPU set and toolchain for comparisons.
+
+## Lock contention on Linux
+
+Select two available CPUs. The commands below use CPUs 0 and 1.
+
+```sh
+build/crust examples/tasks/main.crs --library --object -o build/lock.o --export ts_lock --export ts_unlock
+gcc -shared build/lock.o -latomic -o build/lock.so
+taskset -c 0,1 python3 benchmarks/tasks/lock.py build/lock.so
+```
+
+The [lock test](lock.py) starts eight threads. The owner releases the
+start barrier and holds the lock for 100 ms. The test measures process
+CPU time and elapsed time from the barrier to the end of the sleep.
+The owner then releases the lock and waits for all eight threads.
+To compare builds, pass both library paths in the same command.

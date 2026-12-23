@@ -217,7 +217,7 @@ fn vim_key(v: *Vim, key: usize) -> bool {
         k = vim_arrow(key);
     }
     if vim_digit(k) && (k != 48u8 || v -> count != 0usize) {
-        v -> count = vim_min(1000000000usize, v -> count * 10usize + k as usize - 48usize);
+        v -> count = vim_count(v -> count as u64 * 10u64 + k as u64 - 48u64);
         return true;
     }
     return vim_normal_key(v, k);
@@ -237,7 +237,7 @@ fn vim_normal_key(v: *Vim, k: u8) -> bool {
         return true;
     }
     if op != 0u8 {
-        n = vim_min(1000000000usize, n * v -> operator_count);
+        n = vim_count(n as u64 * v -> operator_count as u64);
         counted = counted || v -> operator_count > 1usize;
     }
     if k != *"j" && k != *"k" && k != *"$" {
@@ -354,4 +354,11 @@ fn vim_overwrite(v: *Vim, key: usize) -> bool {
     }
     b -> cursor = b -> cursor + (i - 1usize) * width;
     return true;
+}
+
+fn vim_count(n: u64) -> usize {
+    if n > 1000000000u64 {
+        return 1000000000usize;
+    }
+    return n as usize;
 }

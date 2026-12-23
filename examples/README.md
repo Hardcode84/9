@@ -8,7 +8,8 @@ Run the commands below from the repository root. Build the tools once:
 make all
 ```
 
-The [Vim editor](vim/README.md) runs in a Linux terminal or through SSH.
+The [Vim editor](vim/README.md) runs in a Linux terminal, through SSH or
+in a [browser](vim/README.md#run-in-a-browser).
 Use its document example to embed the editor in another application.
 
 The [task example](tasks/program.crs) spawns a child and resumes its parent

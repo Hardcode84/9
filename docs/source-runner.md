@@ -32,7 +32,9 @@ LLVM and ASM package compilation also use Windows providers. See the
 The root can create a separate application context and ask an external backend
 to configure its target layout. The root and compiler stages retain the native
 host profile. Select the target toolchain through normal host process calls.
-The [C backend](c-backend.md#webassembly-target) shows one target profile.
+The [C backend](c-backend.md#webassembly-target) and the
+[LLVM backend](../stages/llvm/README.md#webassembly-libraries) can both
+use a wasm32 application context.
 
 ```sh
 make all

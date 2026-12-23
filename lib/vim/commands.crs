@@ -9,7 +9,7 @@ record Range {
 fn decimal(s: **u8) -> usize {
     var n: usize = 0usize;
     while vim_digit(**s) {
-        n = vim_min(1000000000usize, n * 10usize + **s as usize - 48usize);
+        n = vim_count(n as u64 * 10u64 + **s as u64 - 48u64);
         *s = *s + 1isize;
     }
     return n;

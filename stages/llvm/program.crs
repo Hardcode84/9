@@ -2,25 +2,29 @@
 
 const LL_ABI_DEPTH_LIMIT: usize = 512usize;
 
+fn ll_abi_kind(type: *CrustType) -> u32 {
+    if type -> kind == CRUST_T_USIZE {
+        if type -> size == 4u64 {
+            return CRUST_T_U32;
+        }
+        return CRUST_T_U64;
+    }
+    if type -> kind == CRUST_T_ISIZE {
+        if type -> size == 4u64 {
+            return CRUST_T_I32;
+        }
+        return CRUST_T_I64;
+    }
+    return type -> kind;
+}
+
 fn ll_native_equal(stage: *LlStage, left: *CrustType, right: *CrustType, depth: usize) -> bool {
     if depth >= LL_ABI_DEPTH_LIMIT {
         ll_error(stage, "LLVM ABI comparison depth exceeded");
         return false;
     }
-    var a: u32 = left -> kind;
-    var b: u32 = right -> kind;
-    if a == CRUST_T_ISIZE {
-        a = CRUST_T_I64;
-    }
-    if a == CRUST_T_USIZE {
-        a = CRUST_T_U64;
-    }
-    if b == CRUST_T_ISIZE {
-        b = CRUST_T_I64;
-    }
-    if b == CRUST_T_USIZE {
-        b = CRUST_T_U64;
-    }
+    var a: u32 = ll_abi_kind(left);
+    var b: u32 = ll_abi_kind(right);
     if a != b {
         return false;
     }
@@ -56,7 +60,10 @@ fn ll_name_valid(stage: *LlStage, declaration: *CrustDecl) -> bool {
         return false;
     }
     if c_equal(name, NATIVE_SYSCALL6) {
-        var problem: *u8 = native_syscall6_error(declaration, NATIVE_LINUX_X64);
+        var problem: *u8 = native_syscall6_error(
+            declaration,
+            NATIVE_LINUX_X64 && LLVM_ADDRESS_BYTES == 8u64
+        );
         if problem != null(*u8) {
             ll_error(stage, problem);
             return false;
@@ -101,6 +108,28 @@ fn ll_binding_compatible(stage: *LlStage, binding: *LlBinding, declaration: *Cru
     }
     return ll_ok(stage);
 }
+fn ll_binding_name(stage: *LlStage, name: *u8) -> *u8 {
+    if !LLVM_DIRECT_NAMES {
+        return ll_id(stage, "@g");
+    }
+    if *name == 0u8 {
+        return ll_id(stage, "@.g");
+    }
+    var i: usize = 0usize;
+    while name[i] != 0u8 {
+        var c: u8 = name[i];
+        var lower: u8 = c | 32u8;
+        if c != *"_" &&!(lower >= 97u8 && lower <= 122u8) &&!(
+            i > 0usize && c >= 48u8 && c <= 57u8
+        ) {
+            ll_error(stage, "LLVM direct symbol requires an ASCII identifier");
+            return "";
+        }
+        i = i + 1usize;
+    }
+    return ll_join(stage, "@", name);
+}
+
 fn ll_new_binding(stage: *LlStage, declaration: *CrustDecl) -> *LlBinding {
     if !ll_name_valid(stage, declaration) {
         return null(*LlBinding);
@@ -131,7 +160,7 @@ fn ll_new_binding(stage: *LlStage, declaration: *CrustDecl) -> *LlBinding {
     * binding = make LlBinding {
         declaration: declaration,
         definition: null(*CrustDecl),
-        name: ll_id(stage, "@g"),
+        name: ll_binding_name(stage, declaration -> link_name),
         next: null(*LlBinding)
     };
     if stage -> last == null(*LlBinding) {
@@ -197,7 +226,7 @@ fn ll_string(stage: *LlStage, input: *CrustExpr) -> *u8 {
     if name != null(*u8) {
         return name;
     }
-    name = ll_id(stage, "@s");
+    name = ll_id(stage, "@.s");
     crust_try_map_set(ll_context(stage), &stage -> strings, input as usize, name);
     var out: *CBuffer = &stage -> memory.header;
     c_buffer_text(out, name);
@@ -386,7 +415,9 @@ fn ll_emit_binding(stage: *LlStage, binding: *LlBinding) -> unit {
         ll_syscall6(stage, binding);
         return;
     }
-    ll_rename(stage, binding);
+    if !LLVM_DIRECT_NAMES {
+        ll_rename(stage, binding);
+    }
     if binding -> declaration -> kind == CRUST_D_CONST {
         ll_emit_constant(stage, binding);
         return;
@@ -401,8 +432,8 @@ fn ll_emit_binding(stage: *LlStage, binding: *LlBinding) -> unit {
 // Emit complete checked raw bodies. Keep input storage live through stage destruction.
 // Empty native names select private definitions. Output buffers belong to the stage.
 fn ll_emit(stage: *LlStage, entry: *CrustDecl) -> bool {
-    if ll_context(stage) -> builtins[CRUST_T_USIZE as usize].size != 8u64 {
-        ll_error(stage, "LLVM host emission requires an x86-64 target profile");
+    if ll_context(stage) -> builtins[CRUST_T_USIZE as usize].size != LLVM_ADDRESS_BYTES {
+        ll_error(stage, "LLVM target address width differs from the checked profile");
         return false;
     }
     stage -> entry = entry;

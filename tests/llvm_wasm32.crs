@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+
+host_source(run, "../stages/build/load.crs");
+if !application_setup(run, "..") {
+    return 1i32;
+};
+host_source(run, "../stages/llvm/wasm32-build.crs");
+var stages: *StageSession = stage_open(run, "..", "../build/stage-cache");
+extern fn llvm_backend_build(
+    context: *CrustContext,
+    entry: *CrustDecl,
+    options: *BackendOptions
+) -> i32 = "llvm_backend_build";
+if stages == null(*StageSession) || !stage_import(stages, "stages/llvm/wasm32-package.crs") {
+    return 1i32;
+};
+return wasm32_build(null(*CrustSource), run -> argc, run -> argv, llvm_backend_build);

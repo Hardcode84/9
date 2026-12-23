@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+const LLVM_ADDRESS_BYTES: u64 = 8u64;
+const LLVM_ADDRESS_TYPE: *u8 = "i64";
+const LLVM_ARRAY_INDEX: *u8 = "0, i64 ";
+const LLVM_DIRECT_NAMES: bool = false;
 const LLVM_TRIPLE: *u8 = "x86_64-w64-windows-gnu";
 const LLVM_LAYOUT: *u8 = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
 const LLVM_CLANG: *u8 = "/bin/clang.exe";

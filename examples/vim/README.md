@@ -25,10 +25,63 @@ ssh -t host crvim notes.txt
 ```
 
 [The build root](main.crs) selects the pinned LLVM backend. The compiler
-bootstrap uses the repository C seed. All editor sources are Crust.
+bootstrap uses the repository C seed. The editor and terminal host use Crust.
 The linker uses the system assembly entry point in `Scrt1.o`.
 [The startup code](start.crs) calls the program and exits through a Linux
 system call. The executable has no libc dependency.
+
+## Run in a browser
+
+Use Linux x86-64 to build the site. Run the first command only if the LLVM
+release pin is absent.
+
+```sh
+make fetch-llvm-release
+make vim-web
+python3 -m http.server 8000 --bind 127.0.0.1 --directory build/crvim-web
+```
+
+Open [the local site](http://127.0.0.1:8000/). The browser runs the same
+Crust editor as the terminal. The [LLVM backend](../../stages/llvm/README.md#webassembly-libraries)
+compiles it to WebAssembly. JavaScript connects the editor to the browser.
+The six files in `build/crvim-web` use relative URLs. You can serve this
+directory at any path on a static web server.
+
+Use **Open** to select a local file smaller than 1 MiB. The file stays in
+the tab. Use Ctrl-Shift-V or Command-V to paste. Ctrl-V starts a block
+selection in Normal mode. Some browsers reserve keyboard shortcuts.
+
+Use `:w`, Ctrl-S or **Download** to request a copy. The browser keeps the
+original file intact. Check that the download finished before you close
+the tab. Commands such as `:e` and `:r` use names in the current workspace.
+**New**, **Open** and a page reload replace the workspace.
+
+### Publish to GitHub Pages
+
+1. Put the [publish workflow](../../.github/workflows/crvim-pages.yml) on
+   the default branch.
+2. In **Settings → Pages**, select **GitHub Actions** as the source.
+3. In **Actions**, select **Publish CrVim to GitHub Pages**. Select
+   **Run workflow** and the branch to publish.
+4. Open the URL from the deployment job.
+
+The workflow builds and tests the site before deployment. Each manual run
+replaces the full Pages site for the repository. See the
+[GitHub Pages workflow guide](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
+
+### Embed the web editor
+
+Import `createEditor` from [editor.js](web/editor.js). Pass a compiled
+`WebAssembly.Module`, a file name, a `Uint8Array` and a write callback.
+The callback receives a name and a byte array. Return `true` to accept
+the write or `false` to report a failure. You can supply a fifth argument
+of type `Map<string, Uint8Array>` for additional files.
+
+Call `frame(rows, columns)` before the first key and after each change.
+Use its window rows, cursor and status to draw the view. Call `key(code)`
+for each input byte or key event. Use `paste(text)` for literal text.
+If a call returns zero, read the message in the next frame. Release all
+references to the editor to release its WebAssembly instance.
 
 ## Edit text
 
@@ -72,7 +125,7 @@ the redo entries. Named registers hold up to 4096 bytes each. A command can
 contain 1023 bytes. Dot repeat accepts changes of up to 4096 key events.
 
 The default mode preserves LF and CRLF files. Mixed line endings retain
-the CR bytes. File replacement requires a writable regular file with one
+the CR bytes. Terminal file replacement requires a writable regular file with one
 link, matching ownership and no extended attributes. The host writes a
 temporary file in the same directory and renames it after a successful
 write, sync and close. Append commands write directly to the target.
@@ -102,7 +155,8 @@ Use a separate [VimSession](../../lib/vim/session.crs) for each editor.
    and its data live until `vim_destroy` returns.
 2. Call `vim_create(&host, capacity)`. The capacity is in bytes. Use a value
    from 4 through 2147483647. Check for null. A session reserves ten times
-   this capacity plus the session record. The second window needs three
+   this capacity plus the session record. The total must fit in `usize`.
+   The second window needs three
    more buffers and a history record. The terminal and key scripts each
    request a buffer.
 3. Call `vim_load(session, path, create)` to replace the active document.
@@ -141,6 +195,9 @@ make check-vim
 make check-vim-ssh
 make check-vim-upstream
 make check-vim-compare
+make check-vim-web
+make check-vim-web-upstream
+make check-vim-browser
 ```
 
 The local checks use an embedded host, key scripts and a pseudo-terminal.
@@ -152,6 +209,12 @@ It sends identical keys to Vim and CrVim and compares saved bytes for each
 case. Use `python3 tests/vim_compare.py --vim vim` to select another executable.
 These cases cover selected editing operations. The separate terminal tests
 check screen output.
+
+The web checks use Bun. `check-vim-web` runs the host tests and compares
+WebAssembly edits with `vim.tiny`. `check-vim-web-upstream` runs the same
+upstream tests as the terminal. `check-vim-browser` needs Firefox,
+geckodriver and the Python Selenium package. It serves the site under a
+project path and checks the downloaded bytes.
 
 The upstream check fetches [Vim 9.1.0000](https://github.com/vim/vim/tree/b4ddc6c11e95cef4b372e239871fae1c8d4f72b6/src/testdir).
 It runs the upstream `tinytests` target with `crvim -s dotest.in`. It supplies

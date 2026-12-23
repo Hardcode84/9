@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Patterns are byte oriented. Each node describes one atom and its repetition.
-const MISS: usize = 0xffffffffffffffffusize;
+const MISS: usize = 0xffffffffusize;
 record Atom {
     test: [bool; 256];
     next: usize;

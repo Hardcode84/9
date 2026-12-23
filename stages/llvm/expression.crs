@@ -75,14 +75,14 @@ fn ll_place_value(function: *LlFunction, input: *CrustExpr) -> *u8 {
     }
     var index: *u8 = ll_value(function, input -> right);
     if left -> type -> kind == CRUST_T_ARRAY {
-        index = ll_join(function -> stage, "0, i64 ", index);
+        index = ll_join(function -> stage, LLVM_ARRAY_INDEX, index);
     }
     return ll_element(
         function,
         ll_type(function -> stage, container),
         "ptr",
         base,
-        "i64",
+        LLVM_ADDRESS_TYPE,
         index
     );
 }
@@ -220,14 +220,14 @@ fn ll_binary(function: *LlFunction, input: *CrustExpr) -> *u8 {
     var type: *CrustType = input -> left -> type;
     if type -> kind == CRUST_T_POINTER && (op == CRUST_OP_ADD || op == CRUST_OP_SUB) {
         if op == CRUST_OP_SUB {
-            right = ll_instruction(function, "sub", "i64", "0", right);
+            right = ll_instruction(function, "sub", LLVM_ADDRESS_TYPE, "0", right);
         }
         return ll_element(
             function,
             ll_type(function -> stage, type -> base),
             "ptr",
             left,
-            "i64",
+            LLVM_ADDRESS_TYPE,
             right
         );
     }
@@ -369,7 +369,7 @@ fn ll_aggregate(function: *LlFunction, input: *CrustExpr) -> *u8 {
                 "i32",
                 ll_join(
                     function -> stage,
-                    "0, i64 ",
+                    LLVM_ARRAY_INDEX,
                     ll_number(function -> stage, index as u64)
                 )
             );

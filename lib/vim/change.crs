@@ -132,22 +132,22 @@ fn adjust_number(v: *Vim, n: usize, subtract: bool) -> bool {
         return vim_error(v, "No number on line");
     }
     var hex: bool = is_hex_number(&b -> data[start]);
-    var base: usize = 10usize;
+    var base: u64 = 10u64;
     var p: usize = start;
     if hex {
-        base = 16usize;
+        base = 16u64;
         p = p + 2usize;
     }
-    var value: usize = 0usize;
+    var value: u64 = 0u64;
     var upper: bool = false;
     while vim_digit(b -> data[p]) || (hex && hex_digit(b -> data[p])) {
         var c: u8 = b -> data[p];
-        var digit: usize = c as usize - 48usize;
+        var digit: u64 = c as u64 - 48u64;
         if vim_letter(c) {
-            digit = (c | 32u8) as usize - 87usize;
+            digit = (c | 32u8) as u64 - 87u64;
             upper = c < 97u8;
         }
-        if value > (MISS - digit) / base {
+        if value > (~0u64 - digit) / base {
             return vim_error(v, "Number too large");
         }
         value = value * base + digit;
@@ -158,14 +158,14 @@ fn adjust_number(v: *Vim, n: usize, subtract: bool) -> bool {
         start = start - 1usize;
     }
     if subtract != negative {
-        if n > value && !hex {
+        if n as u64 > value && !hex {
             negative = !negative;
-            value = n - value;
+            value = n as u64 - value;
         } else {
-            value = value - n;
+            value = value - n as u64;
         }
     } else {
-        value = value + n;
+        value = value + n as u64;
     }
     return write_number(v, start, p, base, value, negative, upper);
 }
@@ -174,8 +174,8 @@ fn write_number(
     v: *Vim,
     lo: usize,
     hi: usize,
-    base: usize,
-    value: usize,
+    base: u64,
+    value: u64,
     negative: bool,
     upper: bool
 ) -> bool {
@@ -187,13 +187,13 @@ fn write_number(
     var i: usize = 24usize;
     while true {
         i = i - 1usize;
-        buf[i] = digits[value % base];
+        buf[i] = digits[(value % base) as usize];
         value = value / base;
-        if value == 0usize {
+        if value == 0u64 {
             break;
         }
     }
-    if base == 16usize {
+    if base == 16u64 {
         lo = lo + 2usize;
     } else if negative && buf[i] != 48u8 {
         i = i - 1usize;

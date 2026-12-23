@@ -3,8 +3,9 @@
 # LLVM backend
 
 This Crust stage emits LLVM IR from complete, checked raw Crust bodies.
-It targets Linux x86-64 with the System V scalar ABI or Windows x64 with the
-Windows scalar ABI. The source package selects the target provider. The C99 seed stays
+It targets Linux x86-64 with the System V scalar ABI, Windows x64 with the
+Windows scalar ABI, or freestanding wasm32 libraries. The source package
+selects the target provider. The C99 seed stays
 unchanged. LLVM runs as an external tool.
 
 The Linux stage emits an internal function for the
@@ -88,6 +89,24 @@ The [tutorial matrix](../../examples/README.md#test-the-backend-matrix) uses thi
 interface after each frontend's lowering. It also uses `cf_stage_emit` to
 compile the frontend libraries through LLVM with their source trust annotations.
 
+## WebAssembly libraries
+
+Import [wasm32-package.crs](wasm32-package.crs) for a
+`wasm32-unknown-unknown` library. Call `c_context_init_wasm32` on a separate
+application context before you check the sources. Pointers, `usize` and
+`isize` have 32 bits. The compiler runs with the host layout.
+
+Pass `--library --emit` to `c_program` with `llvm_backend_build`. Use a null
+entry and omit the symbol map. Use ASCII identifiers for imports and
+exports. The provider emits their names directly in the IR. It rejects the
+Linux syscall intrinsic.
+
+The [build helper](wasm32-build.crs) creates and destroys the application
+context. See the [editor build](../../examples/vim/main.crs) and
+[link command](../../tools/vim_web.py). The pinned Clang and wasm-ld link
+the IR with bulk memory support and no system libraries. Run
+`make check-vim-web` to check the library in a WebAssembly runtime.
+
 ## Select another LLVM installation
 
 A compiler package can include `compiler-sources.crs` and supply its own
@@ -157,8 +176,8 @@ attributes, instructions, storage, places, and control flow.
 To select a different pass pipeline or object tool, install your own
 `StageObject` callback in a `StageToolchain` factory. Capture every tool and
 configuration input before cache lookup. The package interface imposes no
-LLVM-specific pass policy. A different target also needs a layout and ABI
-adapter: the raw seed types have the current 64-bit host layout.
+LLVM-specific pass policy. Each target needs a matching layout and ABI
+adapter. The compiler keeps its own host layout.
 
 ## Execution rules
 
@@ -169,13 +188,13 @@ adapter: the raw seed types have the current 64-bit host layout.
 - Expression evaluation follows source order. Boolean short circuit uses
   branches. General labels and jumps also carry lowered cleanup paths.
 - Boolean storage is one byte. Function calls use `i1 zeroext`. Narrow integer
-  parameters and results carry the selected host ABI extension attributes.
+  parameters and results carry the selected target ABI extension attributes.
 - Aggregate assignment takes a snapshot before the destination write. Raw
   pointers keep their alias behavior. The emitter adds no exclusive-access,
   signed-overflow, or object-bound promises.
 - Function definitions use `no-builtins`. A raw function name grants no C
   library semantics. This also permits a Crust runtime to define `memset`.
-- Generated LLVM names pass through the shared symbol map. This preserves
+- Native LLVM names pass through the shared symbol map. This preserves
   accepted ASCII native names, including names the integrated assembler
   would otherwise treat as local labels.
 

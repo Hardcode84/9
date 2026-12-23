@@ -473,12 +473,15 @@ The wasm32 path does not use host `objcopy` renames. `usize` and `u32` remain
 distinct C types in function signatures even though both have 32 bits. This
 preserves typed callbacks through `uintptr_t` and `uint32_t`.
 
-Run the target ABI fixture with a wasm-capable Clang and Bun:
+Use a Clang installation with WebAssembly support and Bun to run the ABI
+fixture for the C and [LLVM](../stages/llvm/README.md#webassembly-libraries)
+providers.
 
 ```sh
 python3 tests/c_body.py --build build --wasm-clang path/to/clang
 ```
 
 The fixture checks layouts, callbacks, imported functions, pointer round trips,
-and integer operations at both optimization levels. The native evaluator, LLVM
-host emitter, and assembly emitter reject the wasm32 execution profile.
+and integer operations at both optimization levels. The LLVM wasm32 provider
+emits IR for this profile. The native evaluator, LLVM host emitter and assembly
+emitter reject it.

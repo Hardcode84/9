@@ -50,7 +50,9 @@ record VimSession {
 
 // The host must supply zeroed, aligned storage. Keep the host live until vim_destroy.
 fn vim_create(host: *VimHost, capacity: usize) -> *VimSession {
-    if capacity < 4usize || capacity > 0x7fffffffusize {
+    if capacity < 4usize || capacity > 0x7fffffffusize || capacity > (
+        ~0usize - sizeof(VimSession)
+    ) / 10usize {
         return null(*VimSession);
     }
     var mem: *u8 = host -> alloc(host -> user, sizeof(VimSession) + 10usize * capacity);

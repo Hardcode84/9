@@ -28,7 +28,7 @@ def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
 
-def upstream(work, repo):
+def upstream(work, repo, web):
     if not repo.exists():
         run(
             "git",
@@ -49,13 +49,18 @@ def upstream(work, repo):
         (work / name).write_bytes(blob.stdout)
     # test27 sources this local multibyte configuration. Upstream excludes it from Git.
     (work / "mbyte.vim").write_text("set encoding=utf-8\n")
-    (work / "editor").symlink_to(EDITOR)
+    invocation = "./editor"
+    if web:
+        (work / "editor").symlink_to(BUILD / "crvim-web/crvim.wasm")
+        invocation = shlex.join([web, str(ROOT / "tests/vim_web.js")])
+    else:
+        (work / "editor").symlink_to(EDITOR)
     run(
         "make",
         "-j1",
         "tinytests",
         "VIMPROG=./editor",
-        "RUN_VIM=./editor -s dotest.in",
+        f"RUN_VIM={invocation} -s dotest.in",
         "REDIR_TEST_TO_NULL=",
         cwd=work,
         timeout=60,
@@ -295,11 +300,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", type=Path)
     parser.add_argument("--ssh", action="store_true")
+    parser.add_argument("--web", metavar="JS_RUNTIME")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         work = Path(tmp)
         if args.upstream:
-            upstream(work, args.upstream)
+            upstream(work, args.upstream, args.web)
         elif args.ssh:
             ssh(work)
         else:

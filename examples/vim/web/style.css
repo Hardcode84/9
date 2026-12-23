@@ -1,0 +1,124 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+:root {
+  color-scheme: dark;
+  --bg: #11151d; --panel: #171c26; --raised: #202734; --border: #2a3241;
+  --ink: #e4e9f2; --dim: #9daac0; --faint: #75839b; --text: #cdd7e8;
+  --accent: #73e5c4; --selected: #274c51; --row: #1c2832; --key: #242c39;
+  --purple: #c69bff; --blue: #82bcff; --gold: #f5bc86; --rose: #ff8e9e;
+  --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --line: 25px; --side: clamp(270px, 23vw, 350px);
+  font: 14px/1.5 system-ui, sans-serif;
+}
+:root.light {
+  color-scheme: light;
+  --bg: #fbfcfe; --panel: #f1f4f8; --raised: #e8edf3; --border: #d7dfe9;
+  --ink: #162033; --dim: #506074; --faint: #65748b; --text: #25334b;
+  --accent: #087c69; --selected: #b6e7dc; --row: #e6f4f2; --key: #fff;
+  --purple: #8140bd; --blue: #1e60af; --gold: #a3530c; --rose: #ba3550;
+}
+* {box-sizing:border-box}
+[hidden], .icons {display:none!important}
+body {margin:0; height:100vh; height:100dvh; display:flex; flex-direction:column; background:var(--bg); color:var(--ink); overflow:hidden}
+header, nav, .brand, .toolbar, .tools, .tab, .guide-head, .privacy, footer, .details, button, .command {display:flex; align-items:center}
+header, .toolbar {justify-content:space-between}
+header {padding:0 24px; height:66px; flex:none; border-bottom:1px solid var(--border); background:var(--panel)}
+.brand {font-size:21px; font-weight:710; letter-spacing:-.8px; gap:9px}
+.brand img {width:35px}
+svg {width:18px; height:18px; flex:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; fill:none}
+nav {gap:8px}
+button {border:0; background:none; color:var(--dim); justify-content:center; padding:7px; border-radius:6px; cursor:pointer; font:inherit; font-weight:550; gap:8px}
+button:hover {color:var(--ink); background:var(--raised)}
+button:focus-visible {outline:2px solid var(--accent)}
+button:disabled {opacity:.45; cursor:default}
+nav button {height:35px; padding:0 12px; color:var(--text); font-size:13px}
+#download, #restart {background:#73e5c4; color:#102626; padding:0 15px; font-weight:650; height:35px}
+#download:hover, #restart:hover {background:#92f1d6}
+#theme {padding:8px}
+i {height:18px; width:1px; background:var(--border); margin:0 7px}
+main {display:flex; flex:1; min-height:0; position:relative}
+#workspace {flex:1; min-width:0; display:flex; flex-direction:column}
+.toolbar {height:45px; flex:none; border-bottom:1px solid var(--border); background:color-mix(in srgb,var(--panel),var(--bg) 38%)}
+.tab {align-self:stretch; min-width:0; gap:10px; padding:1px 24px 0; font:14px var(--mono); background:var(--bg); border-right:1px solid var(--border); box-shadow:inset 0 2px var(--accent); margin-bottom:-1px}
+.tab svg, #toggle[aria-expanded=true] {color:var(--accent)}
+#filename {white-space:nowrap; text-overflow:ellipsis; overflow:hidden}
+#modified {flex:none; width:7px; height:7px; border-radius:50%; background:var(--gold)}
+.tools {gap:4px; padding:0 14px}
+.tools svg {width:17px}
+#forward svg {transform:scaleX(-1)}
+#viewport {position:relative; flex:1; min-height:0; overflow:hidden; font:15px/var(--line) var(--mono); font-variant-ligatures:none; cursor:text}
+#screen {margin-top:16px; overflow:hidden; user-select:none; color:var(--text)}
+#measure {visibility:hidden; position:absolute; top:0; white-space:pre}
+#input {position:absolute; resize:none; width:1px; height:1px; padding:0; border:0; opacity:0; pointer-events:none; font-size:16px}
+.row {display:flex; white-space:pre; height:var(--line); overflow:hidden}
+.gutter {flex:none; width:8ch; text-align:right; padding-right:2.6ch; color:var(--faint); font-size:inherit}
+.line {position:relative; white-space:pre; flex:1; min-width:0}
+.current {background:var(--row)}
+.current .gutter {color:var(--accent)}
+.row.blank .gutter {opacity:.48; color:var(--blue)}
+.keyword {color:var(--purple)}
+.type {color:var(--accent)}
+.literal {color:var(--gold)}
+.comment {color:var(--faint); font-style:italic}
+.function {color:var(--blue)}
+.string {color:var(--accent)}
+mark {background:var(--selected); color:var(--ink)}
+.cursor {position:absolute; top:2px; color:var(--bg); background:var(--accent); width:1ch; height:calc(var(--line) - 4px); line-height:calc(var(--line) - 4px); z-index:1}
+#viewport:not(:focus-within) .cursor {background:none; outline:1px solid var(--accent); color:transparent}
+.cursor.thin {width:2px; overflow:hidden}
+.split {background:var(--raised); color:var(--dim); padding-left:2ch; height:var(--line); overflow:hidden}
+.command {padding:0 20px; flex:none; height:37px; border-top:1px solid var(--border); color:var(--dim); font:13px var(--mono); white-space:pre; overflow:hidden}
+#message.error {color:var(--rose)}
+#prompt {color:var(--ink); font-size:15px; overflow:hidden}
+#prompt b {background:var(--accent); color:var(--bg)}
+aside {width:var(--side); display:flex; flex-direction:column; background:var(--panel); border-left:1px solid var(--border)}
+.guide-head {height:45px; padding:0 16px 0 22px; font-weight:620; gap:10px; flex:none; border-bottom:1px solid var(--border)}
+.guide-head>svg {width:21px; height:21px; color:var(--accent)}
+.guide-head button {margin-left:auto}
+#reference {padding:0 23px; flex:1; overflow:auto; scrollbar-width:thin}
+#reference section {padding:17px 0; border-bottom:1px solid var(--border)}
+#reference section:last-child {border:0}
+h3 {font-size:11px; color:var(--faint); margin:0 0 10px; font-weight:700; letter-spacing:1.45px; text-transform:uppercase}
+.shortcut {display:flex; align-items:center; gap:5px; font-size:13px; color:var(--text); min-height:32px}
+.shortcut span {flex:1}
+kbd {font:12px/21px var(--mono); text-align:center; min-width:24px; height:23px; padding:0 6px; background:var(--key); border:1px solid color-mix(in srgb,var(--border),var(--ink) 8%); border-radius:5px; color:var(--ink)}
+.privacy {gap:8px; font-size:12px; color:var(--dim); padding:0 22px; border-top:1px solid var(--border); height:37px; flex:none}
+.privacy svg {width:15px}
+footer {height:31px; background:var(--raised); color:var(--text); flex:none; gap:18px; font:12px var(--mono)}
+#mode {display:flex; align-items:center; justify-content:center; background:#73e5c4; color:#102526; padding:0 19px; min-width:100px; height:100%; text-transform:uppercase; font-weight:700; letter-spacing:1px}
+#mode.insert {background:#85bfff}
+#mode.visual {background:#c69bff}
+#mode.command-mode {background:#f5bc86}
+.details {margin-left:auto; gap:24px; padding-right:23px}
+#mobile {display:none}
+#empty {position:absolute; inset:0; background:var(--bg); display:grid; justify-items:center; align-content:center; cursor:default}
+#empty img {width:60px}
+#empty h2 {font-size:18px; font-weight:550}
+@media (max-width: 860px) {
+  aside {position:absolute; right:0; inset-block:0; z-index:3; box-shadow:-12px 0 40px #0002}
+}
+@media (max-width: 600px) {
+  header {padding:0 10px; height:53px}
+  nav {gap:1px}
+  nav button, #download {padding:0 9px}
+  nav span, .details #language, .details #format {display:none}
+  .brand {font-size:18px; gap:5px}
+  .brand img {width:28px}
+  .tab {padding:2px 10px 0; gap:5px; font-size:12px}
+  .tools {padding:0 5px; gap:0}
+  .tools i {margin:0 2px}
+  .toolbar {height:40px}
+  #viewport {font-size:13px; --line:22px}
+  .gutter {width:5ch; padding-right:1.25ch}
+  .command {padding:0 10px; font-size:11px}
+  #mode {min-width:80px; padding:0 9px}
+  .details {padding-right:10px}
+}
+@media (pointer:coarse) {
+  #mobile {display:flex; justify-content:space-evenly; padding:3px; border-top:1px solid var(--border)}
+  #mobile button {background:var(--raised); padding:5px; min-width:12%}
+}
+@media (max-height: 950px) {
+  #reference section {padding:clamp(7px, 1.4vh, 14px) 0}
+  .shortcut {min-height:clamp(25px, 3.35vh, 31px)}
+  h3 {margin-bottom:6px}
+}

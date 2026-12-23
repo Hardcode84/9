@@ -13,4 +13,5 @@ stage_source(stage, "../cache/inputs.crs");
 stage_source(stage, "../build/interface.crs");
 stage_source(stage, "../build/names.crs");
 stage_source(stage, "compiler.crs");
+stage_source(stage, "output.crs");
 stage_source(stage, stage_provider(stage -> root, "tools_", ".crs"));

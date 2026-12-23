@@ -3,6 +3,7 @@
 """Compare saved bytes after identical keystrokes in Vim and CrVim."""
 
 import argparse
+import json
 import subprocess
 import tempfile
 from pathlib import Path
@@ -330,9 +331,22 @@ def run_case(exe, directory, initial, keys):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--vim", default="vim.tiny")
-    parser.add_argument("--editor", type=Path, default=ROOT / "build/crvim")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--web", metavar="JS_RUNTIME", help="run the WebAssembly build")
+    target.add_argument("--editor", type=Path, default=ROOT / "build/crvim")
     args = parser.parse_args()
     passed = failed = 0
+    if args.web:
+        cases = [(initial, keys) for initial, commands in CASES.values() for keys in commands]
+        output = subprocess.check_output(
+            [args.web, "tests/vim_web.js", "--compare"],
+            input=json.dumps(cases).encode(),
+            cwd=ROOT,
+            timeout=60,
+        )
+        results = json.loads(output)
+        assert len(results) == len(cases)
+        web = iter(results)
     with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
         directory = Path(tmp)
         for group, (initial, commands) in CASES.items():
@@ -344,7 +358,10 @@ def main():
                     keys,
                 )
                 assert expected is not None, (group, keys, error)
-                actual, error = run_case([args.editor.resolve()], directory, initial, keys)
+                if args.web:
+                    actual = bytes(next(web))
+                else:
+                    actual, error = run_case([args.editor.resolve()], directory, initial, keys)
                 if expected == actual:
                     passed += 1
                 else:

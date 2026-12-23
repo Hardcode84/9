@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""Check an external C body emitter and its failure contract."""
+"""Check external C body emission and the C and LLVM wasm32 targets."""
 
 import argparse
 import re
@@ -15,9 +15,21 @@ from prepare import link_library
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def wasm_check(harness, work, clang):
+def wasm_check(harness, work, clang, build):
     source = work / "wasm32.c"
     run([harness, "wasm32", ROOT / "tests/wasm32.crs", source], check=True, cwd=ROOT)
+    wasm_execute(source, work, clang, "--target=wasm32")
+    ir = work / "wasm32.ll"
+    driver = [build / "crust", "tests/llvm_wasm32.crs", "--library", "--emit"]
+    run([*driver, "--export=wasm_probe", "-o", ir, "tests/wasm32.crs"], check=True, cwd=ROOT)
+    wasm_execute(ir, work, clang, "--target=wasm32-unknown-unknown")
+    rejected = work / "syscall-wasm.ll"
+    result = run([*driver, "-o", rejected, "tests/syscall.crs"], cwd=ROOT, capture_output=True)
+    assert result.returncode == 1 and not rejected.exists(), result
+    assert b"requires a Linux x86-64 target" in result.stderr, result
+
+
+def wasm_execute(source, work, clang, target):
     script = work / "wasm32.mjs"
     script.write_text(
         "const {instance}=await WebAssembly.instantiate("
@@ -31,7 +43,8 @@ def wasm_check(harness, work, clang):
         run(
             [
                 clang,
-                "--target=wasm32",
+                "--no-default-config",
+                target,
                 "-ffreestanding",
                 "-nostdlib",
                 f"-O{level}",
@@ -46,7 +59,9 @@ def wasm_check(harness, work, clang):
             check=True,
         )
         run(["bun", script, output], check=True, timeout=10)
-    print("wasm32: layouts, callbacks, pointer round trips, wrapping and imports passed at O0/O2")
+    print(
+        f"{source.name}: layouts, callbacks, pointer round trips, wrapping and imports passed at O0/O2"
+    )
 
 
 def main():
@@ -103,7 +118,7 @@ def main():
         result = run([harness, "wasm32", ROOT / "tests/syscall.crs", rejected], cwd=ROOT)
         assert result.returncode == 1 and not rejected.exists(), result
         if args.wasm_clang:
-            wasm_check(harness, work, args.wasm_clang.resolve())
+            wasm_check(harness, work, args.wasm_clang.resolve(), build)
         result = run([str(output)], cwd=ROOT, check=False)
         if result.returncode != 42:
             raise RuntimeError(f"external body returned {result.returncode}, expected 42")

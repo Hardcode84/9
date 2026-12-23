@@ -117,6 +117,9 @@ fn ll_type(stage: *LlStage, type: *CrustType) -> *u8 {
     if ll_pointer(type) {
         return "ptr";
     }
+    if type -> kind == CRUST_T_ISIZE || type -> kind == CRUST_T_USIZE {
+        return LLVM_ADDRESS_TYPE;
+    }
     if type -> kind <= CRUST_T_UNIT {
         return LL_SCALARS[type -> kind as usize];
     }

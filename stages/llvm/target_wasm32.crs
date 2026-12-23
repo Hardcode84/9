@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const LLVM_TRIPLE: *u8 = "wasm32-unknown-unknown";
+const LLVM_LAYOUT: *u8 = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20";
+const LLVM_ADDRESS_BYTES: u64 = 4u64;
+const LLVM_ADDRESS_TYPE: *u8 = "i32";
+const LLVM_ARRAY_INDEX: *u8 = "0, i32 ";
+const LLVM_DIRECT_NAMES: bool = true;
+const LLVM_EXTEND_SMALL: bool = true;
+
+fn ll_syscall6(stage: *LlStage, binding: *LlBinding) -> unit {
+    trap;
+}
+
+// Emit a freestanding wasm32 library with direct import and export names.
+fn llvm_backend_build(context: *CrustContext, entry: *CrustDecl, options: *BackendOptions) -> i32 {
+    if entry != null(*CrustDecl) || options -> mode != CRUST_OUTPUT_TEXT || options -> symbols != null(
+        *u8
+    ) {
+        crust_set_error(
+            context,
+            null(*CrustSource),
+            0usize,
+            "wasm32 requires --library --emit without a symbol map"
+        );
+        return 1i32;
+    }
+    return llvm_backend_output(
+        context,
+        entry,
+        options,
+        null(fn(*CDriver, *u8, *u8, u32) -> bool)
+    );
+}

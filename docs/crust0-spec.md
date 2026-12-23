@@ -930,7 +930,9 @@ implementation small.
 The [ASM stage](../stages/asm/README.md) emits x86-64 assembly. The
 [C stage](c-backend.md) emits C and native-symbol arguments for GCC and
 `objcopy`. The [LLVM stage](../stages/llvm/README.md) emits LLVM IR and native
-symbol arguments for a pinned local Clang. All three are Crust libraries
+symbol arguments for a pinned local Clang. Its
+[wasm32 provider](../stages/llvm/README.md#webassembly-libraries) emits
+IR with direct import and export names. All three are Crust libraries
 selected by the compilation program.
 Their APIs expose storage preparation, target lowering, output buffers, and
 failure reporting. The C backend also accepts a function-body emitter callback.

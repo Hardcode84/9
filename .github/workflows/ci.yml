@@ -139,7 +139,7 @@ jobs:
       - name: Install shader tools
         if: runner.os == 'Linux' && (matrix.suite.name == 'llvm')
         run: |
-          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers spirv-tools cmake ninja-build
+          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers spirv-tools cmake ninja-build vim-tiny
           rustup toolchain install 1.89.0 --profile minimal
           cargo +1.89.0 install naga-cli --version 27.0.0 --locked --root "$RUNNER_TEMP/naga"
           echo "WGSL_VALIDATOR=$RUNNER_TEMP/naga/bin/naga" >> "$GITHUB_ENV"
@@ -237,5 +237,8 @@ jobs:
       - name: Check wasm32 execution
         if: matrix.suite.name == 'llvm'
         run: python3 tests/c_body.py --build "$BUILD" --wasm-clang "$CRUST_LLVM_DIRECTORY/bin/clang"
+      - name: Check the CrVim WebAssembly host
+        if: runner.os == 'Linux' && matrix.suite.name == 'llvm'
+        run: make check-vim-web
       - name: Check generated files
         run: git diff --exit-code

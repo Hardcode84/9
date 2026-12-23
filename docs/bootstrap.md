@@ -482,6 +482,8 @@ and manual dispatch. It runs the hooks and separate core, split-core, ownership,
 tooling, and LLVM jobs on Ubuntu 24.04. Each job builds from source with an empty
 build directory. The LLVM job fetches the latest stable archive for the host,
 prepares the pinned SQLite tutorial input, and checks wasm32 execution.
+On Linux it also compares the [web editor](../examples/vim/README.md#run-in-a-browser)
+with Vim.
 Shader tests use Mesa's software Vulkan driver and Naga for WGSL validation.
 
 ## Validation and measurements

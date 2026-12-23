@@ -391,6 +391,22 @@ ifeq ($(PROFILE),linux_x64)
 vim: all
 	$(BUILD)/crust examples/vim/main.crs
 
+.PHONY: vim-web check-vim-web check-vim-web-upstream check-vim-browser
+vim-web: all
+	$(BUILD)/crust examples/vim/main.crs --web
+	python3 tools/vim_web.py
+
+check-vim-web: vim-web
+	$(BUILD)/crust stages/build/run.crs stages/ccn/tool.crs -w --CCN 15 -- lib/vim/*.crs examples/vim/*.crs examples/vim/web/*.crs
+	$(JS_RUNTIME) tests/vim_web.js
+	python3 tests/vim_compare.py --web $(JS_RUNTIME)
+
+check-vim-web-upstream: vim-web
+	python3 tests/vim.py --upstream build/vim-upstream --web $(JS_RUNTIME)
+
+check-vim-browser: vim-web
+	python3 tests/vim_browser.py
+
 check-vim: vim
 	$(BUILD)/crust examples/vim/main.crs --embedded
 	$(BUILD)/crust stages/build/run.crs stages/ccn/tool.crs -w --CCN 15 -- lib/vim/*.crs examples/vim/*.crs

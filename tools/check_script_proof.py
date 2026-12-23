@@ -25,7 +25,16 @@ def check(lean, build, work, regenerate):
             **kwargs,
         )
 
-    for module in ("Memory", "Blocks", "Emission", "Isolation", "Control", "Transfers", "Native"):
+    for module in (
+        "Memory",
+        "Blocks",
+        "Emission",
+        "Isolation",
+        "Control",
+        "Transfers",
+        "Native",
+        "Snapshot",
+    ):
         run(
             f"--root={PROOFS}",
             "-o",

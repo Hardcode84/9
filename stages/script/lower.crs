@@ -2,7 +2,7 @@
 
 fn sj_jump(p: *ScriptBuilder, offset: usize, target: *ScriptLabel) -> unit {
     if p -> ctx -> error_count == 0usize && target -> code != 0usize {
-        native_poll(p, sj_site(p, offset));
+        sj_poll(p, sj_site(p, offset));
     }
     native_jump(p, target);
 }
@@ -82,19 +82,27 @@ fn sj_call(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
     var slot: u32 = script_displacement(p, dst);
     var loc: u32 = sj_site(p, e -> loc.offset);
     if id > p -> module -> imports {
+        sj_point(
+            p,
+            SJ_NATIVE_DIRECT_PC,
+            slot,
+            &p -> module -> functions[id - 1usize],
+            0u32
+        );
         native_direct(p, slot, loc, script_label(p, callee -> symbol as usize));
         return;
     }
     if id != 0usize {
         script_import(p, (id - 1usize) as u32, slot, loc, e -> arg_count as u32);
         sj_import_result(p, dst, e -> type);
-        native_poll(p, loc);
+        sj_poll(p, loc);
         return;
     }
     var done: *ScriptLabel = script_label(p, 0usize);
     var signature: usize = sj_signature(p, e -> left -> type);
+    sj_point(p, SJ_NATIVE_INVOKE_PC, slot, null(*ScriptFunction), signature as u32);
     native_invoke(p, slot, p -> module -> count as u32, loc, signature as u32, done);
-    native_poll(p, loc);
+    sj_poll(p, loc);
     sj_mark(p, done);
 }
 
@@ -268,7 +276,7 @@ fn sj_body(p: *ScriptBuilder, s: *CrustStmt) -> usize {
     f -> entry = p -> used;
     sj_landing(p);
     var entry: usize = p -> used;
-    native_poll(p, f -> offset);
+    sj_poll(p, f -> offset);
     while s != null(*CrustStmt) && p -> ctx -> error_count == 0usize {
         sj_statement(p, s, null(*ScriptLabel), null(*ScriptLabel));
         s = s -> next;

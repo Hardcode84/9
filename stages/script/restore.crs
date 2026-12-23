@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record ScriptReader {
+    data: *u8;
+    left: usize;
+}
+
+fn sj_take(r: *ScriptReader, dst: *u8, n: usize) -> bool {
+    if n > r -> left {
+        return false;
+    }
+    sj_move(dst, r -> data, n);
+    r -> data = r -> data + n as isize;
+    r -> left = r -> left - n;
+    return true;
+}
+
+fn sj_word(r: *ScriptReader) -> usize {
+    var word: usize = uninit;
+    if !sj_take(r, &word as *u8, sizeof(usize)) {
+        return ~0usize;
+    }
+    return word;
+}
+
+fn sj_restore_pages(r: *ScriptReader, v: *ScriptView) -> bool {
+    var end: usize = v -> module -> size + SJ_PADDING;
+    var next: usize = 0usize;
+    while r -> left != 0usize {
+        var off: usize = sj_word(r);
+        if off < next || off >= end || off % SJ_PAGE != 0usize {
+            return false;
+        }
+        var n: usize = sj_page_bytes(end, off);
+        if !sj_take(r, &v -> data[off], n) {
+            return false;
+        }
+        next = off + n;
+    }
+    return true;
+}
+
+fn sj_restore_rows(r: *ScriptReader, s: *ScriptInstance, h: *ScriptImage) -> bool {
+    var next: usize = 0usize;
+    var i: usize = 0usize;
+    while i < h -> rows {
+        var row: usize = sj_word(r);
+        var n: usize = sj_word(r);
+        if row < next || row >= h -> depth || n == 0usize || n > s -> view.module -> slots {
+            return false;
+        }
+        if !sj_take(r, sj_row(s, row) as *u8, n * sizeof(u64)) {
+            return false;
+        }
+        next = row + 1usize;
+        i = i + 1usize;
+    }
+    return true;
+}
+
+fn sj_matches_call(m: *ScriptModule, call: *ScriptPoint, f: *ScriptFunction) -> bool {
+    if f == m -> init {
+        return false;
+    }
+    if call -> callee != null(*ScriptFunction) {
+        return call -> callee == f;
+    }
+    return (call -> signature as usize) == f -> signature;
+}
+
+fn sj_restore_link(s: *ScriptInstance, i: usize, call: *ScriptPoint) -> unit {
+    var m: *ScriptModule = s -> view.module;
+    var link: *u64 = &s -> slots[i * (m -> slots + 3usize)];
+    link[0usize] = (&m -> code[call -> offset as usize]) as usize as u64;
+    link[1usize] = s -> base as u64;
+    link[2usize] = (&s -> row[(call -> slot as usize) / sizeof(u64)]) as usize as u64;
+}
+
+fn sj_restore_stack(r: *ScriptReader, s: *ScriptInstance, frames: usize) -> bool {
+    var m: *ScriptModule = s -> view.module;
+    var call: *ScriptPoint = null(*ScriptPoint);
+    s -> base = m -> size;
+    var i: usize = 0usize;
+    while i < frames {
+        var id: usize = sj_word(r);
+        if id >= m -> point_count {
+            return false;
+        }
+        var point: *ScriptPoint = &m -> points[id];
+        if (point -> slot == SJ_POLL_SLOT) != (i + 1usize == frames) {
+            return false;
+        }
+        if point -> owner -> bytes > s -> base - s -> limit {
+            return false;
+        }
+        if i != 0usize {
+            if !sj_matches_call(m, call, point -> owner) {
+                return false;
+            }
+            sj_restore_link(s, i, call);
+        }
+        s -> base = s -> base - point -> owner -> bytes;
+        s -> row = sj_row(s, i);
+        call = point;
+        i = i + 1usize;
+    }
+    if frames != 0usize {
+        s -> pc = &m -> code[call -> offset as usize];
+    }
+    return true;
+}
+
+fn sj_image_state(m: *ScriptModule, h: *ScriptImage) -> bool {
+    if h -> interrupt > 1u32 || h -> rows > h -> depth {
+        return false;
+    }
+    if h -> state == CRUST_SCRIPT_YIELDED {
+        return h -> frames > 0usize && h -> frames <= h -> depth;
+    }
+    if h -> frames != 0usize {
+        return false;
+    }
+    return h -> state == CRUST_SCRIPT_DONE || (
+        h -> state == SJ_PENDING_INIT && m -> init != null(*ScriptFunction)
+    );
+}
+
+fn sj_header(r: *ScriptReader, h: *ScriptImage) -> bool {
+    var data: *u8 = r -> data;
+    var n: usize = r -> left;
+    return data != null(*u8) && sj_take(r, h as *u8, sizeof(ScriptImage)) && h -> version == SJ_SNAPSHOT_V1 && h -> checksum == sj_checksum(
+        data,
+        n
+    );
+}
+
+fn sj_restore(
+    m: *ScriptModule,
+    limit: usize,
+    depth: usize,
+    data: *u8,
+    length: usize,
+    bindings: *CrustScriptBinding,
+    count: usize,
+    error: *CrustScriptError
+) -> *ScriptInstance {
+    var r: ScriptReader = make ScriptReader {
+        data: data,
+        left: length
+    };
+    var h: ScriptImage = uninit;
+    if m == null(*ScriptModule) || !sj_header(&r, &h) {
+        sj_error(error, 0usize, "invalid script snapshot");
+        return null(*ScriptInstance);
+    }
+    if h.fingerprint != m -> fingerprint || h.size != m -> size || h.limit != limit || h.depth != depth {
+        sj_error(error, 0usize, "incompatible script module or capacities");
+        return null(*ScriptInstance);
+    }
+    if !sj_image_state(m, &h) {
+        sj_error(error, 0usize, "invalid snapshot state");
+        return null(*ScriptInstance);
+    }
+    var s: *ScriptInstance = sj_create(m, limit, depth, bindings, count, error);
+    if s == null(*ScriptInstance) {
+        return s;
+    }
+    if !sj_restore_stack(&r, s, h.frames) || !sj_restore_rows(&r, s, &h) || !sj_restore_pages(
+        &r,
+        &s -> view
+    ) {
+        // The caller still owns a module reference.
+        if !sj_destroy(s) {
+            trap;
+        }
+        sj_error(error, 0usize, "invalid snapshot frames or pages");
+        return null(*ScriptInstance);
+    }
+    s -> state = h.state;
+    sj_store_release(&s -> interrupt, h.interrupt);
+    return s;
+}

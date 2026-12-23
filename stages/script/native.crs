@@ -6,6 +6,8 @@ fn native_prefix(p: *ScriptBuilder) -> unit {
     script_append(p, "\x00\x00\x00\x00\x00\x00\x00\x00", 8usize);
 }
 
+const SJ_NATIVE_POLL_PC: usize = 94usize;
+
 fn native_poll(p: *ScriptBuilder, loc: u32) -> unit {
     var start: usize = p -> used;
     script_append(
@@ -49,6 +51,8 @@ fn native_trap(p: *ScriptBuilder, loc: u32) -> unit {
     );
     sj_patch(p, start + 11usize, loc);
 }
+
+const SJ_NATIVE_DIRECT_PC: usize = 25usize;
 
 fn native_direct(p: *ScriptBuilder, slot: u32, loc: u32, destination: *ScriptLabel) -> unit {
     var start: usize = p -> used;
@@ -107,6 +111,8 @@ fn native_import_windows(
     sj_patch(p, start + 93usize, offsetof(CrustScriptBinding, call) as u32);
     sj_patch(p, start + 124usize, loc);
 }
+
+const SJ_NATIVE_INVOKE_PC: usize = 162usize;
 
 fn native_invoke(
     p: *ScriptBuilder,

@@ -45,7 +45,8 @@ The initializer saves the offset in a global and registers a handler.
 The host calls the interface dispatcher. The handler calls a Crust callback.
 The callback adds one, writes 21 to the arena and returns 21. The host
 poll function sees the completed call and requests suspension. The host
-checks the arena and resumes the script.
+checks the arena, saves a [snapshot](#sparse-instance-snapshots) and
+destroys the instance. It restores the snapshot and resumes the script.
 The script adds the callback result to the stored value. The host
 checks that the result is 42 and that the callback ran once.
 
@@ -469,9 +470,11 @@ callback. A nonlocal exit can leave the instance busy.
 
 Keep all addressable script objects in the arena. Use fixed protected slots
 for compiler temporaries and saved values. A saved script value remains
-untrusted. Only the call, return and suspension templates can save or
-restore continuation addresses. A zero return address marks the initial
-row. Recursion consumes instance storage without growing the native stack.
+untrusted. During execution, only the call, return and suspension
+templates can save or restore continuation addresses. The snapshot reader
+rebuilds the links before it gives the instance to the host. A zero
+return address marks the initial row. Recursion consumes instance
+storage without growing the native stack.
 
 ### Interrupt points
 
@@ -544,6 +547,80 @@ Do not roll back earlier stores or host effects. This trap policy is specific
 to the embedding API. The [seed contract](crust0-spec.md#9-evaluation-and-control-flow)
 requires abnormal process termination.
 
+### Sparse instance snapshots
+
+Use the [snapshot API](../stages/script/api.crs) to save one instance.
+The script needs no save code. The [example host](../examples/script/host.crs)
+saves a suspended call after an import and resumes it in a new instance.
+
+1. Stop scheduling the instance. If it is running, request an interrupt
+   and wait for execution to return. Save the operation status with the
+   host state. A busy or trapped instance rejects the request.
+2. Call `crust_script_snapshot_size(instance)` for the exact byte count.
+   A zero result indicates failure. Supply a separate writable buffer to
+   `crust_script_snapshot(instance, buffer, capacity, error)`. Keep the
+   instance unchanged between calls. If you already have a buffer, you
+   can omit the size query. Use the returned byte count. On zero, discard
+   the output and read the diagnostic. The original instance stays valid.
+3. Keep the module or compile it again with the same source, interface,
+   arena size, target and compiler version. Keep the original `data_end`
+   and frame count. These host values limit the allocation on restore.
+4. Supply fresh import bindings to `crust_script_restore`. Pass the module,
+   host data limit, frame count, snapshot buffer, byte count, bindings,
+   binding count and error pointer in that order. Keep the buffer stable
+   until the call returns. On failure, the result is null. The new instance
+   owns a separate copy of the state. You can release the buffer or use
+   it to create more instances.
+5. Restore the host resources and scheduler state. Use
+   `crust_script_set_poll` if you need a poll function.
+   Keep the same meaning for resource handles in the arena. Use the
+   original floating-point controls. A completed import stays complete.
+
+| Saved state | Next operation |
+| --- | --- |
+| Pending initialization | `crust_script_initialize` |
+| Ready | `crust_script_start` |
+| Suspended function or initializer | `crust_script_resume` |
+
+The saved interrupt bit is the value at the atomic load during the copy.
+Later requests apply to the original instance. Stop interrupt senders
+before the copy if you need to transfer all requests to the new instance.
+
+The [writer](../stages/script/snapshot.crs) compares each 4096-byte page
+with the initial module data and zeros. Each snapshot is independent.
+The check includes the low eight bytes, constants and the padding page.
+Only changed pages need space in the output. Each full page adds 4104 bytes.
+The size query and the copy each scan the padded arena and all temporary
+rows. Normal script stores require no tracking.
+
+Version 1 uses little-endian x86-64 values. The 72-byte header contains
+the checksum, format identifier, module fingerprint, arena size, host
+limit, frame capacity, active frame count, saved row count, execution
+state and pending interrupt bit. The last two fields use 32 bits each.
+The other fields use 64 bits. Three sections follow in order.
+
+1. One 64-bit [continuation index](../stages/script/continuations.crs)
+   per active frame, from the first caller to the suspended poll.
+2. Temporary rows in increasing order. Each record contains a 64-bit
+   row index, a 64-bit word count and the words through the last nonzero
+   word. A reused row can supply padding bytes in an aggregate.
+3. Changed pages in increasing order. Each record contains a 64-bit
+   arena offset and the page bytes. The last page ends at the end of
+   the padded allocation.
+
+The [reader](../stages/script/restore.crs) checks the header, call chain,
+frame capacities, row bounds and page ranges. It gets return addresses
+and result slots from the destination module and computes frame cursors
+from the declared frame sizes. The snapshot contains no native frame
+links or executable code.
+
+The checksum detects accidental damage. The module fingerprint covers
+the source, interface, initial data and generated code. Both values use
+a noncryptographic 64-bit hash. Authenticate externally supplied images
+in the host before restore. Protect snapshot contents as private data.
+They can include bytes from earlier calls.
+See the [round-trip and rejection tests](../tests/script/snapshot.crs).
+
 ## Host operations
 
 Pass a trusted, null-terminated string as `interface_source`. Use
@@ -600,6 +677,12 @@ make check-script-proof LEAN=lean
   single use of a saved continuation, isolation of instance state and
   poll coverage for the native control model. Between polls, forward edges
   reduce the number of remaining blocks and returns reduce the call depth.
+- [Snapshot](../proofs/script/Snapshot.lean) proves that each byte in the
+  padded arena survives page selection. It proves that valid frame stacks
+  retain their cursors and that reconstructed frames fit above the host
+  limit. The model assumes decoded continuation indices, slot values and
+  module frame sizes. The runtime tests check the byte format and native
+  links.
 - [Transfers](../proofs/script/Transfers.lean) proves span and value
   properties for aggregate copies and argument rows. `arenaSpan` proves
   that the start offset stays unchanged when the masked span fits in the

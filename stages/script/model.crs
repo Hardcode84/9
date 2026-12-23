@@ -34,8 +34,19 @@ record ScriptInput {
     next: *ScriptInput;
 }
 
+record ScriptPoint {
+    owner: *ScriptFunction;
+    callee: *ScriptFunction;
+    offset: u32;
+    slot: u32;
+    signature: u32;
+}
+
 record ScriptModule {
     storage: CrustArena;
+    points: *ScriptPoint;
+    point_count: usize;
+    fingerprint: u64;
     functions: *ScriptFunction;
     init: *ScriptFunction;
     code: *u8;
@@ -67,6 +78,8 @@ record ScriptBuilder {
     bytes: *u8;
     used: usize;
     capacity: usize;
+    points: *ScriptPoint;
+    point_capacity: usize;
 }
 
 record ScriptView {

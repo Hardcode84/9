@@ -326,7 +326,7 @@ fn sj_build(
         &p,
         source,
         &guest
-    ) && sj_lower(&p, &api, &guest);
+    ) && sj_lower(&p, &api, &guest) && sj_finish_points(&p, source, &interface);
     if !ok {
         sj_error(error, ctx.error_loc.offset, &ctx.error[0usize]);
         if error != null(*CrustScriptError) {

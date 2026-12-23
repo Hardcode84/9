@@ -76,6 +76,19 @@ CrustScript *crust_script_create(CrustScriptModule *module, size_t data_end, siz
  * If destruction fails, retain the handle and retry destruction. */
 bool crust_script_destroy(CrustScript *script);
 
+/* Save an idle, uninitialized or yielded instance. Zero means failure.
+ * Keep the instance unchanged between the size query and the copy.
+ * The copy returns the number of bytes written. Discard partial output on failure. */
+size_t crust_script_snapshot_size(CrustScript *script);
+size_t crust_script_snapshot(CrustScript *script, void *data, size_t capacity,
+                             CrustScriptError *error);
+/* Supply the original capacities and fresh import bindings. Install polling before execution.
+ * The host must authenticate externally supplied snapshots and keep data stable during restore. */
+CrustScript *crust_script_restore(CrustScriptModule *module, size_t data_end, size_t frame_count,
+                                  const void *data, size_t length,
+                                  const CrustScriptBinding *bindings, size_t binding_count,
+                                  CrustScriptError *error);
+
 /* Host copies must fit the logical arena. Only instance writes can set inputs from the host.
  * A script can change all arena bytes, including inputs and constants, through aliases. */
 bool crust_script_write(CrustScript *script, size_t offset, const void *data, size_t length);

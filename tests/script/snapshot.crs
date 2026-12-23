@@ -1,0 +1,516 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn text_length(s: *u8) -> usize = "strlen";
+extern fn puts(s: *u8) -> i32 = "puts";
+extern fn exit(code: i32) -> unit = "exit";
+extern fn same_text(a: *u8, b: *u8) -> i32 = "strcmp";
+extern fn compare(a: *u8, b: *u8, n: usize) -> i32 = "memcmp";
+
+fn check(ok: bool, why: *u8) -> unit {
+    if !ok {
+        puts(why);
+        exit(1i32);
+    }
+}
+
+fn compile(source: *u8, arena: usize, api: *u8) -> *u8 {
+    var err: CrustScriptError = uninit;
+    var m: *u8 = crust_script_compile(source, text_length(source), arena, api, &err);
+    check(m != null(*u8), &err.message[0usize]);
+    return m;
+}
+
+fn save(s: *u8, buf: *u8) -> usize {
+    var n: usize = crust_script_snapshot_size(s);
+    check(n > 0usize && n <= 32768usize, "unexpected snapshot size");
+    var err: CrustScriptError = uninit;
+    check(
+        crust_script_snapshot(s, buf, n - 1usize, &err) == 0usize && err.message[0usize] != 0u8,
+        "short buffer accepted"
+    );
+    check(crust_script_snapshot(s, buf, n, &err) == n, &err.message[0usize]);
+    return n;
+}
+
+fn restore(m: *u8, buf: *u8, n: usize, bindings: *CrustScriptBinding, count: usize) -> *u8 {
+    var err: CrustScriptError = uninit;
+    var s: *u8 = crust_script_restore(m, 128usize, 8usize, buf, n, bindings, count, &err);
+    check(s != null(*u8), &err.message[0usize]);
+    return s;
+}
+
+fn stop(user: *u8) -> bool {
+    return true;
+}
+
+const PROGRAM: *u8 = "fn sum(n:usize)->usize { if n==0usize{return 0usize;} return n+sum(n-1usize); } fn apply(f:fn(usize)->usize)->usize{return 2usize+f(4usize);} fn run()->usize{ return apply(sum); }";
+
+fn nested() -> unit {
+    var a: *u8 = compile(PROGRAM, 65536usize, null(*u8));
+    var b: *u8 = compile(PROGRAM, 65536usize, null(*u8));
+    var s: *u8 = crust_script_create(
+        a,
+        128usize,
+        8usize,
+        null(*CrustScriptBinding),
+        0usize,
+        null(*CrustScriptError)
+    );
+    check(crust_script_set_poll(s, stop, null(*u8)), "cannot set poll");
+    var result: CrustScriptResult = uninit;
+    var status: u32 = crust_script_start(s, "run", null(*u64), 0usize, &result);
+    var polls: usize = 0usize;
+    var buf: [u8; 32769] = uninit;
+    var copy: [u8; 32768] = uninit;
+    while status == CRUST_SCRIPT_YIELDED {
+        var n: usize = save(s, &buf[1usize]);
+        var clone: *u8 = restore(
+            b,
+            &buf[1usize],
+            n,
+            null(*CrustScriptBinding),
+            0usize
+        );
+        check(
+            save(clone, &copy[0usize]) == n && compare(&buf[1usize], &copy[0usize], n) == 0i32,
+            "relocated snapshot differs"
+        );
+        var other: CrustScriptResult = uninit;
+        check(
+            crust_script_resume(clone, &other) == CRUST_SCRIPT_DONE && other.value == 12u64,
+            "recursive continuation lost"
+        );
+        check(crust_script_destroy(clone), "cannot destroy clone");
+        polls = polls + 1usize;
+        status = crust_script_resume(s, &result);
+    }
+    check(
+        status == CRUST_SCRIPT_DONE && result.value == 12u64 && polls == 7usize,
+        "unexpected reference execution"
+    );
+    check(
+        crust_script_destroy(s) && crust_script_release(a) && crust_script_release(b),
+        "nested cleanup failed"
+    );
+}
+
+const MEMORY: *u8 = "const seed:u64=19u64; fn peek(p:*u64)->u64{return *p;} fn store(p:*u64,x:u64)->unit{*p=x;} fn tail()->u64{return *(67108863usize as *u64);} fn fail()->unit{trap;}";
+
+fn store_value(s: *u8, at: u64, x: u64) -> unit {
+    var args: [u64; 2] = make [u64; 2] {
+        at,
+        x
+    };
+    check(
+        crust_script_start(
+            s,
+            "store",
+            &args[0usize],
+            2usize,
+            null(*CrustScriptResult)
+        ) == CRUST_SCRIPT_DONE,
+        "store failed"
+    );
+}
+
+fn peek(s: *u8, at: u64) -> u64 {
+    var result: CrustScriptResult = uninit;
+    check(
+        crust_script_start(s, "peek", &at, 1usize, &result) == CRUST_SCRIPT_DONE,
+        "peek failed"
+    );
+    return result.value;
+}
+
+fn sparse() -> unit {
+    var m: *u8 = compile(MEMORY, 67108864usize, null(*u8));
+    var s: *u8 = crust_script_create(
+        m,
+        128usize,
+        8usize,
+        null(*CrustScriptBinding),
+        0usize,
+        null(*CrustScriptError)
+    );
+    var buf: [u8; 32768] = uninit;
+    var start: usize = save(s, &buf[0usize]);
+    check(start == 72usize, "unchanged initial data included");
+    var x: u64 = 123u64;
+    check(crust_script_write(s, 8388608usize, &x as *u8, 8usize), "host write failed");
+    var n: usize = save(s, &buf[0usize]);
+    check(n == start + 4104usize, "expected one changed page");
+    x = 0u64;
+    check(
+        crust_script_write(s, 8388608usize, &x as *u8, 8usize) && save(s, &buf[0usize]) == start,
+        "reverted page retained"
+    );
+    store_value(s, 0u64, 17u64);
+    store_value(s, 8u64, 81u64);
+    store_value(s, 67108863u64, 0xdeadbeefcafebabeu64);
+    crust_script_interrupt(s);
+    n = save(s, &buf[0usize]);
+    check(crust_script_destroy(s) && crust_script_release(m), "source cleanup failed");
+    m = compile(MEMORY, 67108864usize, null(*u8));
+    s = restore(m, &buf[0usize], n, null(*CrustScriptBinding), 0usize);
+
+    var result: CrustScriptResult = uninit;
+    check(
+        crust_script_start(s, "tail", null(*u64), 0usize, &result) == CRUST_SCRIPT_YIELDED,
+        "pending interrupt lost"
+    );
+    check(
+        crust_script_resume(s, &result) == CRUST_SCRIPT_DONE && result.value == 0xdeadbeefcafebabeu64,
+        "padding lost"
+    );
+    check(
+        peek(s, 8u64) == 81u64 && peek(s, 0u64) == 17u64,
+        "constant alias or low bytes lost"
+    );
+    check(
+        crust_script_start(s, "fail", null(*u64), 0usize, &result) == CRUST_SCRIPT_TRAPPED,
+        "expected trap"
+    );
+    check(
+        crust_script_snapshot_size(s) == 0usize && crust_script_snapshot(
+            s,
+            &buf[0usize],
+            n,
+            null(*CrustScriptError)
+        ) == 0usize,
+        "saved trapped instance"
+    );
+    check(crust_script_destroy(s) && crust_script_release(m), "sparse cleanup failed");
+}
+
+fn small() -> unit {
+    var m: *u8 = compile(
+        "fn run()->u64{*(4095usize as *u64)=882233u64;return *(4095usize as *u64);} fn tail()->u64{return *(15usize as *u64);}",
+        16usize,
+        null(*u8)
+    );
+    var s: *u8 = crust_script_create(
+        m,
+        8usize,
+        1usize,
+        null(*CrustScriptBinding),
+        0usize,
+        null(*CrustScriptError)
+    );
+    var result: CrustScriptResult = uninit;
+    check(
+        crust_script_start(s, "run", null(*u64), 0usize, &result) == CRUST_SCRIPT_DONE && result.value == 882233u64,
+        "small arena store failed"
+    );
+    var buf: [u8; 32768] = uninit;
+    var n: usize = save(s, &buf[0usize]);
+    var other: *u8 = crust_script_restore(
+        m,
+        8usize,
+        1usize,
+        &buf[0usize],
+        n,
+        null(*CrustScriptBinding),
+        0usize,
+        null(*CrustScriptError)
+    );
+    check(
+        crust_script_start(other, "tail", null(*u64), 0usize, &result) == CRUST_SCRIPT_DONE && result.value == 882233u64,
+        "small padding lost"
+    );
+    check(
+        other != null(*u8) && crust_script_destroy(s) && crust_script_destroy(other) && crust_script_release(
+            m
+        ),
+        "small arena restore failed"
+    );
+}
+
+const API: *u8 = "var seed:usize=uninit; extern fn next(x:usize)->usize=\"next\";";
+const INIT: *u8 = "var total:usize=next(seed); while total<4usize{total=total+1usize;}; fn run()->usize{return next(total);}";
+
+record Counter {
+    session: *u8;
+    calls: usize;
+}
+
+fn next_value(user: *u8, view: *u8, args: *u64, count: usize, result: *u64) -> bool {
+    var host: *Counter = user as *Counter;
+    var buf: [u8; 128] = uninit;
+    check(
+        crust_script_snapshot_size(host -> session) == 0usize && crust_script_snapshot(
+            host -> session,
+            &buf[0usize],
+            128usize,
+            null(*CrustScriptError)
+        ) == 0usize,
+        "saved busy instance"
+    );
+    host -> calls = host -> calls + 1usize;
+    *result = *args + 1u64;
+    return count == 1usize;
+}
+
+fn init_test() -> unit {
+    var m: *u8 = compile(INIT, 8192usize, API);
+    var first: Counter = make Counter {
+        session: null(*u8),
+        calls: 0usize
+    };
+    var second: Counter = first;
+    var b: CrustScriptBinding = make CrustScriptBinding {
+        name: "next",
+        call: next_value,
+        user: &first as *u8
+    };
+    var s: *u8 = crust_script_create(
+        m,
+        128usize,
+        8usize,
+        &b,
+        1usize,
+        null(*CrustScriptError)
+    );
+    var input: CrustScriptInput = uninit;
+    var seed: usize = 1usize;
+    check(
+        crust_script_input(m, "seed", &input) && crust_script_write(
+            s,
+            input.offset,
+            &seed as *u8,
+            input.size
+        ),
+        "input rejected"
+    );
+    var buf: [u8; 32768] = uninit;
+    var n: usize = save(s, &buf[0usize]);
+    check(crust_script_destroy(s), "cannot destroy source");
+    s = restore(m, &buf[0usize], n, &b, 1usize);
+    first.session = s;
+    seed = 0usize;
+    check(
+        crust_script_read(s, input.offset, &seed as *u8, input.size) && seed == 1usize,
+        "input lost"
+    );
+    var result: CrustScriptResult = uninit;
+    check(
+        crust_script_set_poll(s, stop, null(*u8)) && crust_script_initialize(s, &result) == CRUST_SCRIPT_YIELDED,
+        "initializer entry lost"
+    );
+    check(
+        crust_script_resume(s, &result) == CRUST_SCRIPT_YIELDED && first.calls == 1usize,
+        "post-import yield lost"
+    );
+    n = save(s, &buf[0usize]);
+    check(
+        crust_script_destroy(s) && crust_script_release(m),
+        "cannot release original initializer"
+    );
+    m = compile(INIT, 8192usize, API);
+    b.user = &second as *u8;
+    check(
+        crust_script_restore(
+            m,
+            128usize,
+            8usize,
+            &buf[0usize],
+            n,
+            null(*CrustScriptBinding),
+            0usize,
+            null(*CrustScriptError)
+        ) == null(*u8),
+        "missing binding accepted"
+    );
+    s = restore(m, &buf[0usize], n, &b, 1usize);
+    second.session = s;
+    check(
+        crust_script_initialize(s, &result) == CRUST_SCRIPT_INVALID,
+        "initializer restarted"
+    );
+    check(
+        crust_script_set_poll(s, stop, null(*u8)) && crust_script_resume(s, &result) == CRUST_SCRIPT_YIELDED,
+        "initializer loop did not yield"
+    );
+    n = save(s, &buf[0usize]);
+    check(crust_script_destroy(s), "loop cleanup failed");
+    s = restore(m, &buf[0usize], n, &b, 1usize);
+    second.session = s;
+    check(
+        crust_script_resume(s, &result) == CRUST_SCRIPT_DONE && second.calls == 0usize,
+        "import repeated"
+    );
+    check(
+        crust_script_start(s, "run", null(*u64), 0usize, &result) == CRUST_SCRIPT_DONE && result.value == 5u64 && second.calls == 1usize,
+        "fresh binding failed"
+    );
+    check(crust_script_destroy(s) && crust_script_release(m), "initializer cleanup failed");
+}
+
+fn rejected(m: *u8, data: *u8, n: usize, reason: *u8) -> unit {
+    var err: CrustScriptError = uninit;
+    var s: *u8 = crust_script_restore(
+        m,
+        128usize,
+        8usize,
+        data,
+        n,
+        null(*CrustScriptBinding),
+        0usize,
+        &err
+    );
+    check(s == null(*u8), "invalid image accepted");
+    check(same_text(&err.message[0usize], reason) == 0i32, &err.message[0usize]);
+}
+
+// Give malformed records a valid checksum to exercise the record decoder.
+fn corrupt(m: *u8, words: *u64, n: usize, index: usize, value: u64) -> unit {
+    var original: u64 = words[index];
+    var old: u64 = words[0usize];
+    words[index] = value;
+    var data: *u8 = words as *u8;
+    var sum: u64 = (14695981039346656037u64 ^ ((n - 8usize) as u64)) * 1099511628211u64;
+    var i: usize = 8usize;
+    while i < n {
+        sum = (sum ^ (data[i] as u64)) * 1099511628211u64;
+        i = i + 1usize;
+    }
+    words[0usize] = sum;
+    if index < 9usize {
+        rejected(m, data, n, "invalid snapshot state");
+    } else {
+        rejected(m, data, n, "invalid snapshot frames or pages");
+    }
+    words[index] = original;
+    words[0usize] = old;
+}
+
+fn invalid() -> unit {
+    var m: *u8 = compile(PROGRAM, 65536usize, null(*u8));
+    var other: *u8 = compile(MEMORY, 65536usize, null(*u8));
+    var s: *u8 = crust_script_create(
+        m,
+        128usize,
+        8usize,
+        null(*CrustScriptBinding),
+        0usize,
+        null(*CrustScriptError)
+    );
+    var words: [u64; 4096] = uninit;
+    var data: *u8 = &words[0usize] as *u8;
+    var value: u64 = 1u64;
+    check(crust_script_write(s, 4096usize, &value as *u8, 8usize), "page write failed");
+    check(
+        crust_script_write(s, 8192usize, &value as *u8, 8usize),
+        "second page write failed"
+    );
+    var n: usize = save(s, data);
+    rejected(other, data, n, "incompatible script module or capacities");
+    rejected(m, data, 0usize, "invalid script snapshot");
+    rejected(m, data, n - 1usize, "invalid script snapshot");
+    data[n] = 0u8;
+    rejected(m, data, n + 1usize, "invalid script snapshot");
+    check(
+        crust_script_restore(
+            m,
+            128usize,
+            7usize,
+            data,
+            n,
+            null(*CrustScriptBinding),
+            0usize,
+            null(*CrustScriptError)
+        ) == null(*u8),
+        "wrong depth accepted"
+    );
+    // The first page follows the nine header words in an idle, unused stack.
+    corrupt(m, &words[0usize], n, 9usize, 8192u64);
+    corrupt(m, &words[0usize], n, 9usize, 4097u64);
+    corrupt(m, &words[0usize], n, 9usize, 69632u64);
+    corrupt(m, &words[0usize], n, 6usize, 1u64);
+    corrupt(m, &words[0usize], n, 8usize, 2u64);
+    check(
+        crust_script_set_poll(s, stop, null(*u8)) && crust_script_start(
+            s,
+            "run",
+            null(*u64),
+            0usize,
+            null(*CrustScriptResult)
+        ) == CRUST_SCRIPT_YIELDED,
+        "expected entry poll"
+    );
+    n = save(s, data);
+    // A yielded image starts with one continuation index per active frame.
+    var root: u64 = words[9usize];
+    corrupt(m, &words[0usize], n, 9usize, ~0u64);
+    check(
+        crust_script_resume(s, null(*CrustScriptResult)) == CRUST_SCRIPT_YIELDED,
+        "expected callee poll"
+    );
+    n = save(s, data);
+    corrupt(m, &words[0usize], n, 9usize, root);
+    corrupt(m, &words[0usize], n, 10usize, root);
+    corrupt(m, &words[0usize], n, 10usize, words[9usize]);
+    check(
+        crust_script_resume(s, null(*CrustScriptResult)) == CRUST_SCRIPT_YIELDED,
+        "expected indirect poll"
+    );
+    n = save(s, data);
+    corrupt(m, &words[0usize], n, 11usize, root);
+    corrupt(m, &words[0usize], n, 12usize, 8u64);
+    corrupt(m, &words[0usize], n, 13usize, ~0u64);
+    check(
+        crust_script_destroy(s) && crust_script_release(m) && crust_script_release(other),
+        "decoder cleanup failed"
+    );
+}
+
+fn live_values() -> unit {
+    var m: *u8 = compile(
+        "fn tail()->f64{return 0.25f64;} fn run()->f64{var a:[f64;2]=make [f64;2]{1.5f64,0.5f64+tail()};return a[0usize]+a[1usize];}",
+        8192usize,
+        null(*u8)
+    );
+    var s: *u8 = crust_script_create(
+        m,
+        128usize,
+        8usize,
+        null(*CrustScriptBinding),
+        0usize,
+        null(*CrustScriptError)
+    );
+    var result: CrustScriptResult = uninit;
+    check(
+        crust_script_set_poll(s, stop, null(*u8)) && crust_script_start(
+            s,
+            "run",
+            null(*u64),
+            0usize,
+            &result
+        ) == CRUST_SCRIPT_YIELDED,
+        "aggregate entry missed"
+    );
+    check(crust_script_resume(s, &result) == CRUST_SCRIPT_YIELDED, "aggregate call missed");
+    var buf: [u8; 32768] = uninit;
+    var n: usize = save(s, &buf[0usize]);
+    check(crust_script_destroy(s), "cannot destroy source");
+    s = restore(m, &buf[0usize], n, null(*CrustScriptBinding), 0usize);
+    check(
+        crust_script_resume(s, &result) == CRUST_SCRIPT_DONE && result.value == 0x4002000000000000u64,
+        "live aggregate or floating-point operand lost"
+    );
+    check(crust_script_destroy(s) && crust_script_release(m), "live values cleanup failed");
+}
+
+fn main(argc: i32, argv: **u8) -> i32 {
+    nested();
+    live_values();
+
+    invalid();
+
+    init_test();
+
+    sparse();
+    small();
+
+    puts("Sparse script snapshots passed");
+    return 0i32;
+}

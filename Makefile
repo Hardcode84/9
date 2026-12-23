@@ -491,7 +491,7 @@ endif
 
 LEAN ?= lean
 SCRIPT_LIBS = $(BUILD)/libcrust_script.a $(BUILD)/libcrust0.a
-SCRIPT_TESTS = $(addprefix $(BUILD)/script-test-,$(addsuffix $(EXE),integration interleave adversarial failure values boundary fenv program))
+SCRIPT_TESTS = $(addprefix $(BUILD)/script-test-,$(addsuffix $(EXE),integration interleave adversarial failure values boundary fenv program snapshot))
 
 $(BUILD)/script-stage.o: $(BUILD)/crust$(EXE) FORCE
 	$(BUILD)/crust$(EXE) stages/build/emit.crs $(abspath stages/script/package.crs) $(abspath $(BUILD)/script-stage.c) $(abspath $(BUILD)/script-stage.symbols)
@@ -543,6 +543,9 @@ check-script: $(SCRIPT_TESTS) $(BUILD)/script-test-runner$(EXE)
 	$(BUILD)/crust$(EXE) examples/script/main.crs $(abspath $(BUILD))
 	$(BUILD)/script-host$(EXE)
 	python3 tests/script_semantics.py $(BUILD)/script-test-runner$(EXE) $(SCRIPT_TESTS)
+
+$(BUILD)/script-test-snapshot$(EXE): tests/script/snapshot.crs stages/script/api.crs $(BUILD)/crust-c$(EXE) $(SCRIPT_LIBS)
+	$(BUILD)/crust-c$(EXE) -o $@ stages/script/api.crs $< $(addprefix --ldflag=,$(abspath $(SCRIPT_LIBS)))
 
 $(BUILD)/script-test-trace$(EXE): tests/script/trace.crs $(BUILD)/crust-c$(EXE) $(SCRIPT_LIBS) $(BUILD)/libcrust0_host.a
 	$(BUILD)/crust-c$(EXE) -o $@ $(API_ROOT)/api/crust0.crs $(API_ROOT)/api/crust0_host.crs stages/script/api.crs stages/script/model.crs $< $(addprefix --ldflag=,$(abspath $(SCRIPT_LIBS) $(BUILD)/libcrust0_host.a) $(HOST_LIBS))

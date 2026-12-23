@@ -77,6 +77,18 @@ static void check_release(CrustScript *s, size_t baseline)
     }
 }
 
+static CrustScript *round_trip(CrustScriptModule *m, CrustScript *s, const CrustScriptBinding *b,
+                               CrustScriptError *error)
+{
+    unsigned char image[512];
+    size_t before = calls;
+    size_t n = crust_script_snapshot_size(s);
+    CHECK(n && n <= sizeof(image));
+    CHECK(crust_script_snapshot(s, image, sizeof(image), error) == n && calls == before);
+    CHECK(crust_script_destroy(s));
+    return crust_script_restore(m, 512, 16, image, n, b, 1, error);
+}
+
 static void trial(size_t index)
 {
     static const char interface[] =
@@ -97,6 +109,8 @@ static void trial(size_t index)
     m = crust_script_compile(code, strlen(code), 4096, interface, &error);
     if (m) {
         s = crust_script_create(m, 512, 16, &binding, 1, &error);
+        if (s)
+            s = round_trip(m, s, &binding, &error);
         CHECK(crust_script_release(m));
     }
     if (index || failure != NONE)

@@ -10,12 +10,19 @@ stage_source(stage, "templates.crs");
 stage_source(stage, "native.crs");
 stage_source(stage, "x64.crs");
 stage_source(stage, "aggregate.crs");
+stage_source(stage, "continuations.crs");
 stage_source(stage, "lower.crs");
 stage_source(stage, "numeric.crs");
 stage_source(stage, "program.crs");
 stage_source(stage, "compile.crs");
 stage_source(stage, "instance.crs");
 stage_source(stage, "run.crs");
+stage_source(stage, "snapshot.crs");
+stage_source(stage, "restore.crs");
+
+stage_export_as(stage, "sj_snapshot_size", "crust_script_snapshot_size");
+stage_export_as(stage, "sj_snapshot", "crust_script_snapshot");
+stage_export_as(stage, "sj_restore", "crust_script_restore");
 
 stage_export_as(stage, "sj_compile", "crust_script_compile");
 stage_export_as(stage, "sj_release", "crust_script_release");

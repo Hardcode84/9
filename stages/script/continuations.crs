@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const SJ_POLL_SLOT: u32 = 0xffffffffu32;
+
+fn sj_point(
+    p: *ScriptBuilder,
+    delta: usize,
+    slot: u32,
+    callee: *ScriptFunction,
+    signature: u32
+) -> unit {
+    if p -> ctx -> error_count != 0usize {
+        return;
+    }
+    var i: usize = p -> module -> point_count;
+    if i == p -> point_capacity {
+        var cap: usize = 16usize;
+        if i != 0usize {
+            cap = i * 2usize;
+        }
+        p -> points = crust_try_grow_array(
+            p -> ctx,
+            p -> points as *u8,
+            i,
+            cap,
+            sizeof(ScriptPoint),
+            alignof(ScriptPoint)
+        ) as *ScriptPoint;
+        if p -> points == null(*ScriptPoint) {
+            return;
+        }
+        p -> point_capacity = cap;
+    }
+    p -> points[i] = make ScriptPoint {
+        owner: p -> function,
+        callee: callee,
+        offset: (p -> used + delta) as u32,
+        slot: slot,
+        signature: signature
+    };
+    p -> module -> point_count = i + 1usize;
+}
+
+fn sj_poll(p: *ScriptBuilder, loc: u32) -> unit {
+    sj_point(p, SJ_NATIVE_POLL_PC, SJ_POLL_SLOT, null(*ScriptFunction), 0u32);
+    native_poll(p, loc);
+}
+
+// The fingerprint identifies compatible builds. The host authenticates saved data.
+fn sj_fingerprint(h: u64, bytes: *u8, n: usize) -> u64 {
+    h = (h ^ (n as u64)) * 1099511628211u64;
+    var i: usize = 0usize;
+    while i < n {
+        h = (h ^ (bytes[i] as u64)) * 1099511628211u64;
+        i = i + 1usize;
+    }
+    return h;
+}
+
+fn sj_finish_points(p: *ScriptBuilder, source: *CrustSource, interface: *CrustSource) -> bool {
+    var m: *ScriptModule = p -> module;
+    m -> points = sj_persist(p, m -> point_count, sizeof(ScriptPoint)) as *ScriptPoint;
+    if m -> points == null(*ScriptPoint) {
+        return false;
+    }
+    sj_move(m -> points as *u8, p -> points as *u8, m -> point_count * sizeof(ScriptPoint));
+    var h: u64 = sj_fingerprint(14695981039346656037u64, source -> bytes, source -> size);
+    h = sj_fingerprint(h, interface -> bytes, interface -> size);
+    if m -> initial != null(*u8) {
+        h = sj_fingerprint(h, m -> initial, m -> input_start);
+    }
+    m -> fingerprint = sj_fingerprint(h, p -> bytes, p -> used);
+    return true;
+}
+
+fn sj_point_id(m: *ScriptModule, pc: usize) -> usize {
+    var off: usize = pc - (m -> code as usize);
+    var lo: usize = 0usize;
+    var hi: usize = m -> point_count;
+    while lo < hi {
+        var mid: usize = lo + (hi - lo) / 2usize;
+        if (m -> points[mid].offset as usize) < off {
+            lo = mid + 1usize;
+        } else {
+            hi = mid;
+        }
+    }
+    if lo == m -> point_count || (m -> points[lo].offset as usize) != off {
+        trap;
+    }
+    return lo;
+}

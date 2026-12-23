@@ -97,3 +97,26 @@ extern fn crust_script_resume(script: *u8, result: *CrustScriptResult) -> u32 = 
 // Pass a null function to use only explicit interrupt requests.
 extern fn crust_script_set_poll(script: *u8, callback: fn(*u8) -> bool, user: *u8) -> bool = "crust_script_set_poll";
 extern fn crust_script_interrupt(script: *u8) -> unit = "crust_script_interrupt";
+
+// Save an idle, uninitialized or yielded instance. Zero means failure.
+// Keep the instance unchanged between the size query and the copy.
+extern fn crust_script_snapshot_size(script: *u8) -> usize = "crust_script_snapshot_size";
+// Return the number of bytes written. On zero, discard partial output.
+extern fn crust_script_snapshot(
+    script: *u8,
+    data: *u8,
+    capacity: usize,
+    error: *CrustScriptError
+) -> usize = "crust_script_snapshot";
+// Supply the original capacities and fresh import bindings. Install polling before execution.
+// Authenticate external snapshots and keep the input stable until return.
+extern fn crust_script_restore(
+    module: *u8,
+    data_end: usize,
+    frame_count: usize,
+    data: *u8,
+    length: usize,
+    bindings: *CrustScriptBinding,
+    binding_count: usize,
+    error: *CrustScriptError
+) -> *u8 = "crust_script_restore";

@@ -71,6 +71,14 @@ def generate(work):
         "// Generated from proofs/script/native.s.",
     ]
     for name, code, fields in forms(work):
+        if name in ("native_poll", "native_direct", "native_invoke"):
+            # Derive the continuation from the RIP-relative LEA in each template.
+            lea = bytes.fromhex("4c8d15" if name == "native_poll" else "4c8d0d")
+            after = code.index(lea) + 7
+            target = after + int.from_bytes(code[after - 4 : after], "little", signed=True)
+            if code[target : target + 4] != bytes.fromhex("f30f1efa"):
+                raise ValueError(f"{name} continuation must start with endbr64")
+            lines.extend(["", f"const SJ_{name.upper()}_PC: usize = {target}usize;"])
         args = ["p: *ScriptBuilder"]
         for field in dict.fromkeys(fields.values()):
             if not field.startswith(("inst_", "func_", "bind_", "view_")):

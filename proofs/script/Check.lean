@@ -3,6 +3,7 @@
 import Lean
 import Isolation
 import Native
+import Snapshot
 import Transfers
 
 open Lean in
@@ -16,6 +17,9 @@ run_cmd do
       total := total + 1
   if total == 0 then throwError "No script theorems found"
 
+#check Script.Snapshot.readBack
+#check Script.Snapshot.roundTrip
+#check Script.Snapshot.bounded
 #check Script.Native.patchedTarget
 #check Script.Native.backwardPoll
 #check Script.Native.protectedLinks

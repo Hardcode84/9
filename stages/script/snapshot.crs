@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn sj_compare_bytes(a: *u8, b: *u8, n: usize) -> i32 = "memcmp";
+
+const SJ_SNAPSHOT_V1: u64 = 0x0150414e534a5343u64;
+const SJ_PAGE: usize = 4096usize;
+
+record ScriptImage {
+    checksum: u64;
+    version: u64;
+    fingerprint: u64;
+    size: usize;
+    limit: usize;
+    depth: usize;
+    frames: usize;
+    rows: usize;
+    state: u32;
+    interrupt: u32;
+}
+
+record ScriptOutput {
+    data: *u8;
+    capacity: usize;
+    used: usize;
+}
+
+fn sj_emit_bytes(out: *ScriptOutput, src: *u8, n: usize) -> bool {
+    if n > out -> capacity - out -> used {
+        return false;
+    }
+    if out -> data != null(*u8) {
+        sj_move(&out -> data[out -> used], src, n);
+    }
+    out -> used = out -> used + n;
+    return true;
+}
+
+fn sj_emit_word(out: *ScriptOutput, word: usize) -> bool {
+    return sj_emit_bytes(out, &word as *u8, sizeof(usize));
+}
+
+fn sj_page_bytes(end: usize, off: usize) -> usize {
+    if end - off < SJ_PAGE {
+        return end - off;
+    }
+    return SJ_PAGE;
+}
+
+fn sj_changed(m: *ScriptModule, data: *u8, off: usize, n: usize, zero: *u8) -> bool {
+    if m -> initial != null(*u8) && off < m -> input_start {
+        var prefix: usize = m -> input_start - off;
+        if prefix >= n {
+            return sj_compare_bytes(data, &m -> initial[off], n) != 0i32;
+        }
+        if sj_compare_bytes(data, &m -> initial[off], prefix) != 0i32 {
+            return true;
+        }
+        data = data + prefix as isize;
+        n = n - prefix;
+    }
+    return sj_compare_bytes(data, zero, n) != 0i32;
+}
+
+fn sj_save_pages(out: *ScriptOutput, v: *ScriptView) -> bool {
+    var zeros: [u8; 4096] = uninit;
+    var zero: *u8 = sj_clear(&zeros[0usize], 0i32, SJ_PAGE);
+    var end: usize = v -> module -> size + SJ_PADDING;
+    var off: usize = 0usize;
+    while off < end {
+        var n: usize = sj_page_bytes(end, off);
+        var data: *u8 = &v -> data[off];
+        if sj_changed(v -> module, data, off, n, zero) {
+            if !sj_emit_word(out, off) || !sj_emit_bytes(out, data, n) {
+                return false;
+            }
+        }
+        off = off + n;
+    }
+    return true;
+}
+
+fn sj_row(s: *ScriptInstance, i: usize) -> *u64 {
+    return &s -> slots[i * (s -> view.module -> slots + 3usize) + 3usize];
+}
+
+fn sj_save_stack(out: *ScriptOutput, s: *ScriptInstance, h: *ScriptImage) -> bool {
+    var i: usize = 0usize;
+    while i < h -> frames {
+        var pc: usize = s -> pc as usize;
+        if i + 1usize < h -> frames {
+            pc = s -> slots[(i + 1usize) * (s -> view.module -> slots + 3usize)] as usize;
+        }
+        if !sj_emit_word(out, sj_point_id(s -> view.module, pc)) {
+            return false;
+        }
+        i = i + 1usize;
+    }
+    // A later aggregate construction can preserve padding from a reused row.
+    i = 0usize;
+    while i < h -> depth {
+        var row: *u64 = sj_row(s, i);
+        var n: usize = s -> view.module -> slots;
+        while n > 0usize && row[n - 1usize] == 0u64 {
+            n = n - 1usize;
+        }
+        if n != 0usize {
+            if !sj_emit_word(out, i) || !sj_emit_word(out, n) || !sj_emit_bytes(
+                out,
+                row as *u8,
+                n * sizeof(u64)
+            ) {
+                return false;
+            }
+            h -> rows = h -> rows + 1usize;
+        }
+        i = i + 1usize;
+    }
+    return true;
+}
+
+fn sj_checksum(data: *u8, n: usize) -> u64 {
+    return sj_fingerprint(14695981039346656037u64, &data[8usize], n - 8usize);
+}
+
+fn sj_save(s: *ScriptInstance, data: *u8, capacity: usize) -> usize {
+    if capacity < sizeof(ScriptImage) || s -> state == CRUST_SCRIPT_TRAPPED {
+        return 0usize;
+    }
+    var m: *ScriptModule = s -> view.module;
+    var first: usize = (&s -> slots[3usize]) as usize;
+    var h: ScriptImage = make ScriptImage {
+        checksum: 0u64,
+        version: SJ_SNAPSHOT_V1,
+        fingerprint: m -> fingerprint,
+        size: m -> size,
+        limit: s -> limit,
+        depth: 1usize + ((s -> last as usize) - first) / s -> stride,
+        frames: 0usize,
+        rows: 0usize,
+        state: s -> state,
+        interrupt: sj_pending(&s -> interrupt)
+    };
+    if s -> state == CRUST_SCRIPT_YIELDED {
+        h.frames = 1usize + ((s -> row as usize) - first) / s -> stride;
+    }
+    var out: ScriptOutput = make ScriptOutput {
+        data: data,
+        capacity: capacity,
+        used: sizeof(ScriptImage)
+    };
+    if !sj_save_stack(&out, s, &h) || !sj_save_pages(&out, &s -> view) {
+        return 0usize;
+    }
+    if data != null(*u8) {
+        sj_move(data, &h as *u8, sizeof(ScriptImage));
+        h.checksum = sj_checksum(data, out.used);
+        sj_move(data, &h.checksum as *u8, sizeof(u64));
+    }
+    return out.used;
+}
+
+fn sj_snapshot_size(s: *ScriptInstance) -> usize {
+    if !sj_acquire(s) {
+        return 0usize;
+    }
+    var size: usize = sj_save(s, null(*u8), ~0usize);
+    sj_unlock(s);
+    return size;
+}
+
+fn sj_snapshot(s: *ScriptInstance, data: *u8, capacity: usize, error: *CrustScriptError) -> usize {
+    if data == null(*u8) || !sj_acquire(s) {
+        sj_error(error, 0usize, "invalid snapshot buffer or busy instance");
+        return 0usize;
+    }
+    var size: usize = sj_save(s, data, capacity);
+    if size == 0usize {
+        if s -> state == CRUST_SCRIPT_TRAPPED {
+            sj_error(error, 0usize, "cannot save a trapped instance");
+        } else {
+            sj_error(error, 0usize, "snapshot buffer too small");
+        }
+    }
+    sj_unlock(s);
+    return size;
+}

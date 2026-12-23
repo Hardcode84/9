@@ -173,9 +173,19 @@ arena offsets in data pointer fields.
 
 In the registration callback, check the phase and reject a null handler.
 Keep the opaque function value with the instance. Pass it as one argument
-to `crust_script_start` with the name `dispatch`. Interface functions
-precede script functions in the lookup table. The number of script
-functions cannot increase the lookup work for this dispatcher.
+to `crust_script_start` with the name `dispatch`.
+
+The compiler makes one name index per module. It sorts interface names
+and script names in separate ranges. The index excludes imports and the
+initializer. Function IDs stay in declaration order within each group.
+All instances of the module share the index.
+
+`crust_script_start` uses binary search in the interface range first.
+It searches the script range only if the interface has no match.
+Thus, more script functions cannot increase the number of comparisons
+for the interface dispatcher. Each name is unique. The runtime checks
+the argument count after it finds the function.
+
 The indirect call accepts a script function, an interface function or
 an import with the required signature. Apply host policy on every import.
 Never use a function value as a native address or transfer it to another
@@ -761,8 +771,9 @@ function separately. It also measures 100 module builds and 10000 empty
 calls with and without a requested yield. A separate loop calls a named
 increment import 250000 times. Compare it with the same loop that adds
 one in the script. Check the result, call count and poll count with and
-without a host poll function. The dispatch test measures 101 batches of
-600 calls after one warm-up batch. Each call updates an input, dispatches
+without a host poll function. The dispatch test reports the build time
+for each module. It measures 101 batches of 600 calls after one warm-up
+batch. Each call updates an input, dispatches
 a typed handler, calls an import and updates a global. Compare an interface
 dispatcher with zero and 1000 extra functions. Compare the latter with the
 same dispatcher after the 1000 functions in the script.

@@ -5,6 +5,12 @@ extern fn sj_free(ptr: *u8) -> unit = "free";
 extern fn sj_move(dst: *u8, src: *u8, n: usize) -> *u8 = "memmove";
 extern fn sj_clear(dst: *u8, byte: i32, n: usize) -> *u8 = "memset";
 extern fn sj_length(s: *u8) -> usize = "strlen";
+extern fn sj_sort(
+    data: *u8,
+    count: usize,
+    width: usize,
+    compare: fn(*u8, *u8) -> i32
+) -> unit = "qsort";
 extern fn sj_compare_names(a: *u8, b: *u8) -> i32 = "strcmp";
 
 fn script_publish(m: *ScriptModule, code: *u8, size: usize) -> bool {

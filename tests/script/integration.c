@@ -158,7 +158,7 @@ static void measure_dispatch(size_t helpers, bool trusted)
     char api[256] = "var sample:usize=uninit; extern fn inc(x:usize)->usize=\"inc\";";
     char source[32768];
     size_t i, n = 0, calls = 0, polls = 0;
-    uint64_t times[101], handler, sample = 0;
+    uint64_t times[101], handler, sample = 0, compile_start;
     CrustScriptInput layout;
     CrustScriptResult result;
     CrustScriptBinding binding = {"inc", increment, &calls};
@@ -172,8 +172,15 @@ static void measure_dispatch(size_t helpers, bool trusted)
     CHECK(n + sizeof(body) + sizeof(dispatcher) <= sizeof(source));
     memcpy(source + n, body, sizeof(body));
     strcat(trusted ? api : source, dispatcher);
+    emit_ns = publish_ns = 0;
+    compile_start = now();
     m = crust_script_compile(source, strlen(source), 4096, api, NULL);
     CHECK(m && crust_script_input(m, "sample", &layout) && layout.size == sizeof(sample));
+    printf("ns/build, %zu helpers, %s dispatcher, frontend and lifecycle %llu emission %llu "
+           "publication %llu\n",
+           helpers, trusted ? "interface" : "guest",
+           (unsigned long long)(now() - compile_start - emit_ns - publish_ns),
+           (unsigned long long)emit_ns, (unsigned long long)publish_ns);
     s = crust_script_create(m, crust_script_data_start(m), 2, &binding, 1, NULL);
     CHECK(s && crust_script_release(m));
     CHECK(crust_script_initialize(s, NULL) == CRUST_SCRIPT_DONE);

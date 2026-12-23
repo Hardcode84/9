@@ -522,6 +522,8 @@ $(BUILD)/libcrust_script.a: $(SCRIPT_OBJECTS)
 	rm -f $@
 	$(AR) rcs $@ $^
 
+$(BUILD)/script-test-program$(EXE): private override LDFLAGS += -Wl,--wrap=strcmp
+
 $(BUILD)/script-test-%$(EXE): tests/script/%.c stages/script/script.h $(SCRIPT_LIBS)
 	$(CC) $(CPPFLAGS) -Istages/script $(CFLAGS) $(STRICT) $(filter-out %.h,$^) $(LDFLAGS) -lm -pthread -o $@
 

@@ -193,6 +193,23 @@ fn sj_enter(
     return sj_complete(s, sj_execute(s, out));
 }
 
+fn sj_find_entry(entries: **ScriptFunction, lo: usize, hi: usize, name: *u8) -> *ScriptFunction {
+    while lo < hi {
+        var mid: usize = lo + (hi - lo) / 2usize;
+        var f: *ScriptFunction = entries[mid];
+        var order: i32 = sj_compare_names(name, f -> name);
+        if order == 0i32 {
+            return f;
+        }
+        if order < 0i32 {
+            hi = mid;
+        } else {
+            lo = mid + 1usize;
+        }
+    }
+    return null(*ScriptFunction);
+}
+
 fn sj_begin_call(
     s: *ScriptInstance,
     name: *u8,
@@ -205,13 +222,12 @@ fn sj_begin_call(
     }
     var m: *ScriptModule = s -> view.module;
     if s -> state == CRUST_SCRIPT_DONE {
-        var i: usize = m -> imports;
-        while i < m -> count {
-            var callee: *ScriptFunction = &m -> functions[i];
-            if count == callee -> count && sj_compare_names(name, callee -> name) == 0i32 {
-                return sj_enter(s, callee, args, out);
-            }
-            i = i + 1usize;
+        var callee: *ScriptFunction = sj_find_entry(m -> entries, 0usize, m -> helpers, name);
+        if callee == null(*ScriptFunction) {
+            callee = sj_find_entry(m -> entries, m -> helpers, m -> count - m -> imports, name);
+        }
+        if callee != null(*ScriptFunction) && count == callee -> count {
+            return sj_enter(s, callee, args, out);
         }
     }
     return sj_complete(s, sj_invalid(out));

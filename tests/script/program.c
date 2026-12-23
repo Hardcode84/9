@@ -12,6 +12,16 @@
         }                                                                                          \
     } while (0)
 
+static size_t comparisons;
+int __real_strcmp(const char *, const char *);
+int __wrap_strcmp(const char *, const char *);
+
+int __wrap_strcmp(const char *a, const char *b)
+{
+    ++comparisons;
+    return __real_strcmp(a, b);
+}
+
 static const char api[] = "record Flight { step:u64; time:f64; altitude:f32; index:u32; }"
                           "var flight:Flight=uninit; var event:u32=uninit;"
                           "const BOOSTERS_EMPTY:u32=7u32;"
@@ -243,6 +253,45 @@ static void backward_edges(void)
     CHECK(crust_script_resume(s, &r) == CRUST_SCRIPT_DONE && crust_script_destroy(s));
 }
 
+static void lookup(void)
+{
+    const char interface[] = "fn z()->u64{return 1001u64;}"
+                             "fn a()->u64{return 1002u64;}"
+                             "fn middle()->u64{return 1003u64;}";
+    char source[16384], name[16];
+    size_t i, n = 0;
+    uint64_t arg = 0;
+    CrustScriptModule *m;
+    CrustScript *s;
+    for (i = 257; i > 0; --i) {
+        int bytes =
+            snprintf(source + n, sizeof(source) - n, "fn func%zu()->u64{return %zuu64;}", i, i);
+        CHECK(bytes > 0 && (size_t)bytes < sizeof(source) - n);
+        n += (size_t)bytes;
+    }
+    m = compile(source, interface);
+    s = crust_script_create(m, 8, 1, NULL, 0, NULL);
+    CHECK(s && crust_script_release(m));
+    /* At most two comparisons for three interface names and nine for 257 script names. */
+    comparisons = 0;
+    CHECK(query(s, "middle") == 1003 && comparisons > 0 && comparisons <= 2);
+    comparisons = 0;
+    CHECK(query(s, "a") == 1002 && comparisons <= 2);
+    comparisons = 0;
+    CHECK(query(s, "z") == 1001 && comparisons <= 2);
+    comparisons = 0;
+    CHECK(crust_script_start(s, "func", NULL, 0, NULL) == CRUST_SCRIPT_INVALID &&
+          comparisons <= 11);
+    CHECK(crust_script_start(s, "func1", &arg, 1, NULL) == CRUST_SCRIPT_INVALID);
+    for (i = 1; i <= 257; ++i) {
+        int bytes = snprintf(name, sizeof(name), "func%zu", i);
+        CHECK(bytes > 0 && (size_t)bytes < sizeof(name));
+        comparisons = 0;
+        CHECK(query(s, name) == i && comparisons <= 11);
+    }
+    CHECK(crust_script_destroy(s));
+}
+
 static void roots(void)
 {
     const char root[] = "  var n:u64=uninit; {var x:u64=n; if x!=0u64 {trap;}};";
@@ -252,6 +301,7 @@ static void roots(void)
     CrustScriptResult r;
     CHECK(s && t && crust_script_release(m));
     CHECK(crust_script_initialize(s, &r) == CRUST_SCRIPT_DONE);
+    CHECK(crust_script_start(s, "missing", NULL, 0, NULL) == CRUST_SCRIPT_INVALID);
     CHECK(crust_script_initialize(t, &r) == CRUST_SCRIPT_TRAPPED && r.offset == 2);
     CHECK(!strcmp(r.reason, "script stack exhausted"));
     CHECK(crust_script_destroy(s) && crust_script_destroy(t));
@@ -286,6 +336,7 @@ static void reject(const char *source, const char *interface, bool trusted)
 int main(void)
 {
     controllers();
+    lookup();
     roots();
     order();
     failed_init();

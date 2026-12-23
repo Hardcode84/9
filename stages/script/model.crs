@@ -48,6 +48,8 @@ record ScriptModule {
     point_count: usize;
     fingerprint: u64;
     functions: *ScriptFunction;
+    entries: **ScriptFunction;
+    helpers: usize;
     init: *ScriptFunction;
     code: *u8;
     initial: *u8;

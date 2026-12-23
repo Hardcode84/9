@@ -147,19 +147,55 @@ fn sj_declare(p: *ScriptBuilder, d: *CrustDecl, id: usize) -> bool {
     return sj_associate(p, d -> symbol, id);
 }
 
+fn sj_by_name(left: *u8, right: *u8) -> i32 {
+    var a: *ScriptFunction = *(left as **ScriptFunction);
+    var b: *ScriptFunction = *(right as **ScriptFunction);
+    return sj_compare_names(a -> name, b -> name);
+}
+
+// Keep function IDs in declaration order. Script names cannot affect an interface lookup.
+fn sj_index_entries(p: *ScriptBuilder) -> bool {
+    var m: *ScriptModule = p -> module;
+    var n: usize = m -> count - m -> imports;
+    if n == 0usize {
+        return true;
+    }
+    m -> entries = sj_persist(p, n, sizeof(*ScriptFunction)) as **ScriptFunction;
+    if m -> entries == null(**ScriptFunction) {
+        return false;
+    }
+    var helpers: usize = m -> helpers;
+    var i: usize = 0usize;
+    while i < n {
+        m -> entries[i] = &m -> functions[m -> imports + i];
+        i = i + 1usize;
+    }
+    if helpers > 1usize {
+        sj_sort(m -> entries as *u8, helpers, sizeof(*ScriptFunction), sj_by_name);
+    }
+    if n - helpers > 1usize {
+        sj_sort(
+            &m -> entries[helpers] as *u8,
+            n - helpers,
+            sizeof(*ScriptFunction),
+            sj_by_name
+        );
+    }
+    return true;
+}
+
 fn sj_declarations(p: *ScriptBuilder, api: *ScriptUnit, guest: *ScriptUnit) -> bool {
     var m: *ScriptModule = p -> module;
     var d: *CrustDecl = api -> items.declarations;
-    var helpers: usize = 0usize;
     while d != null(*CrustDecl) {
         if d -> kind == CRUST_D_EXTERN {
             m -> imports = m -> imports + 1usize;
         } else if d -> kind == CRUST_D_FUNCTION {
-            helpers = helpers + 1usize;
+            m -> helpers = m -> helpers + 1usize;
         }
         d = d -> next;
     }
-    m -> count = m -> imports + helpers;
+    m -> count = m -> imports + m -> helpers;
     d = guest -> items.declarations;
     while d != null(*CrustDecl) {
         if d -> kind == CRUST_D_FUNCTION {
@@ -171,7 +207,7 @@ fn sj_declarations(p: *ScriptBuilder, api: *ScriptUnit, guest: *ScriptUnit) -> b
         }
         d = d -> next;
     }
-    if m -> count == m -> imports + helpers && guest -> actions == null(*CrustStmt) {
+    if m -> count == m -> imports + m -> helpers && guest -> actions == null(*CrustStmt) {
         script_reject(p, 0usize, "script has no functions or statements");
         return false;
     }
@@ -199,7 +235,7 @@ fn sj_declarations(p: *ScriptBuilder, api: *ScriptUnit, guest: *ScriptUnit) -> b
         api,
         CRUST_D_FUNCTION,
         m -> imports
-    ) && sj_declare_list(p, guest, CRUST_D_FUNCTION, m -> imports + helpers);
+    ) && sj_declare_list(p, guest, CRUST_D_FUNCTION, m -> imports + m -> helpers);
 }
 
 fn sj_declare_list(p: *ScriptBuilder, program: *ScriptUnit, kind: u32, id: usize) -> bool {
@@ -292,7 +328,7 @@ fn sj_lower(p: *ScriptBuilder, api: *ScriptUnit, guest: *ScriptUnit) -> bool {
         }
         sj_move(m -> initial, p -> initial, m -> input_start);
     }
-    return true;
+    return sj_index_entries(p);
 }
 
 fn sj_build(

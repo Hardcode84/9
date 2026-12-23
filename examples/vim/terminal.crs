@@ -15,10 +15,16 @@ record PollFd {
 }
 record Screen {
     view: VimView;
+    inactive: VimView;
+    height: usize;
+    offset: usize;
     bytes: *u8;
     n: usize;
     rows: usize;
     cols: usize;
+    gutter: usize;
+    first: usize;
+    lower: bool;
 }
 
 fn emit(t: *Screen, s: *u8) -> unit {
@@ -47,6 +53,18 @@ fn status_text(a: *VimSession) -> *u8 {
     if *v -> message != 0u8 {
         return v -> message;
     }
+    if v -> mode == *"R" {
+        return "-- REPLACE --";
+    }
+    if v -> mode == *"V" {
+        return "-- VISUAL LINE --";
+    }
+    if v -> mode == 22u8 {
+        return "-- VISUAL BLOCK --";
+    }
+    if a -> recording != null(*Register) {
+        return "recording";
+    }
     if v -> mode == *"i" {
         return "-- INSERT --";
     }
@@ -66,19 +84,18 @@ fn status_line(t: *Screen, a: *VimSession) -> unit {
     var v: *Vim = &a -> v;
     var s: *u8 = status_text(a);
     var n: usize = vim_len(s);
-    var x: usize = t -> view.column;
-    var y: usize = t -> view.row;
+    var x: usize = t -> view.column + t -> gutter;
+    var y: usize = t -> view.row + t -> offset;
     var i: usize = 0usize;
     if vim_has(":/?", v -> mode) {
         s = &v -> command[0usize];
         n = v -> command_size;
         t -> bytes[t -> n] = v -> mode;
         t -> n = t -> n + 1usize;
-        x = vim_min(n + 1usize, t -> cols - 1usize);
+        x = vim_min(v -> command_pos + 1usize, t -> cols - 1usize);
         y = t -> rows - 1usize;
-        if n + 2usize > t -> cols {
-            i = n + 2usize - t -> cols;
-        }
+        i = v -> command_pos + 1usize - x;
+        n = vim_min(n, i + t -> cols - 1usize);
     }
     n = vim_min(n, i + t -> cols);
     while i < n {
@@ -101,10 +118,11 @@ fn draw_line(t: *Screen, a: *VimSession, p: *usize) -> unit {
     var lo: usize = 0usize;
     var hi: usize = 0usize;
     var left: usize = t -> view.left;
-    vim_selection(&a -> v, *p, left + t -> cols, &lo, &hi);
+    var width: usize = t -> cols - t -> gutter;
+    vim_selection(&a -> v, *p, left + width, &lo, &hi);
     var bytes: *u8 = a -> converted;
-    var n: usize = vim_row(&a -> v.text, p, left, t -> cols, bytes);
-    if hi <= left || lo >= left + t -> cols {
+    var n: usize = vim_row(&a -> v.text, p, left, width, bytes);
+    if hi <= left || lo >= left + width {
         vim_copy(&t -> bytes[t -> n], bytes, n);
         t -> n = t -> n + n;
         return;
@@ -145,24 +163,18 @@ fn draw(t: *Screen, a: *VimSession) -> bool {
     if t -> rows < 2usize || t -> cols < 2usize || t -> rows * (4usize * t -> cols + 32usize) + 8192usize > CAP {
         return false;
     }
-    var b: *VimBuffer = &a -> v.text;
-    vim_view(b, &t -> view, t -> rows - 1usize, t -> cols);
-    var p: usize = t -> view.top;
     t -> n = 0usize;
     emit(t, "\x1b[?25l\x1b[H");
-    var y: usize = 1usize;
-    while y < t -> rows {
-        emit(t, "\x1b[K");
-        draw_line(t, a, &p);
-        emit(t, "\r\n");
-        y = y + 1usize;
-    }
+    draw_windows(t, a);
     emit(t, "\x1b[K");
     status_line(t, a);
     return write_all(1usize, t -> bytes, t -> n);
 }
 
-fn input_byte(a: *VimSession, d: *Decoder, c: u8) -> bool {
+fn input_byte(a: *VimSession, d: *Decoder, c: u8, rows: usize) -> bool {
+    if d -> active {
+        return paste_byte(a, d, c);
+    }
     if d -> state == 1u8 && c != *"[" && c != *"O" {
         d -> state = 0u8;
         if !vim_send(a, 27usize) {
@@ -170,6 +182,24 @@ fn input_byte(a: *VimSession, d: *Decoder, c: u8) -> bool {
         }
     }
     var key: usize = decode(d, c);
+    if key == PASTE_KEY {
+        d -> active = true;
+        d -> size = 0usize;
+        d -> matched = 0usize;
+        d -> cr = false;
+        return true;
+    }
+    if key == PAGE_UP || key == PAGE_DOWN {
+        return vim_page(a, rows, key == PAGE_DOWN, false);
+    }
+    if idle(a) && key < 32usize && vim_has("\x02\x06\x04\x15", key as u8) {
+        return vim_page(
+            a,
+            rows,
+            key == 6usize || key == 4usize,
+            key == 4usize || key == 21usize
+        );
+    }
     return key == WAIT_KEY || vim_send(a, key);
 }
 
@@ -184,13 +214,28 @@ fn key_timeout(a: *VimSession, d: *Decoder) -> usize {
 }
 
 fn interact(a: *VimSession, signals: i32) -> bool {
+    var paste: *u8 = a -> host -> alloc(a -> host -> user, a -> v.capacity);
+    if paste == null(*u8) {
+        return false;
+    }
+    var ok: bool = read_terminal(a, signals, paste);
+    return a -> host -> free(a -> host -> user, paste, a -> v.capacity) && ok;
+}
+
+fn read_terminal(a: *VimSession, signals: i32, paste: *u8) -> bool {
     var t: Screen = uninit;
+    t.inactive.top = 0usize;
+    t.inactive.left = 0usize;
+    t.inactive.row = 0usize;
+    t.inactive.column = 0usize;
+    t.lower = false;
     t.view.top = 0usize;
     t.view.left = 0usize;
     t.bytes = a -> scratch;
-    var d: Decoder = make Decoder {
-        state: 0u8
-    };
+    var d: Decoder = uninit;
+    d.paste = paste;
+    d.active = false;
+    d.state = 0u8;
     var fds: [PollFd; 2] = uninit;
     fds[0usize] = make PollFd {
         fd: 0i32,
@@ -246,7 +291,7 @@ fn read_keys(a: *VimSession, d: *Decoder, t: *Screen) -> bool {
     }
     var i: usize = 0usize;
     while i < got as usize && !a -> quit {
-        if !input_byte(a, d, input[i]) && !draw(t, a) {
+        if !input_byte(a, d, input[i], t -> height) && !draw(t, a) {
             return false;
         }
         i = i + 1usize;
@@ -277,8 +322,8 @@ fn terminal(a: *VimSession) -> bool {
     raw.cc[6usize] = 1u8;
     var ok: bool = sys(16usize, 0usize, 0x5402usize, &raw as usize) == 0isize;
     if ok {
-        ok = write_all(1usize, "\x1b[?1049h", 8usize) && interact(a, signals as i32);
-        if !write_all(1usize, "\x1b[?25h\x1b[?1049l", 14usize) {
+        ok = write_all(1usize, "\x1b[?1049h\x1b[?2004h", 16usize) && interact(a, signals as i32);
+        if !write_all(1usize, "\x1b[?2004l\x1b[?25h\x1b[?1049l", 22usize) {
             ok = false;
         }
         if sys(16usize, 0usize, 0x5402usize, &old as usize) != 0isize {
@@ -289,4 +334,115 @@ fn terminal(a: *VimSession) -> bool {
         return vim_error(&a -> v, "Terminal closed or I/O failed");
     }
     return true;
+}
+
+fn line_label(t: *Screen, v: *Vim, row: usize) -> unit {
+    var number: usize = t -> first + row;
+    if v -> relative && (!v -> number || row != t -> view.row) {
+        number = row + t -> view.row - 2usize * vim_min(row, t -> view.row);
+    }
+    var i: usize = t -> gutter - 1usize;
+    t -> bytes[t -> n + i] = 32u8;
+    while i != 0usize {
+        i = i - 1usize;
+        t -> bytes[t -> n + i] = (48usize + number % 10usize) as u8;
+        number = number / 10usize;
+        if number == 0usize {
+            break;
+        }
+    }
+    while i != 0usize {
+        i = i - 1usize;
+        t -> bytes[t -> n + i] = 32u8;
+    }
+    t -> n = t -> n + t -> gutter;
+}
+
+fn position_view(t: *Screen, a: *VimSession) -> unit {
+    var b: *VimBuffer = &a -> v.text;
+    t -> gutter = 0usize;
+    if (a -> v.number || a -> v.relative) && t -> cols > 4usize {
+        t -> gutter = 4usize;
+    }
+    vim_view(b, &t -> view, t -> height, t -> cols - t -> gutter);
+    if t -> gutter != 0usize {
+        t -> first = line_number(b, t -> view.top);
+        var high: usize = t -> first + t -> rows;
+        while high >= 1000usize && t -> gutter + 1usize < t -> cols {
+            high = high / 10usize;
+            t -> gutter = t -> gutter + 1usize;
+        }
+        if t -> gutter > 4usize {
+            vim_view(b, &t -> view, t -> height, t -> cols - t -> gutter);
+        }
+    }
+}
+
+fn draw_windows(t: *Screen, a: *VimSession) -> unit {
+    t -> height = t -> rows - 1usize;
+    t -> offset = 0usize;
+    if t -> lower != a -> lower {
+        var old: VimView = t -> view;
+        t -> view = t -> inactive;
+        t -> inactive = old;
+        t -> lower = a -> lower;
+    }
+    var other: usize = 0usize;
+    if a -> split && t -> rows >= 4usize {
+        var upper: usize = (t -> rows - 2usize) / 2usize;
+        var bottom: usize = t -> rows - 2usize - upper;
+        t -> height = upper;
+        other = bottom;
+        if t -> lower {
+            t -> offset = upper + 1usize;
+            t -> height = bottom;
+            other = upper;
+            inactive_window(t, a, other);
+            divider(t);
+        }
+    }
+    position_view(t, a);
+    var p: usize = t -> view.top;
+    var y: usize = 0usize;
+    while y < t -> height {
+        emit(t, "\x1b[K");
+        if t -> gutter != 0usize && p < a -> v.text.size {
+            line_label(t, &a -> v, y);
+        }
+        draw_line(t, a, &p);
+        emit(t, "\r\n");
+        y = y + 1usize;
+    }
+    if other != 0usize && !t -> lower {
+        divider(t);
+        inactive_window(t, a, other);
+    }
+}
+
+fn divider(t: *Screen) -> unit {
+    var i: usize = 0usize;
+    while i < t -> cols {
+        t -> bytes[t -> n + i] = *"-";
+        i = i + 1usize;
+    }
+    t -> n = t -> n + i;
+    emit(t, "\r\n");
+}
+
+fn inactive_window(t: *Screen, a: *VimSession, rows: usize) -> unit {
+    vim_view(&a -> other, &t -> inactive, rows, t -> cols);
+    var p: usize = t -> inactive.top;
+    while rows > 0usize {
+        emit(t, "\x1b[K");
+        var n: usize = vim_row(
+            &a -> other,
+            &p,
+            t -> inactive.left,
+            t -> cols,
+            &t -> bytes[t -> n]
+        );
+        t -> n = t -> n + n;
+        emit(t, "\r\n");
+        rows = rows - 1usize;
+    }
 }

@@ -4,6 +4,7 @@ record VimBuffer {
     data: *u8;
     size: usize;
     cursor: usize;
+    tabstop: u8;
     dirty: bool;
     eol: bool;
     // A zero-byte file and one blank line have the same editing position.
@@ -11,17 +12,51 @@ record VimBuffer {
 }
 
 record Vim {
+    prompts: PromptHistory;
+    history: VimHistory;
+    command: [u8; 1024];
+    marks: [usize; 28];
     text: VimBuffer;
     undo: VimBuffer;
+    restore: VimBuffer;
     capacity: usize;
+    workspace: *u8;
     yank: *u8;
     length: usize;
+    zero: *u8;
+    zero_len: usize;
+    selected: *Register;
+    previous: *u8;
+    previous_len: usize;
+    begin: usize;
+    copies: usize;
+    block_rows: usize;
+    block_col: usize;
+    replace_end: usize;
+    utf_len: usize;
+    find_scalar: usize;
+    goal: usize;
+    shiftwidth: usize;
     count: usize;
     operator_count: usize;
     anchor: usize;
     command_size: usize;
+    command_pos: usize;
     message: *u8;
-    command: [u8; 1024];
+    utf: [u8; 4];
+    zero_lines: bool;
+    append_reg: bool;
+    opened: bool;
+    discard: bool;
+    rectangle: bool;
+    number: bool;
+    relative: bool;
+    ignorecase: bool;
+    expandtab: bool;
+    autoindent: bool;
+    search_op: u8;
+    argument: u8;
+    last_find: u8;
     mode: u8;
     pending: u8;
     linewise: bool;
@@ -56,23 +91,6 @@ fn vim_error(v: *Vim, msg: *u8) -> bool {
     return false;
 }
 
-// Supply three disjoint arrays of capacity bytes each. Keep all three live.
-// The first array contains n input bytes. Reserve one byte for a final LF.
-fn vim_init(v: *Vim, data: *u8, history: *u8, reg: *u8, capacity: usize, n: usize) -> bool {
-    if n >= capacity {
-        return vim_error(v, "Buffer full");
-    }
-    v -> capacity = capacity;
-    v -> yank = reg;
-    v -> length = 0usize;
-    v -> linewise = false;
-    v -> undo.data = history;
-    v -> undo.size = 0usize;
-    v -> text.data = data;
-    vim_loaded(v, n);
-    return true;
-}
-
 fn vim_loaded(v: *Vim, n: usize) -> unit {
     var b: *VimBuffer = &v -> text;
     b -> empty = n == 0usize;
@@ -84,7 +102,17 @@ fn vim_loaded(v: *Vim, n: usize) -> unit {
     b -> size = n;
     b -> cursor = 0usize;
     b -> dirty = false;
-    v -> undo.size = 0usize;
+    vim_reset_history(v);
+    var mark: usize = 0usize;
+    while mark < 28usize {
+        v -> marks[mark] = 0usize;
+        mark = mark + 1usize;
+    }
+    v -> argument = 0u8;
+    v -> utf_len = 0usize;
+    v -> selected = null(*Register);
+    v -> discard = false;
+    v -> goal = MISS;
     v -> message = "";
     v -> mode = 0u8;
     v -> pending = 0u8;
@@ -149,23 +177,6 @@ fn vim_normal(b: *VimBuffer, p: usize) -> usize {
     return p;
 }
 
-fn vim_checkpoint(v: *Vim) -> unit {
-    var store: *u8 = v -> undo.data;
-    v -> undo = v -> text;
-    v -> undo.data = store;
-    vim_copy(store, v -> text.data, v -> text.size);
-}
-
-fn vim_undo(v: *Vim) -> bool {
-    if v -> undo.size == 0usize {
-        return vim_error(v, "Nothing to undo");
-    }
-    var old: VimBuffer = v -> text;
-    v -> text = v -> undo;
-    v -> undo = old;
-    return true;
-}
-
 // Replace [lo, hi) with copies of a disjoint byte span. Keep a final LF.
 fn vim_replace(v: *Vim, lo: usize, hi: usize, s: *u8, n: usize, copies: usize) -> bool {
     var b: *VimBuffer = &v -> text;
@@ -173,8 +184,17 @@ fn vim_replace(v: *Vim, lo: usize, hi: usize, s: *u8, n: usize, copies: usize) -
     if n != 0usize && copies > (v -> capacity - left) / n {
         return vim_error(v, "Buffer full");
     }
+    vim_capture(v, lo, hi);
+    vim_splice(v, lo, hi, s, n, copies);
+    return true;
+}
+
+fn vim_splice(v: *Vim, lo: usize, hi: usize, s: *u8, n: usize, copies: usize) -> unit {
+    var b: *VimBuffer = &v -> text;
+    var left: usize = b -> size - (hi - lo);
     var add: usize = n * copies;
     var pos: usize = lo + add;
+    vim_adjust_marks(v, lo, hi, pos);
     var tail: usize = b -> size - hi;
     if pos > hi {
         while tail != 0usize {
@@ -195,20 +215,19 @@ fn vim_replace(v: *Vim, lo: usize, hi: usize, s: *u8, n: usize, copies: usize) -
         b -> size = 1usize;
     }
     b -> dirty = true;
-    return true;
 }
 
 fn vim_cut(v: *Vim, lo: usize, hi: usize, lines: bool, op: u8) -> bool {
     var b: *VimBuffer = &v -> text;
-    v -> length = hi - lo;
-    vim_copy(v -> yank, &b -> data[lo], v -> length);
-    v -> linewise = lines;
+    if !v -> discard && !take_register(v, lo, hi, lines, op) {
+        return false;
+    }
     if op == *"y" {
         return true;
     }
     vim_checkpoint(v);
     if op == *"c" {
-        v -> mode = *"i";
+        vim_begin(v, lo, 1usize, *"i");
         if lines {
             hi = hi - 1usize;
         }
@@ -227,6 +246,9 @@ fn vim_cut(v: *Vim, lo: usize, hi: usize, lines: bool, op: u8) -> bool {
 }
 
 fn vim_put(v: *Vim, after: bool, count: usize) -> bool {
+    if v -> rectangle {
+        return put_block(v, after, count);
+    }
     if v -> length == 0usize {
         return vim_error(v, "Empty register");
     }
@@ -257,7 +279,7 @@ fn vim_column(b: *VimBuffer, p: usize) -> usize {
     var x: usize = 0usize;
     while i < p {
         if b -> data[i] == 9u8 {
-            x = x + 8usize - x % 8usize;
+            x = x + (b -> tabstop as usize) - x % (b -> tabstop as usize);
         } else {
             x = x + 1usize;
         }
@@ -266,12 +288,12 @@ fn vim_column(b: *VimBuffer, p: usize) -> usize {
     return x;
 }
 
-// Return the byte position at or before a screen column, with eight-cell tabs.
+// Return the byte position at or before a screen column, with the current tab width.
 fn vim_at(b: *VimBuffer, line: usize, col: usize) -> usize {
     var x: usize = 0usize;
     while b -> data[line] != 10u8 && x < col {
         if b -> data[line] == 9u8 {
-            x = x + 8usize - x % 8usize;
+            x = x + (b -> tabstop as usize) - x % (b -> tabstop as usize);
         } else {
             x = x + 1usize;
         }
@@ -281,4 +303,34 @@ fn vim_at(b: *VimBuffer, line: usize, col: usize) -> usize {
         line = vim_next(b, line);
     }
     return line;
+}
+
+fn visual_put(v: *Vim, lo: usize, hi: usize, lines: bool, swap: bool) -> bool {
+    var b: *VimBuffer = &v -> text;
+    if v -> length == 0usize {
+        return vim_error(v, "Empty register");
+    }
+    var whole: bool = v -> linewise || v -> rectangle;
+    var prefix_len: usize = (!lines && whole) as usize;
+    var n: usize = prefix_len + v -> length + (lines && !whole) as usize;
+    if n > v -> capacity - b -> size + (hi - lo) {
+        return vim_error(v, "Buffer full");
+    }
+    vim_copy(v -> workspace, &b -> data[lo], hi - lo);
+    vim_checkpoint(v);
+    if !vim_replace(v, lo, hi, "\n", 1usize, n) {
+        return false;
+    }
+    vim_copy(&b -> data[lo + prefix_len], v -> yank, v -> length);
+    if swap {
+        v -> length = hi - lo;
+        v -> linewise = lines;
+        v -> rectangle = false;
+        vim_copy(v -> yank, v -> workspace, v -> length);
+    }
+    b -> cursor = lo + prefix_len;
+    if !whole {
+        b -> cursor = vim_normal(b, vim_prev(b, lo + n));
+    }
+    return true;
 }

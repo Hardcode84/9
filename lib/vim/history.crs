@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record VimEdit {
+    before: VimBuffer;
+    after: VimBuffer;
+    lo: usize;
+    start: usize;
+}
+
+record VimHistory {
+    changes: [VimEdit; 256];
+    bytes: *u8;
+    first: usize;
+    current: usize;
+    last: usize;
+    saved: usize;
+    lo: usize;
+    suffix: usize;
+    hold: usize;
+}
+
+fn vim_reset_history(v: *Vim) -> unit {
+    v -> undo.size = 0usize;
+    v -> history.first = 0usize;
+    v -> history.current = 0usize;
+    v -> history.last = 0usize;
+    v -> history.saved = 0usize;
+}
+
+fn vim_checkpoint(v: *Vim) -> unit {
+    if v -> undo.size != 0usize {
+        return;
+    }
+    var store: *u8 = v -> undo.data;
+    v -> undo = v -> text;
+    v -> undo.data = store;
+    v -> history.lo = MISS;
+}
+
+// The unchanged prefix and suffix have the same lengths in both versions.
+fn vim_capture(v: *Vim, lo: usize, hi: usize) -> unit {
+    var h: *VimHistory = &v -> history;
+    var b: *VimBuffer = &v -> text;
+    var old: *VimBuffer = &v -> undo;
+    var suffix: usize = b -> size - hi;
+    if h -> lo == MISS {
+        h -> lo = lo;
+        h -> suffix = suffix;
+        vim_copy(old -> data + lo as isize, b -> data + lo as isize, hi - lo);
+        return;
+    }
+    if lo < h -> lo {
+        vim_copy(&old -> data[lo], &b -> data[lo], h -> lo - lo);
+        h -> lo = lo;
+    }
+    if suffix < h -> suffix {
+        vim_copy(
+            &old -> data[old -> size - h -> suffix],
+            &b -> data[b -> size - h -> suffix],
+            h -> suffix - suffix
+        );
+        h -> suffix = suffix;
+    }
+}
+
+fn vim_snapshot(out: *VimBuffer, b: *VimBuffer, h: *VimHistory, store: *u8) -> unit {
+    *out = *b;
+    out -> size = b -> size - h -> lo - h -> suffix;
+    out -> data = store;
+    vim_copy(store, b -> data + h -> lo as isize, out -> size);
+}
+
+fn vim_save_edit(v: *Vim) -> unit {
+    var h: *VimHistory = &v -> history;
+    var n: usize = v -> undo.size + v -> text.size - 2usize * (h -> lo + h -> suffix);
+    var start: usize = 0usize;
+    var limit: usize = 2usize * v -> capacity;
+    if h -> current > h -> first {
+        var prev: *VimEdit = &h -> changes[(h -> current - 1usize) % 256usize];
+        start = prev -> start + prev -> before.size + prev -> after.size;
+        if start % limit + n > limit {
+            start = start + limit - start % limit;
+        }
+    }
+    while h -> first < h -> current && (
+        h -> current - h -> first == 256usize || start + n > h -> changes[h -> first % 256usize].start + limit
+    ) {
+        h -> first = h -> first + 1usize;
+    }
+    var change: *VimEdit = &h -> changes[h -> current % 256usize];
+    change -> start = start;
+    change -> lo = h -> lo;
+    vim_snapshot(&change -> before, &v -> undo, h, &h -> bytes[start % limit]);
+    vim_snapshot(
+        &change -> after,
+        &v -> text,
+        h,
+        change -> before.data + change -> before.size as isize
+    );
+    if h -> saved > h -> current {
+        h -> saved = MISS;
+    }
+    h -> current = h -> current + 1usize;
+    h -> last = h -> current;
+}
+
+// Complete a change after the final key of the command or macro.
+fn vim_finish(v: *Vim) -> unit {
+    if v -> undo.size == 0usize || v -> history.hold != 0usize {
+        return;
+    }
+    if v -> history.lo != MISS {
+        vim_save_edit(v);
+    }
+    v -> undo.size = 0usize;
+}
+
+fn vim_restore(v: *Vim, lo: usize, hi: usize, version: *VimBuffer) -> unit {
+    vim_splice(v, lo, hi, version -> data, version -> size, 1usize);
+    v -> text.cursor = vim_normal(&v -> text, version -> cursor);
+    v -> text.empty = version -> empty;
+    v -> text.eol = version -> eol;
+}
+
+fn vim_rollback(v: *Vim) -> unit {
+    var h: *VimHistory = &v -> history;
+    if h -> lo != MISS {
+        var before: VimBuffer = v -> undo;
+        before.size = before.size - h -> lo - h -> suffix;
+        before.data = before.data + h -> lo as isize;
+        vim_restore(v, h -> lo, v -> text.size - h -> suffix, &before);
+        v -> text.dirty = before.dirty;
+    }
+    v -> undo.size = 0usize;
+}
+
+fn vim_history(v: *Vim, redo: bool, n: usize) -> bool {
+    var h: *VimHistory = &v -> history;
+    if h -> hold != 0usize {
+        return vim_error(v, "Cannot undo during a compound change");
+    }
+    if redo && h -> current == h -> last {
+        return vim_error(v, "Nothing to redo");
+    }
+    if !redo && h -> current == h -> first {
+        return vim_error(v, "Nothing to undo");
+    }
+    while n != 0usize {
+        if redo {
+            if h -> current == h -> last {
+                break;
+            }
+            var e: *VimEdit = &h -> changes[h -> current % 256usize];
+            vim_restore(v, e -> lo, e -> lo + e -> before.size, &e -> after);
+            h -> current = h -> current + 1usize;
+        } else {
+            if h -> current == h -> first {
+                break;
+            }
+            h -> current = h -> current - 1usize;
+            var old: *VimEdit = &h -> changes[h -> current % 256usize];
+            vim_restore(v, old -> lo, old -> lo + old -> after.size, &old -> before);
+        }
+        n = n - 1usize;
+    }
+    v -> text.dirty = h -> current != h -> saved;
+    return true;
+}

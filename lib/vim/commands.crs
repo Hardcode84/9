@@ -28,10 +28,16 @@ fn address(a: *VimSession, input: **u8, result: *usize) -> bool {
         s = s + 1isize;
     } else if *s == 39u8 {
         var index: usize = s[1usize] as usize - 97usize;
-        if index >= 26usize || a -> marks[index] == 0usize {
+        if s[1usize] == *"<" {
+            index = 26usize;
+        }
+        if s[1usize] == *">" {
+            index = 27usize;
+        }
+        if index >= 28usize || a -> v.marks[index] == 0usize {
             return vim_error(&a -> v, "Invalid mark");
         }
-        p = vim_min(b -> size, a -> marks[index]) - 1usize;
+        p = vim_min(b -> size, a -> v.marks[index]) - 1usize;
         s = s + 2isize;
     } else if *s == *"/" || *s == *"?" {
         var sep: u8 = *s;
@@ -141,9 +147,7 @@ fn record_save(a: *VimSession, path: *u8, current: bool) -> unit {
     if current || a -> path[0usize] == 0u8 {
         vim_copy(&a -> path[0usize], path, vim_len(path) + 1usize);
         b -> dirty = false;
-        if a -> v.undo.size != 0usize {
-            a -> v.undo.dirty = true;
-        }
+        a -> v.history.saved = a -> v.history.current;
     }
 }
 
@@ -201,7 +205,7 @@ fn edit(a: *VimSession, s: *u8, force: bool) -> bool {
         );
         s = &alt[0usize];
     }
-    if !vim_load(a, s, false) {
+    if !vim_load(a, s, *s != 0u8 && !same(s, &a -> path[0usize])) {
         return false;
     }
     if plus != null(*u8) {
@@ -281,7 +285,7 @@ fn profile_option(a: *VimSession, word: *u8) -> bool {
     } else if prefix(word, "viminfo+=") {
         a -> v.message = "Session history is in memory only";
     } else if !same(word, "encoding=utf-8") {
-        return vim_error(&a -> v, "Unsupported option");
+        return editing_option(&a -> v, word);
     }
     return true;
 }
@@ -302,10 +306,7 @@ fn execute(a: *VimSession, r: *Range, name: *u8, s: *u8, force: bool) -> bool {
         return true;
     }
     if same(name, "undo") || same(name, "u") {
-        return vim_undo(v);
-    }
-    if same(name, "new") {
-        return new_window(a);
+        return vim_history(v, false, 1usize);
     }
     if same(name, "q") || same(name, "quit") || same(name, "qa") {
         return quit_window(a, same(name, "qa"), force);
@@ -320,6 +321,9 @@ fn buffer_command(a: *VimSession, r: *Range, name: *u8, s: *u8, force: bool) -> 
     }
     if same(name, "d") || same(name, "delete") {
         return vim_cut(v, r -> lo, r -> hi, true, *"d");
+    }
+    if same(name, "redo") {
+        return vim_history(v, true, 1usize);
     }
     if same(name, "redir") {
         return redirect(a, s, force);
@@ -336,7 +340,7 @@ fn buffer_command(a: *VimSession, r: *Range, name: *u8, s: *u8, force: bool) -> 
     if same(name, "map") {
         return mapping(a, s);
     }
-    return vim_error(v, "Unknown command");
+    return line_command(a, r, name, s, force);
 }
 
 fn read_after(a: *VimSession, r: *Range, s: *u8) -> bool {
@@ -362,12 +366,10 @@ fn read_after(a: *VimSession, r: *Range, s: *u8) -> bool {
 }
 
 fn quit_window(a: *VimSession, all: bool, force: bool) -> bool {
-    if !force && (
-        a -> v.text.dirty || (all && a -> other.data != null(*u8) && a -> other.dirty)
-    ) {
+    if !force && (a -> v.text.dirty || (all && a -> split && a -> other.dirty)) {
         return vim_error(&a -> v, "No write since last change (use :q!)");
     }
-    if a -> other.data != null(*u8) && !all {
+    if a -> split && !all {
         return close_window(a);
     }
     a -> quit = true;
@@ -394,6 +396,9 @@ fn command(a: *VimSession, s: *u8) -> bool {
         if !one_command(a, &r, s, &next) {
             return false;
         }
+        if a -> v.mode == 0u8 {
+            vim_finish(&a -> v);
+        }
         s = next;
     }
     return true;
@@ -403,6 +408,9 @@ fn one_command(a: *VimSession, r: *Range, s: *u8, next: **u8) -> bool {
     var name: *u8 = s;
     while vim_letter(*s) {
         s = s + 1isize;
+    }
+    if special_command(name, s) {
+        return special_lines(a, r, name, s, next);
     }
     var force: bool = *s == *"!";
     if *name == *"s" && name + 1isize == s && *s != 0u8 && !vim_space(*s) {
@@ -441,4 +449,51 @@ fn command_end(s: *u8, next: **u8) -> unit {
         end = end - 1isize;
         *end = 0u8;
     }
+}
+
+fn editing_option(v: *Vim, word: *u8) -> bool {
+    var on: bool = !prefix(word, "no");
+    if !on {
+        word = word + 2isize;
+    }
+    if same(word, "ai") || same(word, "autoindent") {
+        v -> autoindent = on;
+    } else if same(word, "et") || same(word, "expandtab") {
+        v -> expandtab = on;
+    } else if same(word, "ic") || same(word, "ignorecase") {
+        v -> ignorecase = on;
+    } else if same(word, "nu") || same(word, "number") {
+        v -> number = on;
+    } else if same(word, "rnu") || same(word, "relativenumber") {
+        v -> relative = on;
+    } else if on {
+        return width_option(v, word);
+    } else {
+        return vim_error(v, "Unsupported option");
+    }
+    return true;
+}
+
+fn width_option(v: *Vim, word: *u8) -> bool {
+    var s: *u8 = word;
+    while vim_letter(*s) {
+        s = s + 1isize;
+    }
+    if *s != *"=" {
+        return vim_error(v, "Unsupported option");
+    }
+    * s = 0u8;
+    s = s + 1isize;
+    var n: usize = decimal(&s);
+    if *s != 0u8 || n == 0usize || n > 255usize {
+        return vim_error(v, "Expected width from 1 to 255");
+    }
+    if same(word, "ts") || same(word, "tabstop") {
+        v -> text.tabstop = n as u8;
+    } else if same(word, "sw") || same(word, "shiftwidth") {
+        v -> shiftwidth = n;
+    } else {
+        return vim_error(v, "Unsupported option");
+    }
+    return true;
 }

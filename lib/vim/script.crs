@@ -160,7 +160,7 @@ fn vim_flush(a: *VimSession) -> bool {
 
 // Send one UTF-8 byte or a VIM_* event. Read v.message on failure.
 fn vim_send(a: *VimSession, key: usize) -> bool {
-    if key >= 256usize || key == 0usize || a -> map_count == 0usize || a -> v.mode != 0u8 || a -> v.pending != 0u8 || a -> waiting != 0u8 {
+    if a -> v.argument != 0u8 || key >= 256usize || key == 0usize || a -> map_count == 0usize || a -> v.mode != 0u8 || a -> v.pending != 0u8 || a -> waiting != 0u8 {
         if a -> queue_size != 0usize && !vim_flush(a) {
             return false;
         }

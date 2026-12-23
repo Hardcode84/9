@@ -6,52 +6,6 @@ record Register {
     lines: bool;
 }
 
-fn new_window(a: *VimSession) -> bool {
-    if a -> other.data != null(*u8) {
-        return vim_error(&a -> v, "Only two windows available");
-    }
-    var data: *u8 = a -> host -> alloc(a -> host -> user, a -> v.capacity);
-    if data == null(*u8) {
-        return vim_error(&a -> v, "Cannot allocate window");
-    }
-    a -> other_format = a -> format;
-    a -> format = make FileFormat {
-        encoding: RAW,
-        bom: false,
-        dos: false
-    };
-    vim_copy(
-        &a -> other_path[0usize],
-        &a -> path[0usize],
-        vim_len(&a -> path[0usize]) + 1usize
-    );
-    a -> path[0usize] = 0u8;
-    a -> other = a -> v.text;
-    a -> other.data = data;
-    vim_copy(data, a -> v.text.data, a -> v.text.size);
-    vim_loaded(&a -> v, 0usize);
-    return true;
-}
-
-fn close_window(a: *VimSession) -> bool {
-    var data: *u8 = a -> v.text.data;
-    a -> v.text = a -> other;
-    a -> format = a -> other_format;
-    vim_copy(
-        &a -> path[0usize],
-        &a -> other_path[0usize],
-        vim_len(&a -> other_path[0usize]) + 1usize
-    );
-    a -> v.text.data = data;
-    vim_copy(data, a -> other.data, a -> other.size);
-    a -> v.undo.size = 0usize;
-    if !a -> host -> free(a -> host -> user, a -> other.data, a -> v.capacity) {
-        return vim_error(&a -> v, "Cannot release window");
-    }
-    a -> other.data = null(*u8);
-    return true;
-}
-
 fn macro(a: *VimSession, r: *Register) -> bool {
     if r -> length == 0usize {
         return vim_error(&a -> v, "Empty macro");
@@ -60,27 +14,31 @@ fn macro(a: *VimSession, r: *Register) -> bool {
         return vim_error(&a -> v, "Macro nesting too deep");
     }
     var v: *Vim = &a -> v;
-    var before: VimBuffer = v -> text;
-    var snapshot: *u8 = a -> host -> alloc(a -> host -> user, a -> v.capacity);
-    if snapshot == null(*u8) {
-        return vim_error(v, "Cannot allocate undo buffer");
-    }
-    vim_copy(snapshot, before.data, before.size);
     var bytes: [u8; 4096] = uninit;
     vim_copy(&bytes[0usize], &r -> data[0usize], r -> length);
-    var ok: bool = replay(a, &bytes[0usize], r -> length);
-    before.data = v -> undo.data;
-    vim_copy(before.data, snapshot, before.size);
-    v -> undo = before;
-    if !a -> host -> free(a -> host -> user, snapshot, a -> v.capacity) {
-        return vim_error(v, "Cannot release undo buffer");
+    v -> history.hold = v -> history.hold + 1usize;
+    a -> last_macro = r;
+    var n: usize = v -> count;
+    if n == 0usize {
+        n = 1usize;
     }
+    v -> count = 0usize;
+    var len: usize = r -> length;
+    var ok: bool = true;
+    while ok && n > 0usize && !a -> quit {
+        ok = replay(a, &bytes[0usize], len);
+        n = n - 1usize;
+    }
+    v -> history.hold = v -> history.hold - 1usize;
     return ok;
 }
 
 fn named(a: *VimSession, k: u8) -> bool {
     var op: u8 = a -> waiting;
     a -> waiting = 0u8;
+    if op == 23u8 {
+        return window_key(a, k);
+    }
     if op == *"Z" {
         if k == *"Q" {
             return quit_window(a, false, true);
@@ -97,53 +55,128 @@ fn named(a: *VimSession, k: u8) -> bool {
         }
         return quit_window(a, false, false);
     }
-    var idx: usize = k as usize - 97usize;
-    if idx >= 26usize {
-        return vim_error(&a -> v, "Expected a-z");
-    }
-    if op == *"m" {
-        a -> marks[idx] = a -> v.text.cursor + 1usize;
+    if k == 27u8 {
         return true;
     }
-    var r: *Register = &a -> regs[idx];
+    if op == *"m" {
+        if k < 97u8 || k > 122u8 {
+            return vim_error(&a -> v, "Expected a-z");
+        }
+        a -> v.marks[k as usize - 97usize] = a -> v.text.cursor + 1usize;
+        return true;
+    }
+    return select_register(a, op, k);
+}
+
+fn select_register(a: *VimSession, op: u8, k: u8) -> bool {
+    var v: *Vim = &a -> v;
+    if op == *"@" && k == *"@" {
+        if a -> last_macro == null(*Register) {
+            return vim_error(v, "No previous macro");
+        }
+        return macro(a, a -> last_macro);
+    }
+    if op == *"\"" && k == *"_" {
+        v -> discard = true;
+        return true;
+    }
+    if op == 18u8 && k == *"\"" {
+        return insert_span(v, v -> yank, v -> length, 1usize);
+    }
+    if k == *"0" && (op == 18u8 || op == *"\"") {
+        if op == 18u8 {
+            return insert_span(v, v -> zero, v -> zero_len, 1usize);
+        }
+        v -> length = v -> zero_len;
+        v -> linewise = v -> zero_lines;
+        v -> rectangle = false;
+        vim_copy(v -> yank, v -> zero, v -> length);
+        return true;
+    }
+    return letter_register(a, op, k);
+}
+fn letter_register(a: *VimSession, op: u8, k: u8) -> bool {
+    var v: *Vim = &a -> v;
+    if !vim_letter(k) {
+        return vim_error(v, "Invalid register");
+    }
+    var r: *Register = &a -> regs[(k | 32u8) as usize - 97usize];
     if op == *"@" {
         return macro(a, r);
     }
-    a -> selected = r;
+    if op == 18u8 {
+        return insert_span(v, &r -> data[0usize], r -> length, 1usize);
+    }
+    if op == *"q" {
+        if k >= 97u8 {
+            r -> length = 0usize;
+            r -> lines = false;
+        }
+        a -> recording = r;
+        return true;
+    }
+    v -> selected = r;
+    v -> append_reg = k < 97u8;
     return true;
 }
 
-fn unmapped(a: *VimSession, key: usize) -> bool {
+fn take_register(v: *Vim, lo: usize, hi: usize, lines: bool, op: u8) -> bool {
+    var src: *u8 = &v -> text.data[lo];
+    var n: usize = hi - lo;
+    var r: *Register = v -> selected;
+    if r != null(*Register) {
+        var offset: usize = 0usize;
+        if v -> append_reg {
+            offset = r -> length;
+        }
+        if n + offset > vim_min(v -> capacity, 4096usize) {
+            return vim_error(v, "Named register full");
+        }
+        vim_copy(&r -> data[offset], src, n);
+        r -> lines = lines;
+        r -> length = offset + n;
+        n = r -> length;
+        src = &r -> data[0usize];
+    } else if op == *"y" {
+        v -> zero_len = n;
+        v -> zero_lines = lines;
+        vim_copy(v -> zero, src, n);
+    }
+    vim_copy(v -> yank, src, n);
+    v -> length = n;
+    v -> linewise = lines;
+    v -> rectangle = false;
+    return true;
+}
+
+fn process_key(a: *VimSession, key: usize) -> bool {
     var v: *Vim = &a -> v;
     var k: u8 = key as u8;
     if a -> waiting != 0u8 {
         return named(a, k);
     }
-    if (v -> mode == 0u8 || v -> mode == 22u8) && v -> pending == 0u8 && vim_has("\"@mZ", k) {
+    if key == 18usize && vim_has("iR", v -> mode) && !v -> quoted {
+        a -> waiting = 18u8;
+        return true;
+    }
+    if (idle(a) || v -> mode == 22u8) && vim_has("\"@mZq\x17", k) {
         a -> waiting = k;
         return true;
     }
-    var r: *Register = a -> selected;
-    if r == null(*Register) {
-        return dispatch(a, key);
-    }
-    var put: bool = vim_has("Pp", k);
-    if put {
+    var r: *Register = v -> selected;
+    if r != null(*Register) && vim_has("Pp", k) {
+        if r -> length > v -> capacity {
+            return vim_error(v, "Register too large");
+        }
         v -> length = r -> length;
         v -> linewise = r -> lines;
+        v -> rectangle = false;
         vim_copy(v -> yank, &r -> data[0usize], r -> length);
     }
     var ok: bool = dispatch(a, key);
-    if !ok || v -> pending == 0u8 {
-        a -> selected = null(*Register);
-        if ok && !put {
-            if v -> length > 4096usize {
-                return vim_error(v, "Named register full");
-            }
-            r -> length = v -> length;
-            r -> lines = v -> linewise;
-            vim_copy(&r -> data[0usize], v -> yank, r -> length);
-        }
+    if !ok || (v -> pending == 0u8 && v -> count == 0usize) {
+        v -> selected = null(*Register);
+        v -> discard = false;
     }
     return ok;
 }

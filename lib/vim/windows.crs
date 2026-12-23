@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record WindowStorage {
+    history: VimHistory;
+    marks: [usize; 28];
+}
+
+fn window_bytes(cap: usize) -> usize {
+    return sizeof(WindowStorage) + 3usize * cap;
+}
+
+fn swap_bytes(x: *u8, y: *u8, n: usize) -> unit {
+    while n != 0usize {
+        n = n - 1usize;
+        var c: u8 = x[n];
+        x[n] = y[n];
+        y[n] = c;
+    }
+}
+
+fn switch_window(a: *VimSession) -> bool {
+    var v: *Vim = &a -> v;
+    if !a -> split {
+        return vim_error(v, "Only one window");
+    }
+    if v -> history.hold != 0usize {
+        return vim_error(v, "Cannot switch during compound change");
+    }
+    vim_finish(v);
+    var text: VimBuffer = v -> text;
+    v -> text = a -> other;
+    a -> other = text;
+    var format: FileFormat = a -> format;
+    a -> format = a -> other_format;
+    a -> other_format = format;
+    swap_bytes(&a -> path[0usize], &a -> other_path[0usize], 4096usize);
+    swap_bytes(&v -> history as *u8, &a -> extra -> history as *u8, sizeof(VimHistory));
+    swap_bytes(&v -> marks as *u8, &a -> extra -> marks as *u8, sizeof([usize; 28]));
+    v -> goal = MISS;
+    v -> message = "";
+    a -> lower = !a -> lower;
+    return true;
+}
+
+fn close_window(a: *VimSession) -> bool {
+    if !switch_window(a) {
+        return false;
+    }
+    a -> split = false;
+    a -> lower = false;
+    return true;
+}
+
+fn new_window(a: *VimSession, path: *u8) -> bool {
+    var v: *Vim = &a -> v;
+    if a -> split {
+        return vim_error(v, "Only two windows available");
+    }
+    if v -> history.hold != 0usize {
+        return vim_error(v, "Cannot open during compound change");
+    }
+    if *path != 0u8 && same(path, &a -> path[0usize]) {
+        return vim_error(v, "Document already open");
+    }
+    if a -> extra == null(*WindowStorage) {
+        var mem: *u8 = a -> host -> alloc(a -> host -> user, window_bytes(v -> capacity));
+        if mem == null(*u8) {
+            return vim_error(v, "Cannot allocate window");
+        }
+        a -> extra = mem as *WindowStorage;
+        a -> other.data = mem + sizeof(WindowStorage) as isize;
+        a -> extra -> history.bytes = &a -> other.data[v -> capacity];
+    }
+    a -> other_format = make FileFormat {
+        encoding: RAW,
+        bom: false,
+        dos: false
+    };
+    a -> other.tabstop = v -> text.tabstop;
+    a -> other_path[0usize] = 0u8;
+    a -> split = true;
+    a -> lower = true;
+    if !switch_window(a) {
+        return false;
+    }
+    vim_loaded(v, 0usize);
+    if *path != 0u8 && !vim_load(a, path, true) {
+        var msg: *u8 = v -> message;
+        if !close_window(a) {
+            return false;
+        }
+        return vim_error(v, msg);
+    }
+    return true;
+}
+
+fn window_key(a: *VimSession, k: u8) -> bool {
+    if k == *"n" || k == 14u8 {
+        return new_window(a, "");
+    }
+    if k == *"q" || k == *"c" {
+        return quit_window(a, false, false);
+    }
+    if k == *"w" || k == 23u8 || k == *"p" {
+        return switch_window(a);
+    }
+    if vim_has("jk", k) {
+        if a -> lower == (k == *"j") {
+            return true;
+        }
+        return switch_window(a);
+    }
+    return vim_error(&a -> v, "Unknown window command");
+}
+
+fn window_command(a: *VimSession, name: *u8, s: *u8, force: bool) -> bool {
+    if same(name, "new") {
+        return new_window(a, s);
+    }
+    if same(name, "sp") || same(name, "split") {
+        if *s == 0u8 {
+            return vim_error(&a -> v, "Split requires another document");
+        }
+        return new_window(a, s);
+    }
+    if same(name, "close") || same(name, "clo") {
+        if !a -> split {
+            return vim_error(&a -> v, "Cannot close last window");
+        }
+        return quit_window(a, false, force);
+    }
+    if same(name, "wincmd") && *s != 0u8 && s[1usize] == 0u8 {
+        return window_key(a, *s);
+    }
+    return vim_error(&a -> v, "Unknown command");
+}

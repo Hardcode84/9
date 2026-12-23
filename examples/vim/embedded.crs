@@ -2,7 +2,7 @@
 
 // A document host with one editable field and an in-memory backing store.
 record Document {
-    storage: [usize; 32768];
+    storage: [usize; 65536];
     saved: [u8; 256];
     used: usize;
     writable: bool;
@@ -10,7 +10,7 @@ record Document {
 
 fn reserve(user: *u8, n: usize) -> *u8 {
     var doc: *Document = user as *Document;
-    if n > sizeof([usize; 32768]) - doc -> used {
+    if n > sizeof([usize; 65536]) - doc -> used {
         return null(*u8);
     }
     var p: *u8 = user + doc -> used as isize;
@@ -105,9 +105,34 @@ fn main(argc: i32, argv: **u8) -> i32 {
     if a == null(*VimSession) {
         return 1i32;
     }
-    var ok: bool = edit_title(a, &doc);
+    var ok: bool = check_history(a) && edit_title(a, &doc);
     if !vim_destroy(a) || doc.used != 0usize || !ok {
         return 2i32;
     }
     return 0i32;
+}
+
+fn check_history(a: *VimSession) -> bool {
+    if !vim_load(a, "title", false) {
+        return false;
+    }
+    if !vim_paste(a, ":q!", 3usize) || !type_keys(a, "u") || a -> v.text.dirty {
+        return false;
+    }
+    if type_keys(a, "300iX\x1b") || !same(a -> v.message, "Buffer full") {
+        return false;
+    }
+    if a -> v.text.dirty || a -> v.text.size != 10usize {
+        return false;
+    }
+    if !type_keys(a, "200ix\x1bguugUU") {
+        return false;
+    }
+    if !type_keys(a, "u") || a -> v.text.data[0usize] != *"x" {
+        return false;
+    }
+    if type_keys(a, "u") || !same(a -> v.message, "Nothing to undo") {
+        return false;
+    }
+    return vim_send(a, 18usize) && a -> v.text.data[0usize] == *"X";
 }

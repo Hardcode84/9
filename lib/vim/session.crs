@@ -10,27 +10,35 @@ record VimHost {
 
 record VimSession {
     regs: [Register; 26];
+    v: Vim;
     maps: [Mapping; 32];
+    events: [u16; 4096];
+    repeat: [u16; 4096];
     path: [u8; 4096];
     other_path: [u8; 4096];
     alternate: [u8; 4096];
-    v: Vim;
     redirect: [u8; 1024];
+    last_sub: [u8; 1024];
     search: [u8; 1024];
     replacement: [u8; 1024];
-    marks: [usize; 26];
     queued: [u8; 64];
     setting: [u8; 64];
     other: VimBuffer;
+    extra: *WindowStorage;
     host: *VimHost;
     scratch: *u8;
     converted: *u8;
-    selected: *Register;
+    recording: *Register;
+    last_macro: *Register;
+    event_len: usize;
+    repeat_len: usize;
     queue_size: usize;
     map_count: usize;
     depth: usize;
     format: FileFormat;
     other_format: FileFormat;
+    split: bool;
+    lower: bool;
     binary: bool;
     unix_only: bool;
     write_alternate: bool;
@@ -45,7 +53,7 @@ fn vim_create(host: *VimHost, capacity: usize) -> *VimSession {
     if capacity < 4usize || capacity > 0x7fffffffusize {
         return null(*VimSession);
     }
-    var mem: *u8 = host -> alloc(host -> user, sizeof(VimSession) + 5usize * capacity);
+    var mem: *u8 = host -> alloc(host -> user, sizeof(VimSession) + 10usize * capacity);
     if mem == null(*u8) {
         return null(*VimSession);
     }
@@ -55,14 +63,19 @@ fn vim_create(host: *VimHost, capacity: usize) -> *VimSession {
     var data: *u8 = mem + sizeof(VimSession) as isize;
     a -> scratch = &data[3usize * capacity];
     a -> converted = &data[4usize * capacity];
-    vim_init(
-        &a -> v,
-        data,
-        &data[capacity],
-        &data[2usize * capacity],
-        capacity,
-        0usize
-    );
+    var v: *Vim = &a -> v;
+    v -> capacity = capacity;
+    v -> text.data = data;
+    v -> text.tabstop = 8u8;
+    v -> shiftwidth = 8usize;
+    v -> undo.data = &data[capacity];
+    v -> yank = &data[2usize * capacity];
+    v -> workspace = a -> scratch;
+    v -> history.bytes = &data[5usize * capacity];
+    v -> zero = &data[7usize * capacity];
+    v -> previous = &data[8usize * capacity];
+    v -> restore.data = &data[9usize * capacity];
+    vim_loaded(v, 0usize);
     return a;
 }
 
@@ -70,10 +83,10 @@ fn vim_destroy(a: *VimSession) -> bool {
     var host: *VimHost = a -> host;
     var cap: usize = a -> v.capacity;
     var ok: bool = true;
-    if a -> other.data != null(*u8) {
-        ok = host -> free(host -> user, a -> other.data, cap);
+    if a -> extra != null(*WindowStorage) {
+        ok = host -> free(host -> user, a -> extra as *u8, window_bytes(cap));
     }
-    return host -> free(host -> user, a as *u8, sizeof(VimSession) + 5usize * cap) && ok;
+    return host -> free(host -> user, a as *u8, sizeof(VimSession) + 10usize * cap) && ok;
 }
 
 fn same(a: *u8, b: *u8) -> bool {
@@ -102,6 +115,9 @@ fn vim_load(a: *VimSession, path: *u8, create: bool) -> bool {
     if len >= 4096usize {
         return vim_error(v, "Path too long");
     }
+    if a -> split && *path != 0u8 && same(path, &a -> other_path[0usize]) {
+        return vim_error(v, "Document already open");
+    }
     var n: isize = read_document(a, path, a -> scratch);
     if n == -2isize && create {
         n = 0isize;
@@ -112,6 +128,7 @@ fn vim_load(a: *VimSession, path: *u8, create: bool) -> bool {
     if !decode_file(a, n as usize) {
         return false;
     }
+    v -> text.cursor = vim_normal(&v -> text, first_text(&v -> text, 0usize));
     if !same(path, &a -> path[0usize]) {
         vim_copy(
             &a -> alternate[0usize],
@@ -125,21 +142,16 @@ fn vim_load(a: *VimSession, path: *u8, create: bool) -> bool {
 
 fn dispatch(a: *VimSession, key: usize) -> bool {
     var v: *Vim = &a -> v;
-    if v -> mode == 0u8 && v -> pending == 0u8 && (key == *"n" as usize || key == *"N" as usize) {
-        return find_text(
-            a,
-            &a -> search[0usize],
-            a -> backwards != (key == *"N" as usize),
-            false
-        );
+    if idle(a) && key < 256usize {
+        if vim_has("nN*#", key as u8) {
+            return search_key(a, key as u8);
+        }
+        if key == 38usize {
+            return repeat_substitution(a);
+        }
     }
     if key == 0usize && vim_has(":/?", v -> mode) {
-        if v -> command_size > 1018usize {
-            return vim_error(v, "Command too long");
-        }
-        vim_copy(&v -> command[v -> command_size], "\\%x00", 5usize);
-        v -> command_size = v -> command_size + 5usize;
-        return true;
+        return prompt_insert(v, "\\%x00", 5usize);
     }
     if !vim_key(v, key) {
         return false;
@@ -155,5 +167,69 @@ fn dispatch(a: *VimSession, key: usize) -> bool {
         a -> backwards = op == *"?";
         return search_prompt(a, &cmd[0usize], a -> backwards);
     }
+    return true;
+}
+
+// Insert a disjoint span of literal bytes. Separate lines with LF.
+fn vim_paste(a: *VimSession, s: *u8, n: usize) -> bool {
+    if !vim_flush(a) {
+        return false;
+    }
+    var v: *Vim = &a -> v;
+    var b: *VimBuffer = &v -> text;
+    if n == 0usize {
+        return true;
+    }
+    if !idle(a) && v -> mode != *"i" {
+        return vim_error(v, "Paste requires Normal or Insert mode");
+    }
+    if n > v -> capacity - b -> size {
+        return vim_error(v, "Buffer full");
+    }
+    v -> message = "";
+    v -> count = 0usize;
+    v -> quoted = false;
+    vim_checkpoint(v);
+    var pos: usize = b -> cursor;
+    if !vim_replace(v, pos, pos, s, n, 1usize) {
+        return false;
+    }
+    b -> cursor = pos + n;
+    if v -> mode == 0u8 {
+        b -> cursor = vim_normal(b, vim_prev(b, b -> cursor));
+        vim_finish(v);
+    } else {
+        a -> event_len = 4097usize;
+    }
+    return true;
+}
+
+// Move by full or half pages. Supply the number of visible text rows.
+fn vim_page(a: *VimSession, rows: usize, down: bool, half: bool) -> bool {
+    if !vim_flush(a) {
+        return false;
+    }
+    var v: *Vim = &a -> v;
+    if !idle(a) {
+        return vim_error(v, "Page motion requires Normal mode");
+    }
+    var b: *VimBuffer = &v -> text;
+    var n: usize = 1usize;
+    if rows > 2usize {
+        n = rows - 2usize;
+    }
+    if half {
+        if rows > 1usize {
+            n = rows / 2usize;
+        }
+        if v -> count != 0usize {
+            n = v -> count;
+        }
+    } else if v -> count != 0usize {
+        n = n * v -> count;
+    }
+    v -> count = 0usize;
+    v -> message = "";
+    b -> cursor = vim_normal(b, first_text(b, vim_vertical(b, b -> cursor, down, n)));
     return true;
 }

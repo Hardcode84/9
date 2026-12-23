@@ -3,15 +3,19 @@
 // Patterns are byte oriented. Each node describes one atom and its repetition.
 const MISS: usize = 0xffffffffffffffffusize;
 record Atom {
+    test: [bool; 256];
     next: usize;
     min: usize;
     max: usize;
-    test: [bool; 256];
+    group: u8;
     kind: u8;
     lazy: bool;
 }
 record Pattern {
     atoms: [Atom; 128];
+    starts: [usize; 10];
+    ends: [usize; 10];
+    groups: usize;
     used: usize;
     line: usize;
     begin: usize;
@@ -19,6 +23,7 @@ record Pattern {
     budget: usize;
     text: *u8;
     previous: *u8;
+    fold: bool;
 }
 
 fn hex_digit(c: u8) -> bool {
@@ -153,6 +158,10 @@ fn rx_escape(t: *Atom, s: **u8) -> bool {
         return false;
     }
     * s = *s + 1isize;
+    if vim_has("<>", k) {
+        t -> kind = k;
+        return true;
+    }
     if k == *"%" {
         var code: usize = rx_code(s);
         if code == MISS {
@@ -241,10 +250,14 @@ fn rx_parse(r: *Pattern, s: **u8) -> bool {
             return false;
         }
         var t: *Atom = &r -> atoms[r -> used];
+        t -> group = 0u8;
         r -> used = r -> used + 1usize;
         if prefix(*s, "\\(") || prefix(*s, "\\%(") {
             if (*s)[1usize] == *"%" {
                 *s = *s + 1isize;
+            } else {
+                r -> groups = r -> groups + 1usize;
+                t -> group = r -> groups as u8;
             }
             * s = *s + 2isize;
             if !rx_parse(r, s) || **s == 0u8 {
@@ -273,6 +286,8 @@ fn rx_parse(r: *Pattern, s: **u8) -> bool {
 }
 
 fn compile_pattern(a: *VimSession, r: *Pattern, s: *u8) -> bool {
+    r -> groups = 0usize;
+    r -> fold = a -> v.ignorecase;
     r -> used = 0usize;
     r -> line = 0usize;
     r -> budget = 100000000usize;
@@ -298,8 +313,11 @@ fn compile_pattern(a: *VimSession, r: *Pattern, s: *u8) -> bool {
 fn rx_once(r: *Pattern, i: usize, p: usize) -> usize {
     var t: *Atom = &r -> atoms[i];
     var k: u8 = t -> kind;
+    if vim_has("<>", k) {
+        return rx_boundary(r, p, k);
+    }
     if k == *"c" {
-        if p < r -> end && t -> test[r -> text[p] as usize] {
+        if p < r -> end && rx_accept(t, r -> text[p], r -> fold) {
             return p + 1usize;
         }
     } else if k == *"^" {
@@ -321,7 +339,7 @@ fn rx_once(r: *Pattern, i: usize, p: usize) -> usize {
         }
         return p;
     } else if k == *"(" {
-        return rx_match(r, i + 1usize, t -> next, p);
+        return rx_group(r, i, p);
     } else {
         return rx_behind(r, i, p);
     }
@@ -426,4 +444,29 @@ fn rx_match(r: *Pattern, i: usize, end: usize, p: usize) -> usize {
         i = i + 1usize;
     }
     return p;
+}
+
+fn rx_accept(t: *Atom, c: u8, fold: bool) -> bool {
+    return t -> test[c as usize] || (
+        fold && vim_letter(c) && t -> test[(c ^ 32u8) as usize]
+    );
+}
+fn rx_boundary(r: *Pattern, p: usize, k: u8) -> usize {
+    var left: bool = p > r -> begin && vim_class(r -> text[p - 1usize]) == 1usize;
+    var right: bool = p < r -> end && vim_class(r -> text[p]) == 1usize;
+    if left != right && right == (k == *"<") {
+        return p;
+    }
+    return MISS;
+}
+
+fn rx_group(r: *Pattern, i: usize, p: usize) -> usize {
+    var t: *Atom = &r -> atoms[i];
+    var hit: usize = rx_match(r, i + 1usize, t -> next, p);
+    var g: usize = t -> group as usize;
+    if hit != MISS && g != 0usize && g < 10usize {
+        r -> starts[g] = p;
+        r -> ends[g] = hit;
+    }
+    return hit;
 }

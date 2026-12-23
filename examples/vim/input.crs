@@ -2,9 +2,18 @@
 
 // Feed bytes in order. A timeout ends a pending Escape key.
 record Decoder {
+    paste: *u8;
+    size: usize;
+    code: usize;
+    matched: usize;
+    active: bool;
+    cr: bool;
     state: u8;
 }
 
+const PASTE_KEY: usize = 514usize;
+const PAGE_UP: usize = 515usize;
+const PAGE_DOWN: usize = 516usize;
 const WAIT_KEY: usize = 512usize;
 const BAD_KEY: usize = 513usize;
 fn decode(d: *Decoder, c: u8) -> usize {
@@ -22,14 +31,22 @@ fn decode(d: *Decoder, c: u8) -> usize {
         return WAIT_KEY;
     }
     if state == 2u8 {
-        if c == *"3" {
+        if vim_digit(c) {
+            d -> code = c as usize - 48usize;
             d -> state = 3u8;
             return WAIT_KEY;
         }
         return cursor_key(c);
     }
-    if state == 3u8 && c == *"~" {
-        return VIM_DELETE;
+    if state == 3u8 {
+        if vim_digit(c) && d -> code < 100usize {
+            d -> code = d -> code * 10usize + c as usize - 48usize;
+            d -> state = 3u8;
+            return WAIT_KEY;
+        }
+        if c == *"~" {
+            return numeric_key(d -> code);
+        }
     }
     return BAD_KEY;
 }
@@ -54,4 +71,61 @@ fn cursor_key(c: u8) -> usize {
         return VIM_END;
     }
     return BAD_KEY;
+}
+
+fn numeric_key(code: usize) -> usize {
+    if code == 1usize || code == 7usize {
+        return VIM_HOME;
+    }
+    if code == 4usize || code == 8usize {
+        return VIM_END;
+    }
+    if code == 3usize {
+        return VIM_DELETE;
+    }
+    if code == 5usize {
+        return PAGE_UP;
+    }
+    if code == 6usize {
+        return PAGE_DOWN;
+    }
+    if code == 200usize {
+        return PASTE_KEY;
+    }
+    return BAD_KEY;
+}
+
+fn literal_byte(d: *Decoder, c: u8, cap: usize) -> unit {
+    var skip_lf: bool = d -> cr && c == 10u8;
+    d -> cr = c == 13u8;
+    if skip_lf || d -> size == cap {
+        return;
+    }
+    if d -> cr {
+        c = 10u8;
+    }
+    d -> paste[d -> size] = c;
+    d -> size = d -> size + 1usize;
+}
+
+fn paste_byte(a: *VimSession, d: *Decoder, c: u8) -> bool {
+    var end: *u8 = "\x1b[201~";
+    if c != end[d -> matched] {
+        var i: usize = 0usize;
+        while i < d -> matched {
+            literal_byte(d, end[i], a -> v.capacity);
+            i = i + 1usize;
+        }
+        d -> matched = 0usize;
+    }
+    if c != end[d -> matched] {
+        literal_byte(d, c, a -> v.capacity);
+        return true;
+    }
+    d -> matched = d -> matched + 1usize;
+    if d -> matched != 6usize {
+        return true;
+    }
+    d -> active = false;
+    return vim_paste(a, d -> paste, d -> size);
 }

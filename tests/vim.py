@@ -123,11 +123,60 @@ def terminal(work, interrupt):
         os.close(master)
 
 
+def terminal_commands(work):
+    path = work / "paste"
+    path.write_bytes(b"one\ntwo\nthree\nfour\n")
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 5, 80, 0, 0))
+    proc = subprocess.Popen([EDITOR, path], stdin=slave, stdout=slave)
+    try:
+        assert b"\x1b[?2004h" in receive(master, b"\x1b[?25h")
+        os.write(master, b":new\riother\x1b\x17w")
+        screen = receive(master, b"other")
+        assert b"one" in screen and b"----" in screen
+        os.write(master, b"\x17w:q!\r")
+        receive(master, b"/paste")
+        os.write(master, b":set nux\x1b[D\x1b[3~ rnu\r")
+        screen = receive(master, b"  1 one")
+        assert b"  1 two" in screen and b"  2 three" in screen
+        os.write(master, b":\x1b[A")
+        receive(master, b":set nu rnu")
+        os.write(master, b"\r\x1b[6~")
+        receive(master, b"  3 three")
+        os.write(master, b"\x1b[5~\x1b[200~alpha\r\n:wq\r\x1b[2")
+        receive(master, b"  1 one")
+        os.write(master, b"01~")
+        receive(master, b":wq")
+        os.write(master, b"u")
+        receive(master, b"  1 one")
+        os.write(master, b"\x12:wq\r")
+        receive(master, b"\x1b[?2004l")
+        assert proc.wait(timeout=5) == 0
+        assert path.read_bytes() == b"alpha\n:wq\none\ntwo\nthree\nfour\n"
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        os.close(slave)
+        os.close(master)
+
+
 def batch(work):
     path = work / "file"
     script = work / "keys"
     for initial, keys, expected in [
         (b"", b"", b""),
+        (b"abc\n", b"xGVp", b"a\n"),
+        (b"abc\ndef\n", b"xGVpp", b"bc\na\ndef\n"),
+        (b"abc\ndef\n", b"yyjvlp", b"abc\n\nabc\nf\n"),
+        (b"abc\n", b"R12345\x7f\x7f\x7f\x1b", b"12c\n"),
+        ("éabc\n".encode(), b"Rx\x7f\x1b", "éabc\n".encode()),
+        (b"a\n", b"A!\x1b" * 260 + b"256u", b"a!!!!\n"),
+        (b"a\n", b"A!\x1b:w\nA?\x1bu:q\n", b"a!\n"),
+        (b"one\ntwo\n", b"\x16jcZ\x1bu\x12", b"Zne\nZwo\n"),
+        (b"ab cd\n", b":s/\\(a\\(b\\)\\)/\\2-\\1/\n", b"b-ab cd\n"),
+        (b"abc\n", b":s/b/\\r/\n", b"a\nc\n"),
+        (b"b\na\nd\nc\n", b":sort!\n", b"d\nc\nb\na\n"),
         (b"\n", b"", b"\n"),
         (b"one\n", b"dd", b""),
         (b"", b"iX\x1bx", b"\n"),
@@ -147,11 +196,26 @@ def batch(work):
         script.write_bytes(keys + b":wq\n")
         run(EDITOR, "-s", script, path, cwd=work, timeout=5)
         assert path.read_bytes() == expected, (keys, path.read_bytes())
+    path.write_bytes(b"one\ntwo\n")
+    script.write_bytes(b"A!\x1b:new\niother\x1b\x17wujA?\x1b:w\n\x17w:wq second\n:q\n")
+    run(EDITOR, "-s", script, path, cwd=work, timeout=5)
+    assert path.read_bytes() == b"one\ntwo?\n"
+    assert (work / "second").read_bytes() == b"other\n"
+    script.write_bytes(b":split second\nA!\x1b\x17jA?\x1b\x17ku:wq\nu:wq\n")
+    run(EDITOR, "-s", script, path, cwd=work, timeout=5)
+    assert path.read_bytes() == b"one\ntwo?\n"
+    assert (work / "second").read_bytes() == b"other\n"
+    expected = b"one two three\n"
+    path.write_bytes(expected)
     for keys, error in [
         (b"iX\x1b:q\n", b"No write"),
         (b":map rr rr\nrr", b"nesting"),
         (b":wq missing/file\n", b"Cannot write"),
         (b":s/[a/b/\n", b"Invalid pattern"),
+        (b"A!\x1bA?\x1buA#\x1b\x12", b"Nothing to redo"),
+        (b":set ts=0\n", b"Expected width"),
+        (b":2,3m foo\n", b"Expected destination"),
+        (b":s/two/\\2/\n", b"Invalid group"),
         (b":unknown\n", b"Unknown command"),
     ]:
         script.write_bytes(keys)
@@ -217,7 +281,7 @@ def ssh(work):
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
             receive(proc.stdout.fileno(), b"\x1b[?1049h")
-            proc.stdin.write(b"iSSH Test\x1b[D!\x1b:wq\r")
+            proc.stdin.write(b"i\x1b[200~SSH Test\x1b[201~\x1b[D!\x1b:wq\r")
             proc.stdin.flush()
             assert proc.wait(timeout=5) == 0
         finally:
@@ -244,6 +308,7 @@ def main():
             run(BUILD / "crvim-embedded", timeout=5)
             batch(work)
             file_safety(work)
+            terminal_commands(work)
             terminal(work, False)
             terminal(work, True)
             print("Embedded host, batch edits, PTY and terminal restoration passed")

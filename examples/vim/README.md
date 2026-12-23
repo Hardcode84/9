@@ -34,20 +34,42 @@ system call. The executable has no libc dependency.
 
 | Task | Input |
 | --- | --- |
-| Move | Arrow keys, `h j k l`, `w b e`, `0 ^ $`, `gg`, `G`, `12G` |
+| Move | Arrow keys, `h j k l`, `w b e`, `W B E`, `ge`, `0 ^ $`, `gg`, `G`, `12G`, `{ }`, `%` |
+| Find a character | `f F t T` and a character. Repeat with `;` or reverse with `,`. |
+| Set a mark and return | `ma` sets mark a. Use `'a` for the line or `` `a `` for the position. |
+| Move by pages | Page Up, Page Down, Ctrl-B, Ctrl-F. Use Ctrl-U and Ctrl-D for half pages. |
 | Insert | `i I a A o O`, Enter, Backspace, Delete, Escape |
-| Change text | `d c y` with a motion, `dd cc yy`, `x`, `r` with an ASCII character, `J` |
-| Put text | `p P`, named registers such as `"ayy` and `"ap` |
-| Select | `v` for characters, `V` for lines, Ctrl-V for block delete or put |
-| Toggle the last change | `u` or Ctrl-R |
-| Search | `/pattern`, `?pattern`, `n`, `N` |
-| Replace text | `:%s/old/new/g` |
+| Edit in Insert mode | Ctrl-W to erase a word, Ctrl-U to erase text, Ctrl-R and a register to insert its contents |
+| Change text | `d c y` with a motion, `dd cc yy`, `x X s S D C`, `r` with a character, `R`, `J` |
+| Use text objects | `ciw` changes a word. Use `da(` to delete a pair of parentheses and its contents. Use `yi"` to copy quoted text. |
+| Change case or indent | `gUw`, `guu`, `~`, `>>`, `<<`, `>j` |
+| Change a number | Ctrl-A to add, Ctrl-X to subtract |
+| Put text | `p P`, named registers such as `"ayy` and `"ap`, `"0p` for the last yank |
+| Select | `v` for characters, `V` for lines, Ctrl-V for a block |
+| Edit a block | Select a block. Use `I`, `A` or `c`, enter text and press Escape. Use `y` to copy and `d` to delete. |
+| Repeat, undo and redo | `.` repeats a change. Use `u` to undo and Ctrl-R to redo. Counts apply. |
+| Record a macro | Type `qa`, enter the keys and type `q`. Use `@a`, `3@a` or `@@` to play it. |
+| Search | `/pattern`, `?pattern`, `n`, `N`, `*`, `#` |
+| Replace text | `:%s/old/new/g`, `:%s/\(word\)/[\1]/gi`. Use `&` to repeat on the current line. |
+| Edit lines | `:sort i`, `:1,2t$`, `:2m0`, `:%j`, `:g/^#/d`, `:v/^#/d`, `:%normal A!` |
 | Use files | `:e file`, `:r file`, `:w`, `:w file`, `:q`, `:wq`, `ZZ`, `ZQ` |
+| Use two documents | `:new` or `:split file`, Ctrl-W followed by `w`, `j` or `k` to switch, `:close` to close |
+| Set options | `:set number relativenumber`, `:set ai et sw=2 ts=4`, `:set ignorecase` |
+
+Use the arrow keys to edit a command or recall an entry from the 32-entry
+history. The terminal enables bracketed paste. In Normal or Insert mode,
+the editor inserts a bracketed paste as literal text.
 
 The terminal host reserves 16 MiB per buffer. The input file must be smaller
-than this limit. The editor uses a contiguous byte array and one undo copy.
-A change near the start of a large file can move the entire suffix.
-Named registers hold up to 4096 bytes each. A command can contain 1023 bytes.
+than this limit. A change near the start can move the entire suffix.
+Each document has a separate cursor, marks and undo history. Use different
+files for the two windows. The terminal needs four rows to show both windows.
+
+The undo history stores up to 256 changes per document. It stores the old
+and new bytes of each changed range. The oldest changes expire when the
+storage reaches twice the buffer capacity. A new change after undo removes
+the redo entries. Named registers hold up to 4096 bytes each. A command can
+contain 1023 bytes. Dot repeat accepts changes of up to 4096 key events.
 
 The default mode preserves LF and CRLF files. Mixed line endings retain
 the CR bytes. File replacement requires a writable regular file with one
@@ -55,9 +77,9 @@ link, matching ownership and no extended attributes. The host writes a
 temporary file in the same directory and renames it after a successful
 write, sync and close. Append commands write directly to the target.
 
-The view uses eight-column tabs and one cell per Unicode scalar. A terminal
+The default tab width is eight cells. The view uses one cell per Unicode scalar. A terminal
 can display wide or combining characters in a different number of cells.
-Patterns operate on bytes. The matcher supports character classes, anchors,
+Patterns operate on bytes. Case conversion and case folding use ASCII. The matcher supports character classes, anchors,
 groups, alternatives, repetition and lookbehind. It has a limit of 128 atoms.
 All three Vim engine selectors use this matcher.
 
@@ -79,20 +101,26 @@ Use a separate [VimSession](../../lib/vim/session.crs) for each editor.
 1. Supply a `VimHost` with a user pointer and four callbacks. Keep the host
    and its data live until `vim_destroy` returns.
 2. Call `vim_create(&host, capacity)`. The capacity is in bytes. Use a value
-   from 4 through 2147483647. Check for null. A session reserves five times
-   this capacity plus the session record. Scripts and extra windows can
-   request more storage.
+   from 4 through 2147483647. Check for null. A session reserves ten times
+   this capacity plus the session record. The second window needs three
+   more buffers and a history record. The terminal and key scripts each
+   request a buffer.
 3. Call `vim_load(session, path, create)` to replace the active document.
    Check for unsaved changes before this call.
 4. Call `vim_send(session, key)` for each UTF-8 byte or
    [key event](../../lib/vim/keys.crs). Call `vim_flush(session)` after a
    mapping timeout. On failure, read `session -> v.message`. Stop when
-   `session -> quit` is true.
+   `session -> quit` is true. Use `vim_paste(session, data, size)` for a
+   separate array of literal bytes with LF line endings. Use
+   `vim_page(session, rows, down, half)` for page motion.
 5. For each [view](../../lib/vim/view.crs), set `top` and `left` to zero
    before first use. Call `vim_view` with positive dimensions. Start at
    `view.top`. Call `vim_selection` and `vim_row` for each row. Supply four
    bytes per column for the row. Use the returned byte count. The cursor
-   row and column start at zero.
+   row and column start at zero. Use `session -> v.text` for the active
+   buffer. When `session -> split` is true, use `session -> other` for
+   the second buffer. The active window is below the other window when
+   `session -> lower` is true.
 6. Call `vim_destroy(session)` and check its result.
 
 | Callback | Contract |
@@ -112,11 +140,18 @@ session. Callbacks must finish before the host sends the next key.
 make check-vim
 make check-vim-ssh
 make check-vim-upstream
+make check-vim-compare
 ```
 
 The local checks use an embedded host, key scripts and a pseudo-terminal.
 The SSH check needs OpenSSH client and server tools. It connects a private
 client and server through a pipe. It uses temporary keys.
+
+The [comparison check](../../tests/vim_compare.py) needs `vim.tiny` on PATH.
+It sends identical keys to Vim and CrVim and compares saved bytes for each
+case. Use `python3 tests/vim_compare.py --vim vim` to select another executable.
+These cases cover selected editing operations. The separate terminal tests
+check screen output.
 
 The upstream check fetches [Vim 9.1.0000](https://github.com/vim/vim/tree/b4ddc6c11e95cef4b372e239871fae1c8d4f72b6/src/testdir).
 It runs the upstream `tinytests` target with `crvim -s dotest.in`. It supplies

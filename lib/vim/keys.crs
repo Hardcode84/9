@@ -28,50 +28,12 @@ fn vim_class(c: u8) -> usize {
     return 2usize;
 }
 
-fn vim_back_word(b: *VimBuffer, p: usize) -> usize {
-    if p == 0usize {
-        return p;
-    }
-    p = vim_prev(b, p);
-    while p > 0usize && vim_class(b -> data[p]) == 0usize {
-        p = vim_prev(b, p);
-    }
-    while p > 0usize && vim_class(b -> data[p - 1usize]) == vim_class(b -> data[p]) {
-        p = vim_prev(b, p);
-    }
-    return p;
-}
-
-fn vim_word(b: *VimBuffer, p: usize, k: u8) -> usize {
-    if k == *"b" {
-        return vim_back_word(b, p);
-    }
-    if k == *"w" {
-        var group: usize = vim_class(b -> data[p]);
-        while p < b -> size && vim_class(b -> data[p]) == group {
-            p = vim_next(b, p);
-        }
-    } else {
-        p = vim_next(b, p);
-    }
-    while p < b -> size && vim_class(b -> data[p]) == 0usize {
-        p = vim_next(b, p);
-    }
-    if k == *"e" {
-        while p < b -> size {
-            var next: usize = vim_next(b, p);
-            if next == b -> size || vim_class(b -> data[p]) != vim_class(b -> data[next]) {
-                break;
-            }
-            p = next;
-        }
-    }
-    return vim_min(p, b -> size - 1usize);
-}
-
 fn vim_vertical(b: *VimBuffer, p: usize, down: bool, n: usize) -> usize {
     var line: usize = vim_start(b, p);
     var col: usize = vim_column(b, p);
+    return vim_vertical_at(b, line, col, down, n);
+}
+fn vim_vertical_at(b: *VimBuffer, line: usize, col: usize, down: bool, n: usize) -> usize {
     while n != 0usize {
         if down {
             var next: usize = vim_end(b, line) + 1usize;
@@ -98,7 +60,7 @@ fn vim_motion(b: *VimBuffer, p: usize, k: u8, n: usize) -> usize {
         return vim_start(b, p);
     }
     if k == *"$" {
-        return vim_end(b, p);
+        return vim_end(b, vim_vertical(b, p, true, n - 1usize));
     }
     if k == *"^" {
         p = vim_start(b, p);
@@ -132,79 +94,6 @@ fn vim_arrow(key: usize) -> u8 {
     return "hlkj0$x"[key - VIM_LEFT];
 }
 
-fn vim_insert(v: *Vim, key: usize) -> bool {
-    var b: *VimBuffer = &v -> text;
-    var p: usize = b -> cursor;
-    if key >= VIM_LEFT && key < VIM_DELETE {
-        b -> cursor = vim_motion(b, p, vim_arrow(key), 1usize);
-        return true;
-    }
-    var c: u8 = key as u8;
-    if !v -> quoted {
-        if c == 27u8 || c == 3u8 {
-            v -> mode = 0u8;
-            b -> cursor = vim_motion(b, p, *"h", 1usize);
-            return true;
-        }
-        if c == 22u8 {
-            v -> quoted = true;
-            return true;
-        }
-        if key == VIM_DELETE {
-            if p + 1usize == b -> size {
-                return true;
-            }
-            return vim_replace(v, p, vim_next(b, p), "", 0usize, 0usize);
-        }
-        if c == 127u8 || c == 8u8 {
-            if p == 0usize {
-                return true;
-            }
-            b -> cursor = vim_prev(b, p);
-            return vim_replace(v, b -> cursor, p, "", 0usize, 0usize);
-        }
-        if c == 13u8 {
-            c = 10u8;
-        }
-    } else if c == 10u8 {
-        c = 0u8;
-    }
-    v -> quoted = false;
-    if !vim_replace(v, p, p, &c, 1usize, 1usize) {
-        return false;
-    }
-    b -> cursor = p + 1usize;
-    return true;
-}
-
-fn vim_open(v: *Vim, k: u8) -> bool {
-    var b: *VimBuffer = &v -> text;
-    vim_checkpoint(v);
-    var p: usize = b -> cursor;
-    if k == *"a" {
-        p = vim_motion(b, p, *"l", 1usize);
-    }
-    if k == *"A" {
-        p = vim_end(b, p);
-    }
-    if k == *"I" {
-        p = vim_motion(b, p, *"^", 1usize);
-    }
-    if k == *"o" || k == *"O" {
-        if k == *"o" {
-            p = vim_end(b, p) + 1usize;
-        } else {
-            p = vim_start(b, p);
-        }
-        if !vim_replace(v, p, p, "\n", 1usize, 1usize) {
-            return false;
-        }
-    }
-    b -> cursor = p;
-    v -> mode = *"i";
-    return true;
-}
-
 fn vim_has(s: *u8, k: u8) -> bool {
     while *s != 0u8 {
         if *s == k {
@@ -215,64 +104,28 @@ fn vim_has(s: *u8, k: u8) -> bool {
     return false;
 }
 
-fn vim_change_end(b: *VimBuffer, p: usize, n: usize) -> usize {
-    if n > 1usize {
-        p = vim_motion(b, p, *"w", n - 1usize);
-    }
-    var kind: usize = vim_class(b -> data[p]);
-    while b -> data[p] != 10u8 && vim_class(b -> data[p]) == kind {
-        p = vim_next(b, p);
-    }
-    return p;
-}
-
-fn vim_move(v: *Vim, k: u8, op: u8, n: usize, counted: bool) -> bool {
-    var b: *VimBuffer = &v -> text;
-    var p: usize = b -> cursor;
-    var dest: usize = p;
-    if k == *"G" && !counted {
-        dest = vim_start(b, b -> size - 1usize);
-    } else if k == *"G" || k == *"g" {
-        dest = vim_line(b, n);
-    } else if op == *"c" && k == *"w" {
-        dest = vim_change_end(b, p, n);
-    } else if k == op {
-        dest = vim_vertical(b, p, true, n - 1usize);
-    } else if vim_has("hjkl0$^wbe", k) {
-        dest = vim_motion(b, p, k, n);
-    } else {
-        return vim_error(v, "Unknown motion");
-    }
-    if op == 0u8 {
-        b -> cursor = vim_normal(b, dest);
-        return true;
-    }
-    return vim_operate(v, p, dest, k, op);
-}
-
-fn vim_operate(v: *Vim, p: usize, dest: usize, k: u8, op: u8) -> bool {
-    var b: *VimBuffer = &v -> text;
-    var lines: bool = k == op || vim_has("jkGg", k);
-    if k == *"e" && b -> data[dest] != 10u8 {
-        dest = vim_next(b, dest);
-    }
-    if dest < p {
-        var tmp: usize = p;
-        p = dest;
-        dest = tmp;
-    }
-    if lines {
-        p = vim_start(b, p);
-        dest = vim_end(b, dest) + 1usize;
-    }
-    return vim_cut(v, p, dest, lines, op);
-}
-
 fn vim_visual(v: *Vim, k: u8) -> bool {
     var b: *VimBuffer = &v -> text;
     var lo: usize = vim_min(v -> anchor, b -> cursor);
     var hi: usize = v -> anchor + b -> cursor - lo;
     var lines: bool = v -> mode == *"V";
+    if k == *"o" {
+        var prev: usize = b -> cursor;
+        b -> cursor = v -> anchor;
+        v -> anchor = prev;
+        return true;
+    }
+    if k == *"x" {
+        k = *"d";
+    }
+    if k == *"J" {
+        v -> mode = 0u8;
+        b -> cursor = lo;
+        return vim_join(v, line_number(b, hi) - line_number(b, lo) + 1usize);
+    }
+    if vim_has("<>", k) {
+        lines = true;
+    }
     v -> mode = 0u8;
     if lines {
         lo = vim_start(b, lo);
@@ -281,20 +134,29 @@ fn vim_visual(v: *Vim, k: u8) -> bool {
         hi = vim_next(b, hi);
     }
     b -> cursor = lo;
-    return vim_cut(v, lo, hi, lines, k);
+    if vim_has("pP", k) {
+        return visual_put(v, lo, hi, lines, k == *"p");
+    }
+    return vim_apply(v, lo, hi, lines, k);
 }
 
 fn vim_action(v: *Vim, k: u8, n: usize) -> bool {
     if vim_has("vV", k) || k == 22u8 {
+        if v -> mode == k {
+            v -> mode = 0u8;
+            return true;
+        }
+        if v -> mode == 0u8 {
+            v -> anchor = v -> text.cursor;
+        }
         v -> mode = k;
-        v -> anchor = v -> text.cursor;
         return true;
     }
     if v -> mode == 22u8 {
         return vim_block(v, k);
     }
     if v -> mode != 0u8 {
-        if !vim_has("dyc", k) {
+        if !vim_has("dycxuU~<>pPoJ", k) {
             return vim_error(v, "Unknown visual key");
         }
         return vim_visual(v, k);
@@ -303,10 +165,10 @@ fn vim_action(v: *Vim, k: u8, n: usize) -> bool {
 }
 
 fn vim_change(v: *Vim, k: u8, n: usize) -> bool {
-    if vim_has("iaIAoO", k) {
-        return vim_open(v, k);
+    if vim_has("iaIAoOR", k) {
+        return vim_open(v, k, n);
     }
-    if vim_has("dcygr", k) {
+    if vim_has("dcygr><", k) {
         v -> pending = k;
         v -> operator_count = n;
         return true;
@@ -327,45 +189,9 @@ fn vim_change(v: *Vim, k: u8, n: usize) -> bool {
         return vim_put(v, k == *"p", n);
     }
     if k == *"u" || k == 18u8 {
-        return vim_undo(v);
+        return vim_history(v, k == 18u8, n);
     }
-    return vim_error(v, "Unknown key");
-}
-
-fn vim_prompt(v: *Vim, k: u8) -> bool {
-    if !v -> quoted {
-        if k == 27u8 || k == 3u8 {
-            v -> mode = 0u8;
-            return true;
-        }
-        if k == 22u8 {
-            v -> quoted = true;
-            return true;
-        }
-        if k == 13u8 || k == 10u8 {
-            v -> command[v -> command_size] = 0u8;
-            v -> pending = v -> mode;
-            v -> mode = 0u8;
-            return true;
-        }
-        if k == 8u8 || k == 127u8 {
-            if v -> command_size == 0usize {
-                v -> mode = 0u8;
-            } else {
-                v -> command_size = v -> command_size - 1usize;
-            }
-            return true;
-        }
-    }
-    v -> quoted = false;
-    if v -> command_size >= 1023usize {
-        v -> mode = 0u8;
-        v -> command_size = 0usize;
-        return vim_error(v, "Command too long");
-    }
-    v -> command[v -> command_size] = k;
-    v -> command_size = v -> command_size + 1usize;
-    return true;
+    return vim_extra_change(v, k, n);
 }
 
 // Send one byte or one VIM_* event. Consume a pending :, / or ? before the next key.
@@ -374,15 +200,15 @@ fn vim_key(v: *Vim, key: usize) -> bool {
     if key > VIM_DELETE {
         return vim_error(v, "Unknown key");
     }
-    if v -> mode == *"i" {
+    if vim_has("iR", v -> mode) {
         return vim_insert(v, key);
     }
     var k: u8 = key as u8;
     if vim_has(":/?", v -> mode) {
-        if key >= VIM_LEFT {
-            return vim_error(v, "Unsupported command key");
-        }
-        return vim_prompt(v, k);
+        return vim_prompt(v, key);
+    }
+    if v -> argument != 0u8 {
+        return vim_argument(v, k);
     }
     if v -> pending == *"r" {
         return vim_overwrite(v, key);
@@ -414,80 +240,43 @@ fn vim_normal_key(v: *Vim, k: u8) -> bool {
         n = vim_min(1000000000usize, n * v -> operator_count);
         counted = counted || v -> operator_count > 1usize;
     }
-    if vim_has("DCY", op) {
-        if k != *"g" {
-            return vim_error(v, "Expected gg");
-        }
-        return vim_move(v, k, op | 32u8, n, true);
-    }
-    if vim_has("dcy", op) && k == *"g" {
-        v -> pending = op - 32u8;
-        v -> operator_count = n;
-        return true;
+    if k != *"j" && k != *"k" && k != *"$" {
+        v -> goal = MISS;
     }
     if op == *"g" {
-        if k != *"g" {
-            return vim_error(v, "Unknown g command");
-        }
-        return vim_move(v, k, 0u8, n, true);
+        return vim_g(v, k, n);
     }
     return vim_target(v, op, k, n, counted);
 }
 
 fn vim_target(v: *Vim, op: u8, k: u8, n: usize, counted: bool) -> bool {
-    if op != 0u8 || vim_has("hjkl0$^wbeG", k) {
-        return vim_move(v, k, op, n, counted);
+    if vim_has("fFtT'`", k) || (vim_has("ia", k) && (op != 0u8 || v -> mode != 0u8)) || (
+        k == *"g" && op != 0u8
+    ) {
+        v -> argument = k;
+        v -> pending = op;
+        v -> operator_count = n;
+        return true;
     }
     if vim_has(":/?", k) {
-        v -> mode = k;
         v -> command_size = 0usize;
+        if k == *":" && v -> mode != 0u8 {
+            v -> marks[26usize] = vim_min(v -> anchor, v -> text.cursor) + 1usize;
+            v -> marks[27usize] = v -> anchor + v -> text.cursor + 2usize - v -> marks[26usize];
+            vim_copy(&v -> command[0usize], "'<,'>", 5usize);
+            v -> command_size = 5usize;
+        }
+        v -> command_pos = v -> command_size;
+        v -> prompts.index = v -> prompts.latest;
+        v -> mode = k;
+        v -> operator_count = n;
+        v -> search_op = op;
         return true;
     }
-    if k == 10u8 || k == 13u8 {
-        v -> text.cursor = vim_start(
-            &v -> text,
-            vim_vertical(&v -> text, v -> text.cursor, true, n)
-        );
-        return true;
+    if op != 0u8 || vim_has("hjkl0$^wbeWBEG+-_|%{};, ", k) || k == 10u8 || k == 13u8 {
+        return vim_move(v, k, op, n, counted);
     }
     return vim_action(v, k, n);
-}
-
-fn vim_block(v: *Vim, k: u8) -> bool {
-    var b: *VimBuffer = &v -> text;
-    if k != *"d" && k != *"P" {
-        return vim_error(v, "Expected block delete or put");
-    }
-    var first: usize = vim_start(b, vim_min(b -> cursor, v -> anchor));
-    var last: usize = vim_start(
-        b,
-        b -> cursor + v -> anchor - vim_min(b -> cursor, v -> anchor)
-    );
-    var x: usize = vim_column(b, b -> cursor);
-    var y: usize = vim_column(b, v -> anchor);
-    var left: usize = vim_min(x, y);
-    var right: usize = x + y - left + 1usize;
-    var putting: bool = k == *"P";
-    if putting && (v -> linewise || v -> length == 0usize) {
-        return vim_error(v, "Need a character register");
-    }
-    vim_checkpoint(v);
-    var line: usize = last;
-    while true {
-        var lo: usize = vim_at(b, line, left);
-        var hi: usize = vim_at(b, line, right);
-        if !vim_replace(v, lo, hi, v -> yank, v -> length, putting as usize) {
-            vim_undo(v);
-            return false;
-        }
-        if line == first {
-            break;
-        }
-        line = vim_start(b, line - 1usize);
-    }
-    b -> cursor = vim_normal(b, vim_at(b, first, left));
-    v -> mode = 0u8;
-    return true;
 }
 
 fn vim_join(v: *Vim, n: usize) -> bool {
@@ -526,12 +315,24 @@ fn vim_overwrite(v: *Vim, key: usize) -> bool {
     var b: *VimBuffer = &v -> text;
     var p: usize = b -> cursor;
     if key == 27usize {
+        v -> utf_len = 0usize;
         return true;
     }
-    if key < 32usize || key >= 127usize {
-        return vim_error(v, "Expected a printable ASCII character");
+    if key == 13usize {
+        key = 10usize;
     }
-    var c: u8 = key as u8;
+    if (key < 32usize && key != 10usize && key != 9usize) || key >= 256usize {
+        v -> utf_len = 0usize;
+        return vim_error(v, "Expected a character");
+    }
+    if !vim_character(v, key as u8) {
+        return false;
+    }
+    if v -> utf_len != 0usize {
+        v -> pending = *"r";
+        return true;
+    }
+    var width: usize = vim_width(v -> utf[0usize]);
     var i: usize = 0usize;
     while i < v -> operator_count {
         if b -> data[p] == 10u8 {
@@ -541,9 +342,16 @@ fn vim_overwrite(v: *Vim, key: usize) -> bool {
         i = i + 1usize;
     }
     vim_checkpoint(v);
-    if !vim_replace(v, b -> cursor, p, &c, 1usize, i) {
+    if key == 10usize {
+        if !vim_replace(v, b -> cursor, p, "\n", 1usize, 1usize) {
+            return false;
+        }
+        b -> cursor = vim_normal(b, b -> cursor + 1usize);
+        return true;
+    }
+    if !vim_replace(v, b -> cursor, p, &v -> utf[0usize], width, i) {
         return false;
     }
-    b -> cursor = b -> cursor + i - 1usize;
+    b -> cursor = b -> cursor + (i - 1usize) * width;
     return true;
 }

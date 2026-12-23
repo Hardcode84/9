@@ -1,0 +1,347 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn vim_adjust_marks(v: *Vim, lo: usize, hi: usize, pos: usize) -> unit {
+    var i: usize = 0usize;
+    while i < 28usize {
+        var m: usize = v -> marks[i];
+        if m > hi {
+            if hi >= v -> text.size || m - 1usize > vim_end(&v -> text, hi) {
+                v -> marks[i] = m - hi + pos;
+            } else if m > v -> text.size - hi + pos {
+                v -> marks[i] = v -> text.size - hi + pos;
+            }
+        } else if m > lo {
+            v -> marks[i] = lo + 1usize;
+        }
+        i = i + 1usize;
+    }
+}
+
+fn first_text(b: *VimBuffer, p: usize) -> usize {
+    return vim_motion(b, p, *"^", 1usize);
+}
+
+fn word_kind(c: u8, big: bool) -> usize {
+    var group: usize = vim_class(c);
+    if big && group != 0usize {
+        return 1usize;
+    }
+    return group;
+}
+
+fn word_start(b: *VimBuffer, p: usize, big: bool) -> usize {
+    var group: usize = word_kind(b -> data[p], big);
+    while p != 0usize && b -> data[p - 1usize] != 10u8 && word_kind(
+        b -> data[p - 1usize],
+        big
+    ) == group {
+        p = vim_prev(b, p);
+    }
+    return p;
+}
+
+fn word_end(b: *VimBuffer, p: usize, big: bool) -> usize {
+    var group: usize = word_kind(b -> data[p], big);
+    while p < b -> size && b -> data[p] != 10u8 && word_kind(b -> data[p], big) == group {
+        p = vim_next(b, p);
+    }
+    return p;
+}
+
+fn previous_word(b: *VimBuffer, p: usize, big: bool, end: bool) -> usize {
+    if end && vim_class(b -> data[p]) != 0usize {
+        p = word_start(b, p, big);
+    }
+    if p == 0usize {
+        return p;
+    }
+    p = vim_prev(b, p);
+    while p > 0usize && vim_class(b -> data[p]) == 0usize {
+        if b -> data[p] == 10u8 && b -> data[p - 1usize] == 10u8 {
+            return p;
+        }
+        p = vim_prev(b, p);
+    }
+    if end {
+        return p;
+    }
+    return word_start(b, p, big);
+}
+
+fn vim_word(b: *VimBuffer, p: usize, k: u8) -> usize {
+    var big: bool = k < 97u8;
+    var kind: u8 = k | 32u8;
+    if kind == *"b" {
+        return previous_word(b, p, big, false);
+    }
+    if kind == *"w" && b -> data[p] != 10u8 {
+        p = word_end(b, p, big);
+    } else {
+        p = vim_next(b, p);
+    }
+    while p < b -> size && vim_class(b -> data[p]) == 0usize {
+        if kind == *"w" && b -> data[p] == 10u8 && b -> data[p - 1usize] == 10u8 {
+            return p;
+        }
+        p = p + 1usize;
+    }
+    if p == b -> size {
+        return p - 1usize;
+    }
+    if kind == *"e" {
+        return vim_prev(b, word_end(b, p, big));
+    }
+    return p;
+}
+
+fn vim_word_target(b: *VimBuffer, p: usize, k: u8, op: u8, n: usize) -> usize {
+    if n > 1usize {
+        p = vim_motion(b, p, k, n - 1usize);
+    }
+    var end: usize = word_end(b, p, k == *"W");
+    if op == *"c" && vim_class(b -> data[p]) != 0usize {
+        return end;
+    }
+    var dest: usize = vim_word(b, p, k);
+    if op != 0u8 && dest > vim_end(b, p) && b -> data[p] != 10u8 {
+        return vim_end(b, p);
+    }
+    return dest;
+}
+
+fn vim_paragraph(b: *VimBuffer, p: usize, forward: bool, n: usize) -> usize {
+    var line: usize = vim_start(b, p);
+    while n != 0usize {
+        var seen: bool = b -> data[line] != 10u8;
+        while true {
+            if forward {
+                line = vim_end(b, line) + 1usize;
+                if line == b -> size {
+                    return line - 1usize;
+                }
+            } else {
+                if line == 0usize {
+                    return line;
+                }
+                line = vim_start(b, line - 1usize);
+            }
+            if b -> data[line] != 10u8 {
+                seen = true;
+            } else if seen {
+                break;
+            }
+        }
+        n = n - 1usize;
+    }
+    return line;
+}
+
+fn vim_line_motion(v: *Vim, k: u8, n: usize, counted: bool) -> usize {
+    var b: *VimBuffer = &v -> text;
+    var p: usize = b -> cursor;
+    if k == *"G" && !counted {
+        return first_text(b, b -> size - 1usize);
+    }
+    if k == *"G" || k == *"g" {
+        return first_text(b, vim_line(b, n));
+    }
+    if k == *"|" {
+        return vim_at(b, vim_start(b, p), n - 1usize);
+    }
+    if k == *"_" {
+        n = n - 1usize;
+    }
+    return first_text(b, vim_vertical(b, p, k != *"-", n));
+}
+
+fn vim_destination(v: *Vim, k: u8, op: u8, n: usize, counted: bool) -> usize {
+    var b: *VimBuffer = &v -> text;
+    var p: usize = b -> cursor;
+    if k == op {
+        return vim_vertical(b, p, true, n - 1usize);
+    }
+    if vim_has("Gg|+_-", k) || k == 10u8 || k == 13u8 {
+        return vim_line_motion(v, k, n, counted);
+    }
+    if vim_has("wW", k) {
+        return vim_word_target(b, p, k, op, n);
+    }
+    if vim_has("{}", k) {
+        return vim_paragraph(b, p, k == *"}", n);
+    }
+    if k == *"%" {
+        return vim_matching(b, p);
+    }
+    if vim_has("jk", k) {
+        if v -> goal == MISS {
+            v -> goal = vim_column(b, p);
+        }
+        return vim_vertical_at(b, vim_start(b, p), v -> goal, k == *"j", n);
+    }
+    if k == *"$" {
+        v -> goal = 0x7fffffffusize;
+    }
+    if vim_has("hl0$^bBeE", k) {
+        return vim_motion(b, p, k, n);
+    }
+    return MISS;
+}
+
+fn vim_move(v: *Vim, k: u8, op: u8, n: usize, counted: bool) -> bool {
+    var b: *VimBuffer = &v -> text;
+    if k == *" " {
+        k = *"l";
+    }
+    if k == *";" || k == *"," {
+        if v -> last_find == 0u8 {
+            return vim_error(v, "No previous character search");
+        }
+        var f: u8 = v -> last_find;
+        if k == *"," {
+            f = f ^ 32u8;
+        }
+        return vim_find(v, op, f, v -> find_scalar, n, true);
+    }
+    var dest: usize = vim_destination(v, k, op, n, counted);
+    if dest == MISS {
+        return vim_error(v, "Unknown motion or no matching delimiter");
+    }
+    if op == 0u8 {
+        b -> cursor = vim_normal(b, dest);
+        return true;
+    }
+    var lines: bool = k == op || vim_has("jkGg+-_\n\r", k);
+    return vim_operate(v, dest, op, lines, vim_has("eE%", k));
+}
+
+fn vim_operate(v: *Vim, dest: usize, op: u8, lines: bool, inclusive: bool) -> bool {
+    var b: *VimBuffer = &v -> text;
+    var lo: usize = vim_min(b -> cursor, dest);
+    var hi: usize = b -> cursor + dest - lo;
+    if lines || vim_has("><", op) {
+        lines = true;
+        lo = vim_start(b, lo);
+        hi = vim_end(b, hi) + 1usize;
+    } else if inclusive && b -> data[hi] != 10u8 {
+        hi = vim_next(b, hi);
+    }
+    return vim_apply(v, lo, hi, lines, op);
+}
+
+fn vim_find(v: *Vim, op: u8, k: u8, c: usize, n: usize, again: bool) -> bool {
+    var b: *VimBuffer = &v -> text;
+    var p: usize = b -> cursor;
+    var forward: bool = k >= 97u8;
+    var till: bool = (k | 32u8) == *"t";
+    var skip_adjacent: bool = again && till;
+    while n != 0usize {
+        if forward {
+            if b -> data[p] == 10u8 {
+                return vim_error(v, "Character not found");
+            }
+            p = vim_next(b, p);
+        } else {
+            if p == 0usize {
+                return vim_error(v, "Character not found");
+            }
+            p = vim_prev(b, p);
+        }
+        if b -> data[p] == 10u8 {
+            return vim_error(v, "Character not found");
+        }
+        var at: usize = p;
+        if vim_decode(b -> data, b -> size, &at) == c && !skip_adjacent {
+            n = n - 1usize;
+        }
+        skip_adjacent = false;
+    }
+    if till {
+        if forward {
+            p = vim_prev(b, p);
+        } else {
+            p = vim_next(b, p);
+        }
+    }
+    if op != 0u8 {
+        return vim_operate(v, p, op, false, forward);
+    }
+    b -> cursor = p;
+    return true;
+}
+
+fn vim_mark(v: *Vim, k: u8, op: u8, c: u8) -> bool {
+    var idx: usize = c as usize - 97usize;
+    if idx >= 26usize || v -> marks[idx] == 0usize {
+        return vim_error(v, "Mark not set");
+    }
+    var b: *VimBuffer = &v -> text;
+    var dest: usize = vim_min(b -> size, v -> marks[idx]) - 1usize;
+    if k == 39u8 {
+        dest = first_text(b, dest);
+    }
+    if op != 0u8 {
+        return vim_operate(v, dest, op, k == 39u8, false);
+    }
+    b -> cursor = vim_normal(b, dest);
+    return true;
+}
+
+fn vim_argument(v: *Vim, c: u8) -> bool {
+    var k: u8 = v -> argument;
+    var op: u8 = v -> pending;
+    var n: usize = v -> operator_count;
+    v -> argument = 0u8;
+    v -> pending = 0u8;
+    if c == 27u8 {
+        v -> utf_len = 0usize;
+        return true;
+    }
+    if k == *"g" {
+        if c != *"g" {
+            return vim_error(v, "Expected gg");
+        }
+        return vim_move(v, k, op, n, true);
+    }
+    if k == 39u8 || k == 96u8 {
+        return vim_mark(v, k, op, c);
+    }
+    if k == *"i" || k == *"a" {
+        return vim_object(v, op, c, n, k == *"a");
+    }
+    if !vim_character(v, c) {
+        return false;
+    }
+    if v -> utf_len != 0usize {
+        v -> argument = k;
+        v -> pending = op;
+        return true;
+    }
+    var at: usize = 0usize;
+    v -> last_find = k;
+    v -> find_scalar = vim_decode(&v -> utf[0usize], 4usize, &at);
+    return vim_find(v, op, k, v -> find_scalar, n, false);
+}
+
+fn vim_g(v: *Vim, k: u8, n: usize) -> bool {
+    if k == *"g" {
+        return vim_move(v, k, 0u8, n, true);
+    }
+    if vim_has("uU~", k) {
+        v -> pending = k;
+        v -> operator_count = n;
+        return true;
+    }
+    var b: *VimBuffer = &v -> text;
+    if k == *"I" {
+        b -> cursor = vim_start(b, b -> cursor);
+        return vim_open(v, *"i", n);
+    }
+    if k == *"e" || k == *"E" {
+        while n != 0usize && b -> cursor != 0usize {
+            b -> cursor = previous_word(b, b -> cursor, k == *"E", true);
+            n = n - 1usize;
+        }
+        return true;
+    }
+    return vim_error(v, "Unknown g command");
+}

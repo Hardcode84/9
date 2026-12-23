@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record Rectangle {
+    first: usize;
+    last: usize;
+    left: usize;
+    right: usize;
+    rows: usize;
+}
+
+fn select_block(v: *Vim, r: *Rectangle) -> unit {
+    var b: *VimBuffer = &v -> text;
+    var start: usize = vim_min(b -> cursor, v -> anchor);
+    r -> first = vim_start(b, start);
+    r -> last = vim_start(b, b -> cursor + v -> anchor - start);
+    var x: usize = vim_column(b, b -> cursor);
+    var y: usize = vim_column(b, v -> anchor);
+    r -> left = vim_min(x, y);
+    r -> right = x + y - r -> left + 1usize;
+    r -> rows = line_number(b, r -> last) - line_number(b, r -> first);
+}
+
+fn yank_block(v: *Vim, r: *Rectangle) -> unit {
+    var b: *VimBuffer = &v -> text;
+    var line: usize = r -> first;
+    var n: usize = 0usize;
+    while line <= r -> last {
+        var lo: usize = vim_at(b, line, r -> left);
+        var hi: usize = vim_at(b, line, r -> right);
+        vim_copy(&v -> yank[n], &b -> data[lo], hi - lo);
+        n = n + hi - lo;
+        v -> yank[n] = 10u8;
+        n = n + 1usize;
+        line = vim_end(b, hi) + 1usize;
+    }
+    v -> length = n;
+    v -> linewise = false;
+    v -> rectangle = true;
+}
+
+fn change_block(v: *Vim, r: *Rectangle, k: u8) -> bool {
+    var b: *VimBuffer = &v -> text;
+    var line: usize = r -> last;
+    var put: bool = vim_has("Pp", k);
+    if put && (v -> linewise || v -> rectangle || v -> length == 0usize) {
+        return vim_error(v, "Expected a character register");
+    }
+    while true {
+        var lo: usize = vim_at(b, line, r -> left);
+        var hi: usize = vim_at(b, line, r -> right);
+        if vim_has("uU~", k) {
+            vim_case(v, lo, hi, k);
+        } else if !vim_replace(v, lo, hi, v -> yank, v -> length, put as usize) {
+            vim_rollback(v);
+            return false;
+        }
+        if line == r -> first {
+            break;
+        }
+        line = vim_start(b, line - 1usize);
+    }
+    return true;
+}
+
+fn vim_block(v: *Vim, k: u8) -> bool {
+    var b: *VimBuffer = &v -> text;
+    var r: Rectangle = uninit;
+    select_block(v, &r);
+    if !vim_has("dxcyIAPpuU~", k) {
+        return vim_error(v, "Unsupported block command");
+    }
+    if vim_has("dxcy", k) && !v -> discard {
+        yank_block(v, &r);
+    }
+    if k != *"y" {
+        vim_checkpoint(v);
+        if !vim_has("IA", k) && !change_block(v, &r, k) {
+            return false;
+        }
+    }
+    if k == *"A" {
+        r.left = r.right;
+    }
+    var at: usize = vim_at(b, r.first, r.left);
+    v -> mode = 0u8;
+    b -> cursor = vim_normal(b, at);
+    if vim_has("IAc", k) {
+        vim_begin(v, at, 1usize, k);
+        v -> block_rows = r.rows;
+        v -> block_col = r.left;
+    }
+    return true;
+}
+
+fn block_insert(v: *Vim, line: usize, col: usize, data: *u8, n: usize, count: usize) -> usize {
+    var b: *VimBuffer = &v -> text;
+    if line == b -> size && !vim_replace(v, line, line, "\n", 1usize, 1usize) {
+        return MISS;
+    }
+    var pos: usize = vim_at(b, line, col);
+    if b -> data[pos] == 10u8 {
+        var pad: usize = col - vim_column(b, pos);
+        if !vim_replace(v, pos, pos, " ", 1usize, pad) {
+            return MISS;
+        }
+        pos = pos + pad;
+    }
+    if !vim_replace(v, pos, pos, data, n, count) {
+        return MISS;
+    }
+    return vim_end(b, pos + n * count) + 1usize;
+}
+
+fn finish_block(v: *Vim, n: usize) -> bool {
+    var b: *VimBuffer = &v -> text;
+    var line: usize = vim_end(b, b -> cursor) + 1usize;
+    while v -> block_rows > 0usize && n != 0usize {
+        line = block_insert(v, line, v -> block_col, v -> previous, n, 1usize);
+        if line == MISS {
+            vim_rollback(v);
+            return false;
+        }
+        v -> block_rows = v -> block_rows - 1usize;
+    }
+    b -> cursor = vim_normal(b, v -> begin);
+    return true;
+}
+
+fn put_block(v: *Vim, after: bool, count: usize) -> bool {
+    var b: *VimBuffer = &v -> text;
+    var pos: usize = b -> cursor;
+    if after && b -> data[pos] != 10u8 {
+        pos = vim_next(b, pos);
+    }
+    var col: usize = vim_column(b, pos);
+    var line: usize = vim_start(b, pos);
+    var i: usize = 0usize;
+    vim_checkpoint(v);
+    while i < v -> length {
+        var end: usize = i;
+        while v -> yank[end] != 10u8 {
+            end = end + 1usize;
+        }
+        line = block_insert(v, line, col, &v -> yank[i], end - i, count);
+        if line == MISS {
+            vim_rollback(v);
+            return false;
+        }
+        i = end + 1usize;
+    }
+    b -> cursor = vim_normal(b, pos);
+    return true;
+}

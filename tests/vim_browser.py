@@ -44,7 +44,9 @@ def check(driver, url, work):
     find("file").send_keys(str(source))
     wait.until(lambda _: find("filename").text == source.name)
     assert not find("screen").find_elements(By.TAG_NAME, "img")
-    driver.switch_to.active_element.send_keys("cwCrust", Keys.ESCAPE)
+    driver.switch_to.active_element.send_keys(
+        "cwCrusß", Keys.BACKSPACE, "t", Keys.DELETE, Keys.ESCAPE
+    )
     assert find("modified").is_displayed()
     find("back").click()
     assert not find("modified").is_displayed()
@@ -53,7 +55,7 @@ def check(driver, url, work):
     second = work / source.name
     wait.until(
         lambda _: second.exists()
-        and second.read_bytes() == source.read_bytes().replace(b"one", b"Crust")
+        and second.read_bytes() == source.read_bytes().replace(b"one ", b"Crust")
     )
     find("create").click()
     driver.set_window_size(470, 850)

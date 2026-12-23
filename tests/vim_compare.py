@@ -335,6 +335,8 @@ def main():
     target.add_argument("--web", metavar="JS_RUNTIME", help="run the WebAssembly build")
     target.add_argument("--editor", type=Path, default=ROOT / "build/crvim")
     args = parser.parse_args()
+    # CrVim sends 0x7f for Backspace. With TERM unset Vim can decode it as Delete.
+    vim = [args.vim, "-N", "-u", "NONE", "-i", "NONE", "-n", "--not-a-term", "-T", "builtin_xterm"]
     passed = failed = 0
     if args.web:
         cases = [(initial, keys) for initial, commands in CASES.values() for keys in commands]
@@ -351,12 +353,7 @@ def main():
         directory = Path(tmp)
         for group, (initial, commands) in CASES.items():
             for keys in commands:
-                expected, error = run_case(
-                    [args.vim, "-N", "-u", "NONE", "-i", "NONE", "-n", "--not-a-term"],
-                    directory,
-                    initial,
-                    keys,
-                )
+                expected, error = run_case(vim, directory, initial, keys)
                 assert expected is not None, (group, keys, error)
                 if args.web:
                     actual = bytes(next(web))

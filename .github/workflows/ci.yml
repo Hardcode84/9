@@ -239,6 +239,6 @@ jobs:
         run: python3 tests/c_body.py --build "$BUILD" --wasm-clang "$CRUST_LLVM_DIRECTORY/bin/clang"
       - name: Check the CrVim WebAssembly host
         if: runner.os == 'Linux' && matrix.suite.name == 'llvm'
-        run: make check-vim-web
+        run: env -u TERM make check-vim-web
       - name: Check generated files
         run: git diff --exit-code

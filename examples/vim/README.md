@@ -205,6 +205,8 @@ The SSH check needs OpenSSH client and server tools. It connects a private
 client and server through a pipe. It uses temporary keys.
 
 The [comparison check](../../tests/vim_compare.py) needs `vim.tiny` on PATH.
+It selects Vim's `builtin_xterm` profile so that Vim reads byte `0x7f`
+as Backspace even when the host has no terminal.
 It sends identical keys to Vim and CrVim and compares saved bytes for each
 case. Use `python3 tests/vim_compare.py --vim vim` to select another executable.
 These cases cover selected editing operations. The separate terminal tests

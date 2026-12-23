@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
-  <path fill="#42ac92" d="M1 7h10l10 19-5 9z"/>
-  <path fill="#80efd0" d="M16 35 31 7h8L24 35z"/>
+  <path fill="#42ac92" d="M1 7h8l15 28h-8z"/>
+  <path fill="#80efd0" d="M39 7h-8l-15 28h8z"/>
   <path fill="#80efd0" d="m14 7 6 11 6-11z"/>
 </svg>

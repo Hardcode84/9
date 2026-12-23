@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// An editor retains exclusive access to the host until destruction.
+resource Editor {
+    session: *VimSession;
+    host: mut VimHost;
+}
+opaque drop editor_drop;
+
+// Check editor_ready before use. A failed allocation still produces a droppable owner.
+fn editor_open(host: mut VimHost, capacity: usize) -> Editor from host {
+    return make Editor {
+        session: vim_create(&host, capacity),
+        host: mut host
+    };
+}
+fn editor_drop(editor: mut Editor) -> unit {
+    if editor.session != null(*VimSession) && !vim_destroy(editor.session) {
+        editor.host.failed = true;
+    }
+}
+fn editor_ready(editor: read Editor) -> bool {
+    return editor.session != null(*VimSession);
+}
+fn host_ok(host: read VimHost) -> bool {
+    return !host.failed;
+}
+
+fn require_editor(editor: read Editor) -> unit {
+    if !editor_ready(read editor) {
+        trap;
+    }
+}
+fn active_session(editor: mut Editor) -> *VimSession {
+    require_editor(read editor);
+    return editor.session;
+}
+
+fn editor_send(editor: mut Editor, key: usize) -> bool {
+    return vim_send(mut * active_session(mut editor), key);
+}
+fn editor_load(editor: mut Editor, path: *u8, create: bool) -> bool {
+    return vim_load(active_session(mut editor), path, create);
+}
+fn editor_flush(editor: mut Editor) -> bool {
+    return vim_flush(mut * active_session(mut editor));
+}
+fn editor_quit(editor: read Editor) -> bool {
+    require_editor(read editor);
+    return editor.session -> quit;
+}
+fn editor_dirty(editor: read Editor) -> bool {
+    require_editor(read editor);
+    return editor.session -> v.text.dirty;
+}
+fn editor_size(editor: read Editor) -> usize {
+    require_editor(read editor);
+    return editor.session -> v.text.size;
+}
+fn editor_message_is(editor: read Editor, msg: *u8) -> bool {
+    require_editor(read editor);
+    return same(editor.session -> v.storage.message, msg);
+}
+fn editor_paste(editor: mut Editor, s: *u8) -> bool {
+    return vim_paste(active_session(mut editor), s, vim_len(s));
+}
+fn editor_cursor(editor: read Editor) -> read usize from editor {
+    require_editor(read editor);
+    return read editor.session -> v.text.cursor;
+}
+fn editor_byte(editor: read Editor, p: usize) -> u8 {
+    require_editor(read editor);
+    var b: *VimBuffer = &editor.session -> v.text;
+    if p >= b -> size {
+        trap;
+    }
+    return b -> bytes.data[p];
+}
+fn editor_view(editor: read Editor, view: mut VimView, rows: usize, cols: usize) -> unit {
+    if rows == 0usize || cols == 0usize {
+        trap;
+    }
+    require_editor(read editor);
+    vim_view(read editor.session -> v.text, mut view, rows, cols);
+}
+
+fn editor_keys(editor: mut Editor, keys: *u8) -> bool {
+    while *keys != 0u8 {
+        if !editor_send(mut editor, *keys as usize) {
+            return false;
+        }
+        keys = keys + 1isize;
+    }
+    return editor_flush(mut editor);
+}
+fn editor_error(editor: mut Editor, msg: *u8) -> bool {
+    return vim_error(mut active_session(mut editor) -> v, msg);
+}
+fn editor_idle(editor: read Editor) -> bool {
+    require_editor(read editor);
+    return idle(read * editor.session);
+}
+fn editor_page(editor: mut Editor, rows: usize, down: bool, half: bool) -> bool {
+    return page_session(mut * active_session(mut editor), rows, down, half);
+}
+
+// A temporary allocation retains the session that supplies its allocator.
+resource VimScratch {
+    session: mut VimSession;
+    bytes: *u8;
+}
+opaque drop scratch_drop;
+fn scratch_open(a: mut VimSession) -> VimScratch from a {
+    var data: *u8 = a.host -> alloc(a.host -> user, a.v.capacity);
+    return make VimScratch {
+        session: mut a,
+        bytes: data
+    };
+}
+fn scratch_drop(temp: mut VimScratch) -> unit {
+    var host: *VimHost = temp.session.host;
+    if temp.bytes != null(*u8) && !host -> free(
+        host -> user,
+        temp.bytes,
+        temp.session.v.capacity
+    ) {
+        host -> failed = true;
+    }
+}
+fn scratch_ready(temp: read VimScratch) -> bool {
+    return temp.bytes != null(*u8);
+}
+fn session_ok(a: read VimSession) -> bool {
+    return !a.host -> failed;
+}
+fn session_error(a: mut VimSession, message: *u8) -> bool {
+    return vim_error(mut a.v, message);
+}

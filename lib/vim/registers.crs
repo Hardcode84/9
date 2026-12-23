@@ -8,10 +8,10 @@ record Register {
 
 fn macro(a: *VimSession, r: *Register) -> bool {
     if r -> length == 0usize {
-        return vim_error(&a -> v, "Empty macro");
+        return vim_error(mut a -> v, "Empty macro");
     }
     if a -> depth >= 32usize {
-        return vim_error(&a -> v, "Macro nesting too deep");
+        return vim_error(mut a -> v, "Macro nesting too deep");
     }
     var v: *Vim = &a -> v;
     var bytes: [u8; 4096] = uninit;
@@ -44,7 +44,7 @@ fn named(a: *VimSession, k: u8) -> bool {
             return quit_window(a, false, true);
         }
         if k != *"Z" {
-            return vim_error(&a -> v, "Expected ZZ or ZQ");
+            return vim_error(mut a -> v, "Expected ZZ or ZQ");
         }
         if a -> v.text.dirty {
             var r: Range = uninit;
@@ -60,7 +60,7 @@ fn named(a: *VimSession, k: u8) -> bool {
     }
     if op == *"m" {
         if k < 97u8 || k > 122u8 {
-            return vim_error(&a -> v, "Expected a-z");
+            return vim_error(mut a -> v, "Expected a-z");
         }
         a -> v.marks[k as usize - 97usize] = a -> v.text.cursor + 1usize;
         return true;
@@ -72,7 +72,7 @@ fn select_register(a: *VimSession, op: u8, k: u8) -> bool {
     var v: *Vim = &a -> v;
     if op == *"@" && k == *"@" {
         if a -> last_macro == null(*Register) {
-            return vim_error(v, "No previous macro");
+            return vim_error(mut * v, "No previous macro");
         }
         return macro(a, a -> last_macro);
     }
@@ -81,16 +81,16 @@ fn select_register(a: *VimSession, op: u8, k: u8) -> bool {
         return true;
     }
     if op == 18u8 && k == *"\"" {
-        return insert_span(v, v -> yank, v -> length, 1usize);
+        return insert_span(v, v -> storage.yank, v -> length, 1usize);
     }
     if k == *"0" && (op == 18u8 || op == *"\"") {
         if op == 18u8 {
-            return insert_span(v, v -> zero, v -> zero_len, 1usize);
+            return insert_span(v, v -> storage.zero, v -> zero_len, 1usize);
         }
         v -> length = v -> zero_len;
         v -> linewise = v -> zero_lines;
         v -> rectangle = false;
-        vim_copy(v -> yank, v -> zero, v -> length);
+        vim_copy(v -> storage.yank, v -> storage.zero, v -> length);
         return true;
     }
     return letter_register(a, op, k);
@@ -98,7 +98,7 @@ fn select_register(a: *VimSession, op: u8, k: u8) -> bool {
 fn letter_register(a: *VimSession, op: u8, k: u8) -> bool {
     var v: *Vim = &a -> v;
     if !vim_letter(k) {
-        return vim_error(v, "Invalid register");
+        return vim_error(mut * v, "Invalid register");
     }
     var r: *Register = &a -> regs[(k | 32u8) as usize - 97usize];
     if op == *"@" {
@@ -115,22 +115,22 @@ fn letter_register(a: *VimSession, op: u8, k: u8) -> bool {
         a -> recording = r;
         return true;
     }
-    v -> selected = r;
+    v -> storage.selected = r;
     v -> append_reg = k < 97u8;
     return true;
 }
 
 fn take_register(v: *Vim, lo: usize, hi: usize, lines: bool, op: u8) -> bool {
-    var src: *u8 = &v -> text.data[lo];
+    var src: *u8 = &v -> text.bytes.data[lo];
     var n: usize = hi - lo;
-    var r: *Register = v -> selected;
+    var r: *Register = v -> storage.selected;
     if r != null(*Register) {
         var offset: usize = 0usize;
         if v -> append_reg {
             offset = r -> length;
         }
         if n + offset > vim_min(v -> capacity, 4096usize) {
-            return vim_error(v, "Named register full");
+            return vim_error(mut * v, "Named register full");
         }
         vim_copy(&r -> data[offset], src, n);
         r -> lines = lines;
@@ -140,16 +140,17 @@ fn take_register(v: *Vim, lo: usize, hi: usize, lines: bool, op: u8) -> bool {
     } else if op == *"y" {
         v -> zero_len = n;
         v -> zero_lines = lines;
-        vim_copy(v -> zero, src, n);
+        vim_copy(v -> storage.zero, src, n);
     }
-    vim_copy(v -> yank, src, n);
+    vim_copy(v -> storage.yank, src, n);
     v -> length = n;
     v -> linewise = lines;
     v -> rectangle = false;
     return true;
 }
 
-fn process_key(a: *VimSession, key: usize) -> bool {
+fn process_key(session: mut VimSession, key: usize) -> bool {
+    var a: *VimSession = &session;
     var v: *Vim = &a -> v;
     var k: u8 = key as u8;
     if a -> waiting != 0u8 {
@@ -159,24 +160,44 @@ fn process_key(a: *VimSession, key: usize) -> bool {
         a -> waiting = 18u8;
         return true;
     }
-    if (idle(a) || v -> mode == 22u8) && vim_has("\"@mZq\x17", k) {
+    if (idle(read * a) || v -> mode == 22u8) && vim_has("\"@mZq\x17", k) {
         a -> waiting = k;
         return true;
     }
-    var r: *Register = v -> selected;
+    var r: *Register = v -> storage.selected;
     if r != null(*Register) && vim_has("Pp", k) {
         if r -> length > v -> capacity {
-            return vim_error(v, "Register too large");
+            return vim_error(mut * v, "Register too large");
         }
         v -> length = r -> length;
         v -> linewise = r -> lines;
         v -> rectangle = false;
-        vim_copy(v -> yank, &r -> data[0usize], r -> length);
+        vim_copy(v -> storage.yank, &r -> data[0usize], r -> length);
     }
     var ok: bool = dispatch(a, key);
     if !ok || (v -> pending == 0u8 && v -> count == 0usize) {
-        v -> selected = null(*Register);
+        v -> storage.selected = null(*Register);
         v -> discard = false;
     }
     return ok;
+}
+
+fn record_macro(a: mut VimSession, key: usize) -> bool {
+    var r: *Register = a.recording;
+    if r != null(*Register) && a.v.history.hold == 0usize {
+        if r -> length == 4096usize || key >= 256usize {
+            a.recording = null(*Register);
+            return vim_error(mut a.v, "Cannot record key in register");
+        }
+        r -> data[r -> length] = key as u8;
+        r -> length = r -> length + 1usize;
+    }
+    return true;
+}
+fn stop_macro(a: mut VimSession) -> bool {
+    if a.recording == null(*Register) || a.v.history.hold != 0usize {
+        return false;
+    }
+    a.recording = null(*Register);
+    return true;
 }

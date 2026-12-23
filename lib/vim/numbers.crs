@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn adjust_number(v: mut Vim, n: usize, subtract: bool) -> bool {
+    var b: *VimBuffer = &v.text;
+    var start: usize = number_start(read * b, b -> cursor);
+    if b -> bytes.data[start] == 10u8 {
+        return vim_error(mut v, "No number on line");
+    }
+    var hex: bool = is_hex_number(&b -> bytes.data[start]);
+    var base: u64 = 10u64;
+    var p: usize = start;
+    if hex {
+        base = 16u64;
+        p = p + 2usize;
+    }
+    var value: u64 = 0u64;
+    var upper: bool = false;
+    while vim_digit(b -> bytes.data[p]) || (hex && hex_digit(b -> bytes.data[p])) {
+        var c: u8 = b -> bytes.data[p];
+        var digit: u64 = c as u64 - 48u64;
+        if vim_letter(c) {
+            digit = (c | 32u8) as u64 - 87u64;
+            upper = c < 97u8;
+        }
+        if value > (~0u64 - digit) / base {
+            return vim_error(mut v, "Number too large");
+        }
+        value = value * base + digit;
+        p = p + 1usize;
+    }
+    var negative: bool = !hex && start != 0usize && b -> bytes.data[start - 1usize] == *"-";
+    if negative {
+        start = start - 1usize;
+    }
+    if subtract != negative {
+        if n as u64 > value && !hex {
+            negative = !negative;
+            value = n as u64 - value;
+        } else {
+            value = value - n as u64;
+        }
+    } else {
+        value = value + n as u64;
+    }
+    return write_number(&v, start, p, base, value, negative, upper);
+}
+
+fn write_number(
+    v: *Vim,
+    lo: usize,
+    hi: usize,
+    base: u64,
+    value: u64,
+    negative: bool,
+    upper: bool
+) -> bool {
+    var digits: *u8 = "0123456789abcdef";
+    if upper {
+        digits = "0123456789ABCDEF";
+    }
+    var buf: [u8; 24] = uninit;
+    var i: usize = 24usize;
+    while true {
+        i = i - 1usize;
+        buf[i] = digits[(value % base) as usize];
+        value = value / base;
+        if value == 0u64 {
+            break;
+        }
+    }
+    if base == 16u64 {
+        lo = lo + 2usize;
+    } else if negative && buf[i] != 48u8 {
+        i = i - 1usize;
+        buf[i] = *"-";
+    }
+    vim_checkpoint(mut * v);
+    if !vim_replace(mut * v, lo, hi, &buf[i], 24usize - i, 1usize) {
+        return false;
+    }
+    v -> text.cursor = lo + 23usize - i;
+    return true;
+}
+
+fn is_hex_number(s: *u8) -> bool {
+    return *s == 48u8 && (s[1usize] | 32u8) == ascii("x") && hex_digit(s[2usize]);
+}

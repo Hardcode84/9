@@ -10,10 +10,9 @@ record Decoder {
     cr: bool;
     state: u8;
 }
+opaque;
 
 const PASTE_KEY: usize = 514usize;
-const PAGE_UP: usize = 515usize;
-const PAGE_DOWN: usize = 516usize;
 const WAIT_KEY: usize = 512usize;
 const BAD_KEY: usize = 513usize;
 fn decode(d: *Decoder, c: u8) -> usize {

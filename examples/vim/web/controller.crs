@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn browser_download(editor: mut Editor) -> bool {
+    if !editor_flush(mut editor) {
+        return false;
+    }
+    if !editor_idle(read editor) && !editor_send(mut editor, 27usize) {
+        return false;
+    }
+    if !editor_idle(read editor) {
+        return editor_error(mut editor, "Finish the current command first");
+    }
+    return download_file(mut editor);
+}
+
+fn browser_place(v: mut Vim, view: read VimView, row: usize, column: usize) -> unit {
+    var b: mut VimBuffer = mut v.text;
+    var top: usize = vim_start(read b, vim_min(view.top, b.size - 1usize));
+    var line: usize = vim_vertical_at(read b, top, 0usize, true, row);
+    var p: usize = vim_at(read b, line, view.left + column);
+    if v.mode == ascii("i") {
+        b.cursor = p;
+        v.begin = p;
+    } else {
+        b.cursor = vim_normal(read b, p);
+    }
+    v.goal = MISS;
+    vim_clear(mut v);
+}
+
+fn browser_scroll(
+    b: mut VimBuffer,
+    view: mut VimView,
+    rows: usize,
+    down: bool,
+    lines: usize
+) -> unit {
+    var first: usize = vim_start(read b, vim_min(view.top, b.size - 1usize));
+    var top: usize = vim_vertical_at(read b, first, 0usize, down, lines);
+    var last: usize = vim_vertical_at(read b, top, 0usize, true, rows - 1usize);
+    var col: usize = vim_column(read b, b.cursor);
+    if b.cursor < top {
+        b.cursor = vim_normal(read b, vim_at(read b, top, col));
+    }
+    if b.cursor > vim_end(read b, last) {
+        b.cursor = vim_normal(read b, vim_at(read b, last, col));
+    }
+    view.top = top;
+}

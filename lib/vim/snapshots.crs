@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record VimEdit {
+    before: VimBuffer;
+    after: VimBuffer;
+    start: u64;
+    lo: usize;
+}
+opaque;
+
+record VimLog {
+    changes: [VimEdit; 256];
+    bytes: *u8;
+}
+opaque;
+record VimHistory {
+    log: VimLog;
+    first: usize;
+    current: usize;
+    last: usize;
+    saved: usize;
+    lo: usize;
+    suffix: usize;
+    hold: usize;
+}
+
+fn vim_checkpoint(v: mut Vim) -> unit {
+    if v.undo.size != 0usize {
+        return;
+    }
+    var store: *u8 = v.undo.bytes.data;
+    v.undo = v.text;
+    v.undo.bytes.data = store;
+    v.history.lo = MISS;
+}
+
+// The unchanged prefix and suffix have the same lengths in both versions.
+fn vim_capture(v: mut Vim, lo: usize, hi: usize) -> unit {
+    var h: *VimHistory = &v.history;
+    var b: *VimBuffer = &v.text;
+    var old: *VimBuffer = &v.undo;
+    var suffix: usize = b -> size - hi;
+    if h -> lo == MISS {
+        h -> lo = lo;
+        h -> suffix = suffix;
+        vim_copy(old -> bytes.data + lo as isize, b -> bytes.data + lo as isize, hi - lo);
+        return;
+    }
+    if lo < h -> lo {
+        vim_copy(&old -> bytes.data[lo], &b -> bytes.data[lo], h -> lo - lo);
+        h -> lo = lo;
+    }
+    if suffix < h -> suffix {
+        vim_copy(
+            &old -> bytes.data[old -> size - h -> suffix],
+            &b -> bytes.data[b -> size - h -> suffix],
+            h -> suffix - suffix
+        );
+        h -> suffix = suffix;
+    }
+}
+
+fn vim_snapshot(out: *VimBuffer, b: *VimBuffer, h: *VimHistory, store: *u8) -> unit {
+    *out = *b;
+    out -> size = b -> size - h -> lo - h -> suffix;
+    out -> bytes.data = store;
+    vim_copy(store, b -> bytes.data + h -> lo as isize, out -> size);
+}
+
+fn vim_save_edit(v: mut Vim) -> unit {
+    var h: *VimHistory = &v.history;
+    var n: usize = v.undo.size + v.text.size - 2usize * (h -> lo + h -> suffix);
+    var start: u64 = 0u64;
+    var limit: u64 = 2u64 * v.capacity as u64;
+    if h -> current > h -> first {
+        var prev: *VimEdit = &h -> log.changes[(h -> current - 1usize) % 256usize];
+        start = prev.start + prev.before.size as u64 + prev.after.size as u64;
+        if start % limit + n as u64 > limit {
+            start = start + limit - start % limit;
+        }
+    }
+    while h -> first < h -> current && (
+        h -> current - h -> first == 256usize || start + n as u64 > h -> log.changes[
+            h -> first % 256usize
+        ].start + limit
+    ) {
+        h -> first = h -> first + 1usize;
+    }
+    var change: *VimEdit = &h -> log.changes[h -> current % 256usize];
+    change -> start = start;
+    change -> lo = h -> lo;
+    vim_snapshot(
+        &change -> before,
+        &v.undo,
+        h,
+        &h -> log.bytes[(start % limit) as usize]
+    );
+    vim_snapshot(
+        &change -> after,
+        &v.text,
+        h,
+        change -> before.bytes.data + change -> before.size as isize
+    );
+    if h -> saved > h -> current {
+        h -> saved = ~0usize;
+    }
+    h -> current = h -> current + 1usize;
+    h -> last = h -> current;
+}
+
+fn vim_restore(v: *Vim, lo: usize, hi: usize, version: *VimBuffer) -> unit {
+    vim_splice(v, lo, hi, version -> bytes.data, version -> size, 1usize);
+    v -> text.cursor = vim_normal(read v -> text, version -> cursor);
+    v -> text.empty = version -> empty;
+    v -> text.eol = version -> eol;
+}
+
+fn vim_rollback(v: mut Vim) -> unit {
+    var h: *VimHistory = &v.history;
+    if h -> lo != MISS {
+        var before: VimBuffer = v.undo;
+        before.size = before.size - h -> lo - h -> suffix;
+        before.bytes.data = before.bytes.data + h -> lo as isize;
+        vim_restore(&v, h -> lo, v.text.size - h -> suffix, &before);
+        v.text.dirty = before.dirty;
+    }
+    v.undo.size = 0usize;
+}
+
+fn apply_edit(v: mut Vim, index: usize, redo: bool) -> unit {
+    var e: *VimEdit = &v.history.log.changes[index % 256usize];
+    if redo {
+        vim_restore(&v, e -> lo, e -> lo + e -> before.size, &e -> after);
+    } else {
+        vim_restore(&v, e -> lo, e -> lo + e -> after.size, &e -> before);
+    }
+}

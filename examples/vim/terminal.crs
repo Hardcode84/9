@@ -26,6 +26,7 @@ record Screen {
     first: usize;
     lower: bool;
 }
+opaque;
 
 fn emit(t: *Screen, s: *u8) -> unit {
     var n: usize = vim_len(s);
@@ -50,8 +51,8 @@ fn term_number(t: *Screen, n: usize) -> unit {
 
 fn status_text(a: *VimSession) -> *u8 {
     var v: *Vim = &a -> v;
-    if *v -> message != 0u8 {
-        return v -> message;
+    if *v -> storage.message != 0u8 {
+        return v -> storage.message;
     }
     if v -> mode == *"R" {
         return "-- REPLACE --";
@@ -177,7 +178,7 @@ fn input_byte(a: *VimSession, d: *Decoder, c: u8, rows: usize) -> bool {
     }
     if d -> state == 1u8 && c != *"[" && c != *"O" {
         d -> state = 0u8;
-        if !vim_send(a, 27usize) {
+        if !vim_send(mut * a, 27usize) {
             return false;
         }
     }
@@ -189,40 +190,23 @@ fn input_byte(a: *VimSession, d: *Decoder, c: u8, rows: usize) -> bool {
         d -> cr = false;
         return true;
     }
-    if key == PAGE_UP || key == PAGE_DOWN {
-        return vim_page(a, rows, key == PAGE_DOWN, false);
-    }
-    if idle(a) && key < 32usize && vim_has("\x02\x06\x04\x15", key as u8) {
-        return vim_page(
-            a,
-            rows,
-            key == 6usize || key == 4usize,
-            key == 4usize || key == 21usize
-        );
-    }
-    return key == WAIT_KEY || vim_send(a, key);
+    return key == WAIT_KEY || page_key(mut * a, key, rows);
 }
 
 fn key_timeout(a: *VimSession, d: *Decoder) -> usize {
     if d -> state != 0u8 {
         return 100usize;
     }
-    if a -> queue_size != 0usize {
+    if a -> input.queue_size != 0usize {
         return 1000usize;
     }
     return ~0usize;
 }
 
-fn interact(a: *VimSession, signals: i32) -> bool {
-    var paste: *u8 = a -> host -> alloc(a -> host -> user, a -> v.capacity);
-    if paste == null(*u8) {
-        return false;
-    }
-    var ok: bool = read_terminal(a, signals, paste);
-    return a -> host -> free(a -> host -> user, paste, a -> v.capacity) && ok;
-}
-
-fn read_terminal(a: *VimSession, signals: i32, paste: *u8) -> bool {
+fn read_terminal(temp: mut VimScratch, tty: read Terminal) -> bool {
+    var signals: i32 = tty.signals;
+    var a: *VimSession = &temp.session;
+    var paste: *u8 = temp.bytes;
     var t: Screen = uninit;
     t.inactive.top = 0usize;
     t.inactive.left = 0usize;
@@ -260,11 +244,11 @@ fn read_terminal(a: *VimSession, signals: i32, paste: *u8) -> bool {
         }
         if ready == 0isize {
             if d.state == 0u8 {
-                vim_flush(a);
+                vim_flush(mut * a);
             } else if d.state == 1u8 {
-                vim_send(a, 27usize);
+                vim_send(mut * a, 27usize);
             } else {
-                vim_error(&a -> v, "Incomplete key sequence");
+                vim_error(mut a -> v, "Incomplete key sequence");
             }
             d.state = 0u8;
             continue;
@@ -299,39 +283,81 @@ fn read_keys(a: *VimSession, d: *Decoder, t: *Screen) -> bool {
     return true;
 }
 
-fn terminal(a: *VimSession) -> bool {
-    var old: Termios = uninit;
-    if sys(16usize, 0usize, 0x5401usize, &old as usize) != 0isize {
-        return vim_error(&a -> v, "Need a terminal (use ssh -t)");
+resource Terminal {
+    mask: usize;
+    restored: mut bool;
+    old: Termios;
+    signals: i32;
+    raw: bool;
+}
+opaque drop terminal_drop;
+
+fn terminal_drop(tty: mut Terminal) -> unit {
+    if tty.raw {
+        if !write_all(1usize, "\x1b[?2004l\x1b[?25h\x1b[?1049l", 22usize) {
+            tty.restored = false;
+        }
+        if sys(16usize, 0usize, 0x5402usize, &tty.old as usize) != 0isize {
+            tty.restored = false;
+        }
     }
-    // Observe HUP, INT, QUIT, PIPE, TERM and WINCH in the input loop.
-    var mask: usize = 0x08005007usize;
-    if syscall(14usize, 0usize, &mask as usize, 0usize, 8usize, 0usize, 0usize) != 0isize {
-        return vim_error(&a -> v, "Cannot block signals");
+    if tty.signals >= 0i32 && sys(3usize, tty.signals as usize, 0usize, 0usize) != 0isize {
+        tty.restored = false;
     }
-    var signals: isize = sys(282usize, ~0usize, &mask as usize, 8usize);
-    if signals < 0isize {
-        return vim_error(&a -> v, "Cannot open signal descriptor");
+    if syscall(14usize, 2usize, &tty.mask as usize, 0usize, 8usize, 0usize, 0usize) != 0isize {
+        tty.restored = false;
     }
-    var raw: Termios = uninit;
-    vim_copy(&raw as *u8, &old as *u8, sizeof(Termios));
+}
+
+fn terminal_enter(tty: mut Terminal) -> bool {
+    var raw: Termios = tty.old;
     raw.input = 0u32;
     raw.output = 0u32;
     raw.local = 0u32;
     raw.cc[5usize] = 0u8;
     raw.cc[6usize] = 1u8;
-    var ok: bool = sys(16usize, 0usize, 0x5402usize, &raw as usize) == 0isize;
-    if ok {
-        ok = write_all(1usize, "\x1b[?1049h\x1b[?2004h", 16usize) && interact(a, signals as i32);
-        if !write_all(1usize, "\x1b[?2004l\x1b[?25h\x1b[?1049l", 22usize) {
-            ok = false;
-        }
-        if sys(16usize, 0usize, 0x5402usize, &old as usize) != 0isize {
-            ok = false;
-        }
+    tty.raw = sys(16usize, 0usize, 0x5402usize, &raw as usize) == 0isize;
+    return tty.raw && write_all(1usize, "\x1b[?1049h\x1b[?2004h", 16usize);
+}
+
+fn terminal(editor: mut Editor) -> bool {
+    var old: Termios = uninit;
+    if sys(16usize, 0usize, 0x5401usize, &old as usize) != 0isize {
+        return editor_error(mut editor, "Need a terminal (use ssh -t)");
     }
-    if sys(3usize, signals as usize, 0usize, 0usize) != 0isize || !ok {
-        return vim_error(&a -> v, "Terminal closed or I/O failed");
+    // Observe HUP, INT, QUIT, PIPE, TERM and WINCH in the input loop.
+    var mask: usize = 0x08005007usize;
+    var previous: usize = uninit;
+    if syscall(
+        14usize,
+        0usize,
+        &mask as usize,
+        &previous as usize,
+        8usize,
+        0usize,
+        0usize
+    ) != 0isize {
+        return editor_error(mut editor, "Cannot block signals");
+    }
+    var signals: isize = sys(282usize, ~0usize, &mask as usize, 8usize);
+    var restored: bool = true;
+    var tty: Terminal = make Terminal {
+        mask: previous,
+        restored: mut restored,
+        old: old,
+        signals: signals as i32,
+        raw: false
+    };
+    if signals < 0isize {
+        drop tty;
+        if !restored {
+            return editor_error(mut editor, "Cannot restore signal mask");
+        }
+        return editor_error(mut editor, "Cannot open signal descriptor");
+    }
+    var ok: bool = interact(mut * active_session(mut editor), move tty);
+    if !restored || !ok {
+        return editor_error(mut editor, "Terminal closed or I/O failed");
     }
     return true;
 }
@@ -364,16 +390,16 @@ fn position_view(t: *Screen, a: *VimSession) -> unit {
     if (a -> v.number || a -> v.relative) && t -> cols > 4usize {
         t -> gutter = 4usize;
     }
-    vim_view(b, &t -> view, t -> height, t -> cols - t -> gutter);
+    vim_view(read * b, mut t -> view, t -> height, t -> cols - t -> gutter);
     if t -> gutter != 0usize {
-        t -> first = line_number(b, t -> view.top);
+        t -> first = line_number(read * b, t -> view.top);
         var high: usize = t -> first + t -> rows;
         while high >= 1000usize && t -> gutter + 1usize < t -> cols {
             high = high / 10usize;
             t -> gutter = t -> gutter + 1usize;
         }
         if t -> gutter > 4usize {
-            vim_view(b, &t -> view, t -> height, t -> cols - t -> gutter);
+            vim_view(read * b, mut t -> view, t -> height, t -> cols - t -> gutter);
         }
     }
 }
@@ -430,7 +456,7 @@ fn divider(t: *Screen) -> unit {
 }
 
 fn inactive_window(t: *Screen, a: *VimSession, rows: usize) -> unit {
-    vim_view(&a -> other, &t -> inactive, rows, t -> cols);
+    vim_view(read a -> other, mut t -> inactive, rows, t -> cols);
     var p: usize = t -> inactive.top;
     while rows > 0usize {
         emit(t, "\x1b[K");

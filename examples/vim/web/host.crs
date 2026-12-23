@@ -40,9 +40,10 @@ record Browser {
     host: VimHost;
     upper: VimView;
     lower: VimView;
-    session: *VimSession;
+    editor: Editor;
     height: usize;
 }
+opaque;
 
 // Use a fresh module instance per workspace. The browser owns linear memory.
 fn web_create(path: *u8, capacity: usize) -> *Browser {
@@ -50,71 +51,69 @@ fn web_create(path: *u8, capacity: usize) -> *Browser {
     if w == null(*Browser) {
         return null(*Browser);
     }
-    w -> host.alloc = web_alloc;
-    w -> host.free = web_free;
-    w -> host.read = web_read;
-    w -> host.write = web_write;
-    w -> session = vim_create(&w -> host, capacity);
-    if w -> session == null(*VimSession) || !vim_load(w -> session, path, false) {
+    vim_host_init(
+        &w -> host,
+        null(*u8),
+        browser_alloc,
+        browser_free,
+        browser_read,
+        browser_write
+    );
+    var slot: *Editor = &w -> editor;
+    *slot = editor_open(mut w -> host, capacity);
+    if !editor_ready(read w -> editor) || !editor_load(mut w -> editor, path, false) {
+        if !web_destroy(w) {
+            trap;
+        }
         return null(*Browser);
     }
-    w -> session -> v.number = true;
+    w -> editor.session -> v.number = true;
     return w;
 }
 
+fn web_destroy(w: *Browser) -> bool {
+    drop w -> editor;
+    var ok: bool = host_ok(read w -> host);
+    drop w -> host;
+    return web_free(null(*u8), w as *u8, sizeof(Browser)) && ok;
+}
+
 fn web_key(w: *Browser, k: usize) -> bool {
-    var a: *VimSession = w -> session;
-    if k == 263usize || k == 264usize {
-        return vim_page(a, w -> height, k == 264usize, false);
-    }
-    if idle(a) && k < 32usize && vim_has("\x02\x06\x04\x15", k as u8) {
-        return vim_page(
-            a,
-            w -> height,
-            k == 6usize || k == 4usize,
-            k == 4usize || k == 21usize
-        );
-    }
-    return vim_send(a, k);
+    return page_key(mut * w -> editor.session, k, w -> height);
 }
 
 fn web_flush(w: *Browser) -> bool {
-    return vim_flush(w -> session);
+    return editor_flush(mut w -> editor);
 }
 
 fn web_paste(w: *Browser, data: *u8, n: usize) -> bool {
-    return vim_paste(w -> session, data, n);
+    return vim_paste(w -> editor.session, data, n);
 }
 
 fn web_clipboard(w: *Browser) -> bool {
-    var a: *VimSession = w -> session;
+    var a: *VimSession = w -> editor.session;
     if vim_has("vV\x16", a -> v.mode) {
-        if !vim_send(a, 121usize) {
+        if !vim_send(mut * a, 121usize) {
             return false;
         }
-        web_copy(a -> v.yank, a -> v.length);
+        web_copy(a -> v.storage.yank, a -> v.length);
     } else {
         var b: *VimBuffer = &a -> v.text;
         var n: usize = b -> size;
         if !b -> eol || b -> empty {
             n = n - 1usize;
         }
-        web_copy(b -> data, n);
+        web_copy(b -> bytes.data, n);
     }
     return true;
 }
 
 fn web_download(w: *Browser) -> bool {
-    var a: *VimSession = w -> session;
-    if !vim_flush(a) {
-        return false;
-    }
-    if !idle(a) && !vim_send(a, 27usize) {
-        return false;
-    }
-    if !idle(a) {
-        return vim_error(&a -> v, "Finish the current command first");
-    }
+    return browser_download(mut w -> editor);
+}
+
+fn download_file(editor: mut Editor) -> bool {
+    var a: *VimSession = editor.session;
     var r: Range = uninit;
     r.explicit = false;
     if a -> path[0usize] == 0u8 {
@@ -124,13 +123,13 @@ fn web_download(w: *Browser) -> bool {
 }
 
 fn web_place(w: *Browser, lower: bool, row: usize, column: usize) -> bool {
-    var a: *VimSession = w -> session;
+    var a: *VimSession = w -> editor.session;
     var v: *Vim = &a -> v;
-    if !idle(a) && !vim_has("iVv\x16", v -> mode) {
-        return vim_error(v, "Finish the current command first");
+    if !idle(read * a) && !vim_has("iVv\x16", v -> mode) {
+        return vim_error(mut * v, "Finish the current command first");
     }
     if lower != a -> lower {
-        if !idle(a) && !vim_send(a, 27usize) {
+        if !idle(read * a) && !vim_send(mut * a, 27usize) {
             return false;
         }
         if !switch_window(a) {
@@ -141,44 +140,24 @@ fn web_place(w: *Browser, lower: bool, row: usize, column: usize) -> bool {
     if lower {
         view = &w -> lower;
     }
-    var b: *VimBuffer = &v -> text;
-    var line: usize = vim_vertical_at(b, view -> top, 0usize, true, row);
-    var p: usize = vim_at(b, line, view -> left + column);
-    if v -> mode == *"i" {
-        b -> cursor = p;
-        v -> begin = p;
-    } else {
-        b -> cursor = vim_normal(b, p);
-    }
-    v -> goal = MISS;
-    v -> message = "";
+    browser_place(mut * v, read * view, row, column);
     return true;
 }
 
 fn web_scroll(w: *Browser, down: bool, lines: usize) -> unit {
-    var a: *VimSession = w -> session;
+    var a: *VimSession = w -> editor.session;
+    if !idle(read * a) || w -> height == 0usize {
+        return;
+    }
     var view: *VimView = &w -> upper;
     if a -> lower {
         view = &w -> lower;
     }
-    var b: *VimBuffer = &a -> v.text;
-    if !idle(a) {
-        return;
-    }
-    var top: usize = vim_vertical_at(b, view -> top, 0usize, down, lines);
-    var last: usize = vim_vertical_at(b, top, 0usize, true, w -> height - 1usize);
-    var col: usize = vim_column(b, b -> cursor);
-    if b -> cursor < top {
-        b -> cursor = vim_normal(b, vim_at(b, top, col));
-    }
-    if b -> cursor > vim_end(b, last) {
-        b -> cursor = vim_normal(b, vim_at(b, last, col));
-    }
-    view -> top = top;
+    browser_scroll(mut a -> v.text, mut * view, w -> height, down, lines);
 }
 
 fn web_frame(w: *Browser, rows: usize, cols: usize) -> unit {
-    var a: *VimSession = w -> session;
+    var a: *VimSession = w -> editor.session;
     var v: *Vim = &a -> v;
     if rows < 3usize {
         rows = 3usize;
@@ -196,20 +175,20 @@ fn web_frame(w: *Browser, rows: usize, cols: usize) -> unit {
     }
     web_status(
         v -> mode,
-        v -> message,
+        v -> storage.message,
         &v -> command[0usize],
         v -> command_size,
         v -> command_pos,
         a -> format.dos,
         a -> format.encoding,
         a -> quit,
-        a -> queue_size != 0usize,
+        a -> input.queue_size != 0usize,
         a -> recording != null(*Register)
     );
 }
 
 fn draw_window(w: *Browser, view: *VimView, active: bool, rows: usize, cols: usize) -> unit {
-    var a: *VimSession = w -> session;
+    var a: *VimSession = w -> editor.session;
     var b: *VimBuffer = &a -> other;
     var path: *u8 = &a -> other_path[0usize];
     if active {
@@ -217,9 +196,9 @@ fn draw_window(w: *Browser, view: *VimView, active: bool, rows: usize, cols: usi
         b = &a -> v.text;
         path = &a -> path[0usize];
     }
-    vim_view(b, view, rows, cols);
+    vim_view(read * b, mut * view, rows, cols);
     var p: usize = view -> top;
-    var first: usize = line_number(b, p);
+    var first: usize = line_number(read * b, p);
     web_window(
         path,
         active,
@@ -249,4 +228,27 @@ fn draw_window(w: *Browser, view: *VimView, active: bool, rows: usize, cols: usi
         web_row(number, a -> converted, n, lo, hi);
         i = i + 1usize;
     }
+}
+
+fn browser_alloc(user: *u8, n: usize) -> *u8 {
+    return web_alloc(user, n);
+}
+
+fn browser_free(user: *u8, p: *u8, n: usize) -> bool {
+    return web_free(user, p, n);
+}
+
+fn browser_read(user: *u8, path: *u8, dst: *u8, cap: usize) -> isize {
+    return web_read(user, path, dst, cap);
+}
+
+fn browser_write(
+    user: *u8,
+    path: *u8,
+    src: *u8,
+    n: usize,
+    replace: bool,
+    append: bool
+) -> bool {
+    return web_write(user, path, src, n, replace, append);
 }

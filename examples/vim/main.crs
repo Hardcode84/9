@@ -4,83 +4,107 @@ host_source(run, "../../stages/build/load.crs");
 if !application_setup(run, "../..") {
     return 1i32;
 };
-host_source(run, "../../stages/llvm/wasm32-build.crs");
+host_source(run, "../../stages/ownership/api.crs");
+host_source(run, "../../lib/vim/build.crs");
 var stages: *StageSession = stage_open(run, "../..", "../../build/stage-cache");
 extern fn llvm_backend_build(
     context: *CrustContext,
     entry: *CrustDecl,
     options: *BackendOptions
 ) -> i32 = "llvm_backend_build";
-var web: bool = run -> argc == 1i32 && cache_strcmp(run -> argv[0usize], "--web") == 0i32;
+var web: bool = run -> argc > 0i32 && cache_strcmp(run -> argv[0usize], "--web") == 0i32;
 var package_path: *u8 = "stages/llvm/compiler-package.crs";
 if web {
     package_path = "stages/llvm/wasm32-package.crs";
 };
-if stages == null(*StageSession) || !stage_import(stages, package_path) {
+if stages == null(*StageSession) || !stage_import(stages, "stages/ownership/package.crs") || !stage_import(
+    stages,
+    package_path
+) {
     return 1i32;
 };
-var target: *CrustSource = host_input(run, "../../lib/vim/buffer.crs", 1u64);
-if target == null(*CrustSource) {
-    return 1i32;
+var mode: i32 = web as i32;
+if run -> argc == mode + 2i32 && cache_strcmp(run -> argv[mode as usize], "--check") == 0i32 {
+    var check: [*u8; 2] = make [*u8; 2] {
+        "--check",
+        run -> argv[mode as usize + 1usize]
+    };
+    return vim_build(
+        run,
+        "../../lib/vim",
+        web,
+        null(**u8),
+        0usize,
+        &check[0usize],
+        2i32,
+        llvm_backend_build
+    );
 };
 var embedded: bool = run -> argc == 1i32 && cache_strcmp(run -> argv[0usize], "--embedded") == 0i32;
-if !web && !embedded && run -> argc != 0i32 {
-    native_error(run -> context, "expected --web, --embedded or no arguments");
+if !embedded && run -> argc != mode {
+    native_error(run -> context, "expected --embedded or [--web] [--check CLIENT]");
     return 1i32;
 };
-var args: [*u8; 34] = uninit;
-args[4usize] = "-o";
-args[6usize] = host_path(run, "../../lib/vim/utf8.crs");
-args[7usize] = host_path(run, "../../lib/vim/keys.crs");
-args[8usize] = host_path(run, "../../lib/vim/view.crs");
-args[9usize] = host_path(run, "../../lib/vim/commands.crs");
-args[10usize] = host_path(run, "../../lib/vim/script.crs");
-args[11usize] = host_path(run, "../../lib/vim/search.crs");
-args[12usize] = host_path(run, "../../lib/vim/registers.crs");
-args[13usize] = host_path(run, "../../lib/vim/pattern.crs");
-args[14usize] = host_path(run, "../../lib/vim/encoding.crs");
-args[15usize] = host_path(run, "../../lib/vim/session.crs");
-args[16usize] = host_path(run, "../../lib/vim/history.crs");
-args[17usize] = host_path(run, "../../lib/vim/motion.crs");
-args[18usize] = host_path(run, "../../lib/vim/objects.crs");
-args[19usize] = host_path(run, "../../lib/vim/change.crs");
-args[20usize] = host_path(run, "../../lib/vim/insert.crs");
-args[21usize] = host_path(run, "../../lib/vim/repeat.crs");
-args[22usize] = host_path(run, "../../lib/vim/lines.crs");
-args[23usize] = host_path(run, "../../lib/vim/block.crs");
-args[24usize] = host_path(run, "../../lib/vim/prompt.crs");
-args[25usize] = host_path(run, "../../lib/vim/windows.crs");
+var providers: [*u8; 4] = uninit;
 if web {
-    args[0usize] = "--library";
-    args[1usize] = "--emit";
-    args[2usize] = "--export=web_create";
-    args[3usize] = "--export=web_key";
-    args[5usize] = host_path(run, "../../build/crvim.ll");
-    args[26usize] = host_path(run, "web/host.crs");
-    args[27usize] = "--export=web_frame";
-    args[28usize] = "--export=web_place";
-    args[29usize] = "--export=web_scroll";
-    args[30usize] = "--export=web_paste";
-    args[31usize] = "--export=web_download";
-    args[32usize] = "--export=web_flush";
-    args[33usize] = "--export=web_clipboard";
-    return wasm32_build(target, 34i32, &args[0usize], llvm_backend_build);
+    providers[0usize] = "web/host.crs";
+    var args: [*u8; 15] = make [*u8; 15] {
+        "--library",
+        "--emit",
+        "--export=web_create",
+        "--export=web_key",
+        "-o",
+        host_path(run, "../../build/crvim.ll"),
+        "--export=web_frame",
+        "--export=web_place",
+        "--export=web_scroll",
+        "--export=web_paste",
+        "--export=web_download",
+        "--export=web_flush",
+        "--export=web_clipboard",
+        "--export=web_destroy",
+        host_path(run, "web/controller.crs")
+    };
+    return vim_build(
+        run,
+        "../../lib/vim",
+        true,
+        &providers[0usize],
+        1usize,
+        &args[0usize],
+        15i32,
+        llvm_backend_build
+    );
 };
-args[0usize] = "--ldflag=-nostdlib";
-args[1usize] = "--ldflag=-static";
-args[2usize] = "--ldflag=-Wl,-l:Scrt1.o";
-args[3usize] = "--export=__libc_start_main";
-args[26usize] = host_path(run, "start.crs");
-var count: i32 = 31i32;
+var native: [*u8; 8] = make [*u8; 8] {
+    "--ldflag=-nostdlib",
+    "--ldflag=-static",
+    "--ldflag=-Wl,-l:Scrt1.o",
+    "--export=__libc_start_main",
+    "-o",
+    host_path(run, "../../build/crvim"),
+    host_path(run, "app.crs"),
+    "--export=memcpy"
+};
+providers[0usize] = "start.crs";
+var count: usize = 4usize;
 if embedded {
-    args[5usize] = host_path(run, "../../build/crvim-embedded");
-    args[27usize] = host_path(run, "embedded.crs");
-    count = 28i32;
+    providers[1usize] = "document.crs";
+    native[5usize] = host_path(run, "../../build/crvim-embedded");
+    native[6usize] = host_path(run, "embedded.crs");
+    count = 2usize;
 } else {
-    args[5usize] = host_path(run, "../../build/crvim");
-    args[27usize] = host_path(run, "linux.crs");
-    args[28usize] = host_path(run, "input.crs");
-    args[29usize] = host_path(run, "terminal.crs");
-    args[30usize] = host_path(run, "app.crs");
+    providers[1usize] = "linux.crs";
+    providers[2usize] = "input.crs";
+    providers[3usize] = "terminal.crs";
 };
-return c_build(target, 0usize, count, &args[0usize], llvm_backend_build);
+return vim_build(
+    run,
+    "../../lib/vim",
+    false,
+    &providers[0usize],
+    count,
+    &native[0usize],
+    8i32,
+    llvm_backend_build
+);

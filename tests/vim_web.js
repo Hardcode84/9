@@ -24,6 +24,7 @@ function compare([initial, input]) {
   });
   keys(editor, input + ":wq\n");
   assert.ok(frame(editor).quit);
+  editor.dispose();
   return Array.from(saved);
 }
 
@@ -66,6 +67,30 @@ function check() {
     return true;
   });
   assert.ok(raw.download());
+  raw.dispose();
+  readonly.dispose();
+  keys(editor, ":new\n");
+  editor.dispose();
+  assert.throws(() => editor.key(105), /closed/);
+  assert.throws(() => editor.dispose(), /closed/);
+  const guarded = createEditor(module, "file", encode("example"), () => {
+    assert.throws(() => guarded.dispose(), /write callback/);
+    assert.throws(() => guarded.key(105), /write callback/);
+    return true;
+  });
+  assert.ok(guarded.download());
+  guarded.dispose();
+
+  const scrolling = createEditor(module, "long", encode("row\n".repeat(20)), () => true);
+  scrolling.frame(4, 20);
+  scrolling.scroll(10);
+  assert.equal(scrolling.frame(4, 20).active.line, 11);
+  assert.ok(scrolling.place(false, 2, 1));
+  assert.equal(scrolling.frame(4, 20).active.line, 13);
+  keys(scrolling, "ggdG");
+  scrolling.scroll(1);
+  assert.equal(scrolling.frame(4, 20).active.line, 1);
+  scrolling.dispose();
   console.log("WebAssembly editing, rendering, paste, windows and file callbacks passed");
 }
 
@@ -77,6 +102,7 @@ function upstream(script, name) {
   }
   assert.ok(editor.flush());
   assert.ok(frame(editor).quit);
+  editor.dispose();
   writeFileSync("test.out", files.get("test.out"));
 }
 

@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// A document host with one editable field and an in-memory backing store.
+record Document {
+    storage: [usize; 65536];
+    saved: [u8; 256];
+    used: usize;
+    writable: bool;
+    fail_free: bool;
+}
+
+fn reserve(user: *u8, n: usize) -> *u8 {
+    var doc: *Document = user as *Document;
+    if n > sizeof([usize; 65536]) - doc -> used {
+        return null(*u8);
+    }
+    var p: *u8 = user + doc -> used as isize;
+    var i: usize = 0usize;
+    while i < n {
+        p[i] = 0u8;
+        i = i + 1usize;
+    }
+    doc -> used = doc -> used + n;
+    return p;
+}
+
+fn discard(user: *u8, p: *u8, n: usize) -> bool {
+    var doc: *Document = user as *Document;
+    if n > doc -> used || user + (doc -> used - n) as isize != p {
+        return false;
+    }
+    doc -> used = doc -> used - n;
+    if doc -> fail_free {
+        doc -> fail_free = false;
+        return false;
+    }
+    return true;
+}
+
+fn fetch(user: *u8, path: *u8, dst: *u8, cap: usize) -> isize {
+    var doc: *Document = user as *Document;
+    if !same(path, "title") {
+        return -2isize;
+    }
+    var n: usize = vim_len(&doc -> saved[0usize]);
+    if n >= cap {
+        return -1isize;
+    }
+    vim_copy(dst, &doc -> saved[0usize], n);
+    return n as isize;
+}
+
+fn doc_store(user: *u8, path: *u8, src: *u8, n: usize, replace: bool, append: bool) -> bool {
+    var doc: *Document = user as *Document;
+    if !doc -> writable || !replace || append || n >= 256usize || !same(path, "title") {
+        return false;
+    }
+    vim_copy(&doc -> saved[0usize], src, n);
+    doc -> saved[n] = 0u8;
+    return true;
+}
+
+fn main(argc: i32, argv: **u8) -> i32 {
+    var doc: Document = uninit;
+    doc.used = 0usize;
+    doc.writable = false;
+    doc.fail_free = false;
+    vim_copy(&doc.saved[0usize], "Old title", 10usize);
+    var host: VimHost = uninit;
+    document_host(&host, &doc);
+    var ok: bool = edit_document(mut host);
+    if !ok || host.failed || doc.used != 0usize || !same(&doc.saved[0usize], "New title!") {
+        return 1i32;
+    }
+    doc.fail_free = true;
+    if !check_release_error(mut host) || doc.used != 0usize || doc.fail_free {
+        return 2i32;
+    }
+    return 0i32;
+}
+fn writable(editor: mut Editor) -> unit {
+    var doc: *Document = editor.host.user as *Document;
+    doc -> writable = true;
+}
+
+fn title_visible(a: read Editor, view: read VimView) -> bool {
+    var row: [u8; 25] = uninit;
+    var p: usize = view.top;
+    var n: usize = vim_row(
+        &a.session -> v.text,
+        &p,
+        view.left,
+        6usize,
+        &row[0usize]
+    );
+    row[n] = 0u8;
+    return same(&row[0usize], "title!");
+}
+fn document_host(host: *VimHost, doc: *Document) -> unit initializes(host) {
+    vim_host_init(host, doc as *u8, reserve, discard, fetch, doc_store);
+}

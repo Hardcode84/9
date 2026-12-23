@@ -7,27 +7,6 @@ record VimView {
     column: usize;
 }
 
-// Supply positive dimensions. Start with top and left equal to zero.
-fn vim_view(b: *VimBuffer, w: *VimView, rows: usize, cols: usize) -> unit {
-    var line: usize = vim_start(b, b -> cursor);
-    var first: usize = vim_start(b, vim_min(w -> top, line));
-    var row: usize = 0usize;
-    while line > first && row + 1usize < rows {
-        line = vim_start(b, line - 1usize);
-        row = row + 1usize;
-    }
-    w -> top = line;
-    w -> row = row;
-    var x: usize = vim_column(b, b -> cursor);
-    if x < w -> left {
-        w -> left = x;
-    }
-    if x - w -> left >= cols {
-        w -> left = x + 1usize - cols;
-    }
-    w -> column = x - w -> left;
-}
-
 // Write a visible row to out. Allow four bytes per cell. Advance pos to the next row.
 fn vim_row(b: *VimBuffer, pos: *usize, left: usize, cols: usize, out: *u8) -> usize {
     if *pos == b -> size {
@@ -37,10 +16,10 @@ fn vim_row(b: *VimBuffer, pos: *usize, left: usize, cols: usize, out: *u8) -> us
     var p: usize = *pos;
     var x: usize = 0usize;
     var n: usize = 0usize;
-    while b -> data[p] != 10u8 && x < left + cols {
-        var c: u8 = b -> data[p];
+    while b -> bytes.data[p] != 10u8 && x < left + cols {
+        var c: u8 = b -> bytes.data[p];
         var next: usize = p;
-        var cp: usize = vim_decode(b -> data, b -> size, &next);
+        var cp: usize = vim_decode(b -> bytes.data, b -> size, &next);
         if c == 9u8 {
             var end: usize = vim_min(
                 x + (b -> tabstop as usize) - x % (b -> tabstop as usize),
@@ -59,7 +38,7 @@ fn vim_row(b: *VimBuffer, pos: *usize, left: usize, cols: usize, out: *u8) -> us
                     out[n] = *"?";
                     n = n + 1usize;
                 } else {
-                    vim_copy(out + n as isize, &b -> data[p], next - p);
+                    vim_copy(out + n as isize, &b -> bytes.data[p], next - p);
                     n = n + next - p;
                 }
             }
@@ -67,7 +46,7 @@ fn vim_row(b: *VimBuffer, pos: *usize, left: usize, cols: usize, out: *u8) -> us
         }
         p = next;
     }
-    * pos = vim_end(b, p) + 1usize;
+    * pos = vim_end(read * b, p) + 1usize;
     return n;
 }
 
@@ -81,7 +60,7 @@ fn vim_selection(v: *Vim, line: usize, cols: usize, lo: *usize, hi: *usize) -> u
     var b: *VimBuffer = &v -> text;
     var start: usize = vim_min(b -> cursor, v -> anchor);
     var end: usize = b -> cursor + v -> anchor - start;
-    if line > end || vim_end(b, line) < start {
+    if line > end || vim_end(read * b, line) < start {
         return;
     }
     * hi = cols;
@@ -89,19 +68,19 @@ fn vim_selection(v: *Vim, line: usize, cols: usize, lo: *usize, hi: *usize) -> u
         return;
     }
     if v -> mode == 22u8 {
-        var x: usize = vim_column(b, start);
-        var y: usize = vim_column(b, end);
+        var x: usize = vim_column(read * b, start);
+        var y: usize = vim_column(read * b, end);
         *lo = vim_min(x, y);
         *hi = x + y - *lo + 1usize;
         return;
     }
     if line <= start {
-        *lo = vim_column(b, start);
+        *lo = vim_column(read * b, start);
     }
-    if vim_end(b, line) >= end {
-        *hi = vim_column(b, end) + 1usize;
-        if b -> data[end] == 9u8 {
-            *hi = vim_column(b, end) + (b -> tabstop as usize) - vim_column(b, end) % (
+    if vim_end(read * b, line) >= end {
+        *hi = vim_column(read * b, end) + 1usize;
+        if b -> bytes.data[end] == 9u8 {
+            *hi = vim_column(read * b, end) + (b -> tabstop as usize) - vim_column(read * b, end) % (
                 b -> tabstop as usize
             );
         }

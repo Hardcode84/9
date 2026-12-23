@@ -128,6 +128,21 @@ def terminal(work, interrupt):
         os.close(master)
 
 
+def terminal_output_failure():
+    master, slave = pty.openpty()
+    try:
+        old = termios.tcgetattr(slave)
+        with open("/dev/full", "wb") as full:
+            proc = subprocess.run(
+                [EDITOR], stdin=slave, stdout=full, stderr=subprocess.PIPE, timeout=5
+            )
+        assert proc.returncode == 1 and b"Terminal closed" in proc.stderr
+        assert termios.tcgetattr(slave) == old
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
 def terminal_commands(work):
     path = work / "paste"
     path.write_bytes(b"one\ntwo\nthree\nfour\n")
@@ -317,6 +332,7 @@ def main():
             terminal_commands(work)
             terminal(work, False)
             terminal(work, True)
+            terminal_output_failure()
             print("Embedded host, batch edits, PTY and terminal restoration passed")
 
 

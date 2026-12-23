@@ -8,7 +8,7 @@ export const modes = {
   22: "Visual block", 58: "Command", 47: "Search", 63: "Search"
 };
 
-// A workspace owns a module instance. Discard it to release all document memory.
+// A workspace owns a module instance. Call dispose() when the workspace closes.
 export function createEditor(module, filename, content, write, files = new Map()) {
   const name = encoder.encode(filename);
   if (!name.length || name.length >= 4096 || name.includes(0)) throw Error("Invalid file name");
@@ -42,7 +42,8 @@ export function createEditor(module, filename, content, write, files = new Map()
     blocks.set(ptr, {size, free: false});
     return ptr;
   }
-  const api = new WebAssembly.Instance(module, {env: {
+  let writing = false;
+  let api = new WebAssembly.Instance(module, {env: {
     web_alloc: allocate,
     web_free(_, ptr, n) {
       const block = blocks.get(ptr);
@@ -64,7 +65,12 @@ export function createEditor(module, filename, content, write, files = new Map()
       const data = new Uint8Array((prev?.length ?? 0) + n);
       if (prev) data.set(prev);
       data.set(bytes().subarray(ptr, ptr + n), data.length - n);
-      if (!write(key, data)) return false;
+      writing = true;
+      try {
+        if (!write(key, data)) return false;
+      } finally {
+        writing = false;
+      }
       files.set(key, data);
       return true;
     },
@@ -87,26 +93,40 @@ export function createEditor(module, filename, content, write, files = new Map()
   bytes().set(name, staging);
   const host = api.web_create(staging, capacity);
   if (!host) throw Error("Cannot open this document.");
+  function live() {
+    if (!api) throw Error("The editor is closed.");
+    if (writing) throw Error("Cannot access the editor from a write callback.");
+    return api;
+  }
   return {
-    key: code => api.web_key(host, code),
-    flush: () => api.web_flush(host),
+    dispose() {
+      const ok = live().web_destroy(host);
+      api = null;
+      blocks.delete(staging);
+      if (!ok || Array.from(blocks.values()).some(block => !block.free)) {
+        throw Error("Cannot release editor storage.");
+      }
+    },
+    key: code => live().web_key(host, code),
+    flush: () => live().web_flush(host),
     frame(rows, cols) {
       windows = [];
-      api.web_frame(host, rows, cols);
+      live().web_frame(host, rows, cols);
       return {...status, windows, active: windows.find(w => w.active)};
     },
-    place: (lower, row, column) => api.web_place(host, lower, row, column),
-    scroll: lines => api.web_scroll(host, lines > 0, Math.abs(lines)),
-    download: () => api.web_download(host),
+    place: (lower, row, column) => live().web_place(host, lower, row, column),
+    scroll: lines => live().web_scroll(host, lines > 0, Math.abs(lines)),
+    download: () => live().web_download(host),
     clipboard() {
-      if (!api.web_clipboard(host)) throw Error("Cannot copy this selection.");
+      if (!live().web_clipboard(host)) throw Error("Cannot copy this selection.");
       return copied;
     },
     paste(value) {
       const data = encoder.encode(value.replace(/\r\n?/g, "\n"));
       if (data.length >= capacity) throw Error("Paste exceeds the 1 MiB buffer.");
+      live();
       bytes().set(data, staging);
-      return api.web_paste(host, staging, data.length);
+      return live().web_paste(host, staging, data.length);
     }
   };
 }

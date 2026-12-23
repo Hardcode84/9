@@ -1,22 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn delimiter(c: u8) -> u8 {
-    var i: usize = 0usize;
-    while i < 8usize {
-        if "()[]{}<>"[i] == c {
-            return "()[]{}<>"[i ^ 1usize];
-        }
-        i = i + 1usize;
-    }
-    return 0u8;
-}
-
-fn pair_end(b: *VimBuffer, p: usize, open: u8, close: u8, forward: bool) -> usize {
+fn pair_end(b: read VimBuffer, p: usize, open: u8, close: u8, forward: bool) -> usize {
     var level: usize = 1usize;
     while level > 0usize {
         if forward {
             p = p + 1usize;
-            if p == b -> size {
+            if p == b.size {
                 return MISS;
             }
         } else {
@@ -25,70 +14,70 @@ fn pair_end(b: *VimBuffer, p: usize, open: u8, close: u8, forward: bool) -> usiz
             }
             p = p - 1usize;
         }
-        if b -> data[p] == open {
+        if vim_byte(read b, p) == open {
             level = level + 1usize;
         }
-        if b -> data[p] == close {
+        if vim_byte(read b, p) == close {
             level = level - 1usize;
         }
     }
     return p;
 }
 
-fn vim_matching(b: *VimBuffer, p: usize) -> usize {
-    while b -> data[p] != 10u8 && !vim_has("()[]{}", b -> data[p]) {
+fn vim_matching(b: read VimBuffer, p: usize) -> usize {
+    while vim_byte(read b, p) != 10u8 && !vim_has("()[]{}", vim_byte(read b, p)) {
         p = p + 1usize;
     }
-    var c: u8 = b -> data[p];
+    var c: u8 = vim_byte(read b, p);
     if c == 10u8 {
         return MISS;
     }
-    return pair_end(b, p, c, delimiter(c), vim_has("([{", c));
+    return pair_end(read b, p, c, delimiter(c), vim_has("([{", c));
 }
 
-fn pair_object(b: *VimBuffer, k: u8, n: usize, r: *Range) -> bool {
+fn pair_object(b: read VimBuffer, k: u8, n: usize, r: mut Range) -> bool {
     var open: u8 = k;
     if vim_has(")]}>", k) {
         open = delimiter(k);
     }
     var close: u8 = delimiter(open);
-    var p: usize = b -> cursor;
-    if b -> data[p] != open {
-        p = pair_end(b, p, close, open, false);
+    var p: usize = b.cursor;
+    if vim_byte(read b, p) != open {
+        p = pair_end(read b, p, close, open, false);
     }
     if p == MISS {
-        p = b -> cursor;
-        while b -> data[p] != 10u8 && b -> data[p] != open {
+        p = b.cursor;
+        while vim_byte(read b, p) != 10u8 && vim_byte(read b, p) != open {
             p = p + 1usize;
         }
-        if b -> data[p] != open {
+        if vim_byte(read b, p) != open {
             return false;
         }
     }
     while n > 1usize && p != MISS {
-        p = pair_end(b, p, close, open, false);
+        p = pair_end(read b, p, close, open, false);
         n = n - 1usize;
     }
     if p == MISS {
         return false;
     }
-    r -> lo = p;
-    r -> hi = pair_end(b, p, open, close, true);
-    return r -> hi != MISS;
+    r.lo = p;
+    r.hi = pair_end(read b, p, open, close, true);
+    return r.hi != MISS;
 }
 
-fn quote_object(b: *VimBuffer, k: u8, r: *Range) -> bool {
-    var p: usize = vim_start(b, b -> cursor);
+fn quote_object(b: read VimBuffer, k: u8, r: mut Range) -> bool {
+    var p: usize = vim_start(read b, b.cursor);
     var begin: usize = MISS;
-    while b -> data[p] != 10u8 {
-        if b -> data[p] == 92u8 && b -> data[p + 1usize] != 10u8 {
+    while vim_byte(read b, p) != 10u8 {
+        if vim_byte(read b, p) == 92u8 && vim_byte(read b, p + 1usize) != 10u8 {
             p = p + 1usize;
-        } else if b -> data[p] == k {
+        } else if vim_byte(read b, p) == k {
             if begin == MISS {
                 begin = p;
-            } else if p >= b -> cursor {
-                r -> lo = begin;
-                r -> hi = p;
+            } else if p >= b.cursor {
+                r.lo = begin;
+                r.hi = p;
                 return true;
             } else {
                 begin = MISS;
@@ -99,123 +88,126 @@ fn quote_object(b: *VimBuffer, k: u8, r: *Range) -> bool {
     return false;
 }
 
-fn around_space(b: *VimBuffer, r: *Range) -> unit {
-    var p: usize = r -> hi;
-    while vim_space(b -> data[p]) {
+fn around_space(b: read VimBuffer, r: mut Range) -> unit {
+    var p: usize = r.hi;
+    while vim_space(vim_byte(read b, p)) {
         p = p + 1usize;
     }
-    if p == r -> hi {
-        while r -> lo != 0usize && vim_space(b -> data[r -> lo - 1usize]) {
-            r -> lo = r -> lo - 1usize;
+    if p == r.hi {
+        while r.lo != 0usize && vim_space(vim_byte(read b, r.lo - 1usize)) {
+            r.lo = r.lo - 1usize;
         }
     }
-    r -> hi = p;
+    r.hi = p;
 }
 
-fn word_object(b: *VimBuffer, r: *Range, n: usize, big: bool, around: bool) -> bool {
-    if b -> data[b -> cursor] == 10u8 {
+fn word_object(b: read VimBuffer, r: mut Range, n: usize, big: bool, around: bool) -> bool {
+    if vim_byte(read b, b.cursor) == 10u8 {
         return false;
     }
-    r -> lo = word_start(b, b -> cursor, big);
-    var p: usize = r -> lo;
-    var spaces: bool = vim_space(b -> data[p]);
+    r.lo = word_start(read b, b.cursor, big);
+    var p: usize = r.lo;
+    var spaces: bool = vim_space(vim_byte(read b, p));
     while n != 0usize {
         if around {
-            while vim_space(b -> data[p]) {
+            while vim_space(vim_byte(read b, p)) {
                 p = p + 1usize;
             }
         }
-        if b -> data[p] == 10u8 {
+        if vim_byte(read b, p) == 10u8 {
             break;
         }
-        p = word_end(b, p, big);
+        p = word_end(read b, p, big);
         n = n - 1usize;
     }
-    r -> hi = p;
+    r.hi = p;
     if around && !spaces {
-        around_space(b, r);
+        around_space(read b, mut r);
     }
-    return r -> lo != r -> hi;
+    return r.lo != r.hi;
 }
 
-fn paragraph_object(b: *VimBuffer, r: *Range, n: usize, around: bool) -> unit {
-    var p: usize = vim_start(b, b -> cursor);
-    var empty: bool = b -> data[p] == 10u8;
-    while p != 0usize && (vim_start(b, p - 1usize) == p - 1usize) == empty {
-        p = vim_start(b, p - 1usize);
+fn paragraph_object(b: read VimBuffer, r: mut Range, n: usize, around: bool) -> unit {
+    var p: usize = vim_start(read b, b.cursor);
+    var empty: bool = vim_byte(read b, p) == 10u8;
+    while p != 0usize && (vim_start(read b, p - 1usize) == p - 1usize) == empty {
+        p = vim_start(read b, p - 1usize);
     }
-    r -> lo = p;
-    while n != 0usize && p < b -> size {
-        var blank: bool = b -> data[p] == 10u8;
-        while p < b -> size && (b -> data[p] == 10u8) == blank {
-            p = vim_end(b, p) + 1usize;
+    r.lo = p;
+    while n != 0usize && p < b.size {
+        var blank: bool = vim_byte(read b, p) == 10u8;
+        while p < b.size && (vim_byte(read b, p) == 10u8) == blank {
+            p = vim_end(read b, p) + 1usize;
         }
         if around {
-            while p < b -> size && (b -> data[p] == 10u8) != blank {
-                p = vim_end(b, p) + 1usize;
+            while p < b.size && (vim_byte(read b, p) == 10u8) != blank {
+                p = vim_end(read b, p) + 1usize;
             }
         }
         n = n - 1usize;
     }
-    r -> hi = p;
+    r.hi = p;
 }
 
-fn delimit_object(b: *VimBuffer, r: *Range, k: u8, n: usize, around: bool) -> bool {
+fn delimit_object(b: read VimBuffer, r: mut Range, k: u8, n: usize, around: bool) -> bool {
     var quote: bool = k == 34u8 || k == 39u8 || k == 96u8;
     if quote {
-        if !quote_object(b, k, r) {
+        if !quote_object(read b, k, mut r) {
             return false;
         }
     } else {
-        if k == *"b" {
-            k = *"(";
+        if k == ascii("b") {
+            k = ascii("(");
         }
-        if k == *"B" {
-            k = *"{";
+        if k == ascii("B") {
+            k = ascii("{");
         }
-        if delimiter(k) == 0u8 || !pair_object(b, k, n, r) {
+        if delimiter(k) == 0u8 || !pair_object(read b, k, n, mut r) {
             return false;
         }
     }
     if around {
-        r -> hi = r -> hi + 1usize;
+        r.hi = r.hi + 1usize;
         if quote {
-            around_space(b, r);
+            around_space(read b, mut r);
         }
     } else {
-        r -> lo = r -> lo + 1usize;
+        r.lo = r.lo + 1usize;
     }
     return true;
 }
 
-fn vim_object(v: *Vim, op: u8, k: u8, n: usize, around: bool) -> bool {
-    var b: *VimBuffer = &v -> text;
-    var r: Range = uninit;
-    var lines: bool = k == *"p";
+fn vim_object(v: mut Vim, op: u8, k: u8, n: usize, around: bool) -> bool {
+    var r: Range = make Range {
+        lo: 0usize,
+        hi: 0usize,
+        explicit: false
+    };
+    var lines: bool = k == ascii("p");
     var ok: bool = true;
     if lines {
-        paragraph_object(b, &r, n, around);
-    } else if k == *"w" || k == *"W" {
-        ok = word_object(b, &r, n, k == *"W", around);
+        paragraph_object(read v.text, mut r, n, around);
+    } else if k == ascii("w") || k == ascii("W") {
+        ok = word_object(read v.text, mut r, n, k == ascii("W"), around);
     } else {
-        ok = delimit_object(b, &r, k, n, around);
+        ok = delimit_object(read v.text, mut r, k, n, around);
     }
     if !ok {
-        return vim_error(v, "No matching text object");
+        return vim_error(mut v, "No matching text object");
     }
     if op != 0u8 {
-        if op == *"y" {
-            b -> cursor = r.lo;
+        if op == ascii("y") {
+            v.text.cursor = r.lo;
         }
-        return vim_apply(v, r.lo, r.hi, lines, op);
+        return vim_apply(mut v, r.lo, r.hi, lines, op);
     }
     if r.lo == r.hi {
-        return vim_error(v, "Empty selection");
+        return vim_error(mut v, "Empty selection");
     }
-    v -> anchor = r.lo;
-    b -> cursor = vim_prev(b, r.hi);
+    v.anchor = r.lo;
+    v.text.cursor = vim_prev(read v.text, r.hi);
     if lines {
-        v -> mode = *"V";
+        v.mode = ascii("V");
     }
     return true;
 }

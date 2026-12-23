@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn vim_build(
+    root: *CrustRun,
+    base: *u8,
+    web: bool,
+    hosts: **u8,
+    count: usize,
+    args: **u8,
+    argc: i32,
+    emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
+) -> i32 {
+    var paths: [*u8; 16] = make [*u8; 16] {
+        "buffer.crs",
+        "utf8.crs",
+        "view.crs",
+        "commands.crs",
+        "script.crs",
+        "search.crs",
+        "registers.crs",
+        "pattern.crs",
+        "encoding.crs",
+        "session.crs",
+        "snapshots.crs",
+        "lines.crs",
+        "block.crs",
+        "windows.crs",
+        "editor.crs",
+        "numbers.crs"
+    };
+    var size: usize = 16usize + count;
+    var trusted: *CrustSource = crust_try_alloc(
+        root -> context,
+        size * sizeof(CrustSource),
+        alignof(CrustSource)
+    ) as *CrustSource;
+    if trusted == null(*CrustSource) {
+        return 1i32;
+    }
+    var i: usize = 0usize;
+    while i < size {
+        var path: *u8 = uninit;
+        if i < 16usize {
+            path = stage_path(root, base, paths[i]);
+        } else {
+            path = hosts[i - 16usize];
+        }
+        if path == null(*u8) {
+            return 1i32;
+        }
+        var input: *CrustSource = host_input(root, path, 100u64 + i as u64);
+        if input == null(*CrustSource) {
+            return 1i32;
+        }
+        trusted[i] = *input;
+        i = i + 1usize;
+    }
+    var checks: [*u8; 10] = make [*u8; 10] {
+        "navigation.crs",
+        "motion.crs",
+        "objects.crs",
+        "keys.crs",
+        "change.crs",
+        "insert.crs",
+        "prompt.crs",
+        "history.crs",
+        "input.crs",
+        "repeat.crs"
+    };
+    var all: **u8 = crust_try_alloc(
+        root -> context,
+        (argc as usize + 10usize) * sizeof(*u8),
+        alignof(*u8)
+    ) as **u8;
+    if all == null(**u8) {
+        return 1i32;
+    }
+    i = 0usize;
+    while i < 10usize {
+        all[i] = stage_path(root, base, checks[i]);
+        if all[i] == null(*u8) {
+            return 1i32;
+        }
+        i = i + 1usize;
+    }
+    i = 0usize;
+    while i < argc as usize {
+        all[10usize + i] = args[i];
+        i = i + 1usize;
+    }
+    var ctx: CrustContext = uninit;
+    if web {
+        c_context_init_wasm32(&ctx, null(*CrustAllocator));
+    } else {
+        crust_context_init(&ctx, null(*CrustAllocator));
+    }
+    var request: CrustBuild = make CrustBuild {
+        context: &ctx,
+        source: null(*CrustSource),
+        target_begin: 0usize,
+        argc: argc + 10i32,
+        argv: all
+    };
+    var result: i32 = ownership_program(&request, trusted, size, emit);
+    if ctx.error_count != 0usize {
+        crust_run_diagnostic(&ctx);
+    }
+    crust_context_destroy(&ctx);
+    return result;
+}

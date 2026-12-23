@@ -2,10 +2,6 @@
 
 const VIM_INVALID: usize = 1114112usize;
 
-fn vim_scalar(cp: usize) -> bool {
-    return cp < VIM_INVALID && (cp < 55296usize || cp >= 57344usize);
-}
-
 // Return VIM_INVALID for an incomplete or invalid sequence. Consume one byte on error.
 fn vim_decode(s: *u8, n: usize, i: *usize) -> usize {
     var p: usize = *i;

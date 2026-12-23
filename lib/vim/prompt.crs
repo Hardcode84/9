@@ -11,150 +11,162 @@ record PromptHistory {
     index: usize;
 }
 
-fn save_prompt(v: *Vim, e: *PromptEntry) -> unit {
-    e -> kind = v -> mode;
-    vim_copy(&e -> text[0usize], &v -> command[0usize], v -> command_size);
-    e -> text[v -> command_size] = 0u8;
+fn save_prompt(v: mut Vim, draft: bool) -> unit {
+    var i: usize = 0usize;
+    var index: usize = v.prompts.latest % 32usize;
+    if draft {
+        v.prompts.draft.kind = v.mode;
+        while i <= v.command_size {
+            v.prompts.draft.text[i] = v.command[i];
+            i = i + 1usize;
+        }
+    } else {
+        v.prompts.entries[index].kind = v.mode;
+        while i <= v.command_size {
+            v.prompts.entries[index].text[i] = v.command[i];
+            i = i + 1usize;
+        }
+    }
 }
 
-fn recall_prompt(v: *Vim, older: bool) -> bool {
-    var h: *PromptHistory = &v -> prompts;
-    if h -> index == h -> latest {
-        save_prompt(v, &h -> draft);
+fn recall_prompt(v: mut Vim, older: bool) -> bool {
+    var latest: usize = v.prompts.latest;
+    var index: usize = v.prompts.index;
+    if index == latest {
+        v.command[v.command_size] = 0u8;
+        save_prompt(mut v, true);
     }
-    var index: usize = h -> index;
-    var e: *PromptEntry = &h -> draft;
     while true {
         if older {
-            if index == 0usize || h -> latest - index == 32usize {
+            if index == 0usize || latest - index == 32usize {
                 return true;
             }
             index = index - 1usize;
         } else {
-            if index == h -> latest {
+            if index == latest {
                 return true;
             }
             index = index + 1usize;
-            if index == h -> latest {
+            if index == latest {
                 break;
             }
         }
-        e = &h -> entries[index % 32usize];
-        if (e -> kind == *":") == (v -> mode == *":") {
+        if (v.prompts.entries[index % 32usize].kind == 58u8) == (v.mode == 58u8) {
             break;
         }
     }
-    h -> index = index;
-    v -> command_size = vim_len(&e -> text[0usize]);
-    v -> command_pos = v -> command_size;
-    vim_copy(&v -> command[0usize], &e -> text[0usize], v -> command_size);
+    v.prompts.index = index;
+    var pos: usize = 0usize;
+    while true {
+        var c: u8 = 0u8;
+        if index == latest {
+            c = v.prompts.draft.text[pos];
+        } else {
+            c = v.prompts.entries[index % 32usize].text[pos];
+        }
+        if c == 0u8 {
+            break;
+        }
+        v.command[pos] = c;
+        pos = pos + 1usize;
+    }
+    v.command_size = pos;
+    v.command_pos = pos;
     return true;
 }
 
-fn prompt_insert(v: *Vim, s: *u8, n: usize) -> bool {
-    if n > 1023usize - v -> command_size {
-        return vim_error(v, "Command too long");
-    }
-    var i: usize = v -> command_size;
-    while i > v -> command_pos {
-        i = i - 1usize;
-        v -> command[i + n] = v -> command[i];
-    }
-    vim_copy(&v -> command[v -> command_pos], s, n);
-    v -> command_size = v -> command_size + n;
-    v -> command_pos = v -> command_pos + n;
-    return true;
-}
-
-fn prompt_prev(v: *Vim, i: usize) -> usize {
+fn prompt_prev(v: read Vim, i: usize) -> usize {
     if i == 0usize {
         return i;
     }
     i = i - 1usize;
-    while i != 0usize && (v -> command[i] & 192u8) == 128u8 {
+    while i != 0usize && (v.command[i] & 192u8) == 128u8 {
         i = i - 1usize;
     }
     return i;
 }
 
-fn prompt_edit(v: *Vim, key: usize) -> bool {
-    var pos: usize = v -> command_pos;
+fn prompt_edit(v: mut Vim, key: usize) -> bool {
+    var pos: usize = v.command_pos;
     var hi: usize = pos;
     if key == VIM_RIGHT || key == VIM_DELETE {
-        if hi < v -> command_size {
-            vim_decode(&v -> command[0usize], v -> command_size, &hi);
+        if hi < v.command_size {
+            hi = prompt_next(read v, hi);
         }
         if key == VIM_RIGHT {
-            v -> command_pos = hi;
+            v.command_pos = hi;
             return true;
         }
     } else if key == VIM_LEFT {
-        v -> command_pos = prompt_prev(v, pos);
+        v.command_pos = prompt_prev(read v, pos);
         return true;
     } else if key == VIM_HOME || key == 2usize {
-        v -> command_pos = 0usize;
+        v.command_pos = 0usize;
         return true;
     } else if key == VIM_END || key == 5usize {
-        v -> command_pos = v -> command_size;
+        v.command_pos = v.command_size;
         return true;
     } else if key == 21usize {
         pos = 0usize;
     } else if key == 23usize {
-        pos = prompt_word(v, pos);
-    } else if v -> command_size == 0usize {
-        v -> mode = 0u8;
+        pos = prompt_word(read v, pos);
+    } else if v.command_size == 0usize {
+        v.mode = 0u8;
     } else {
-        pos = prompt_prev(v, pos);
+        pos = prompt_prev(read v, pos);
     }
-    vim_copy(&v -> command[pos], &v -> command[hi], v -> command_size - hi);
-    v -> command_size = v -> command_size - (hi - pos);
-    v -> command_pos = pos;
+    var i: usize = hi;
+    while i < v.command_size {
+        v.command[pos + i - hi] = v.command[i];
+        i = i + 1usize;
+    }
+    v.command_size = v.command_size - (hi - pos);
+    v.command_pos = pos;
     return true;
 }
 
-fn prompt_word(v: *Vim, pos: usize) -> usize {
-    while pos > 0usize && vim_space(v -> command[pos - 1usize]) {
+fn prompt_word(v: read Vim, pos: usize) -> usize {
+    while pos > 0usize && vim_space(v.command[pos - 1usize]) {
         pos = pos - 1usize;
     }
     if pos == 0usize {
         return pos;
     }
-    var group: usize = vim_class(v -> command[pos - 1usize]);
-    while pos > 0usize && vim_class(v -> command[pos - 1usize]) == group {
+    var group: usize = vim_class(v.command[pos - 1usize]);
+    while pos > 0usize && vim_class(v.command[pos - 1usize]) == group {
         pos = pos - 1usize;
     }
     return pos;
 }
 
-fn vim_prompt(v: *Vim, key: usize) -> bool {
+fn vim_prompt(v: mut Vim, key: usize) -> bool {
     var k: u8 = key as u8;
-    if !v -> quoted {
+    if !v.quoted {
         if key == 27usize || key == 3usize {
-            v -> mode = 0u8;
+            v.mode = 0u8;
             return true;
         }
         if k == 22u8 {
-            v -> quoted = true;
+            v.quoted = true;
             return true;
         }
         if k == 13u8 || k == 10u8 {
-            v -> command[v -> command_size] = 0u8;
-            var h: *PromptHistory = &v -> prompts;
-            if v -> command_size != 0usize {
-                save_prompt(v, &h -> entries[h -> latest % 32usize]);
-                h -> latest = h -> latest + 1usize;
+            v.command[v.command_size] = 0u8;
+            if v.command_size != 0usize {
+                save_prompt(mut v, false);
+                v.prompts.latest = v.prompts.latest + 1usize;
             }
-            v -> pending = v -> mode;
-            v -> mode = 0u8;
+            v.pending = v.mode;
+            v.mode = 0u8;
             return true;
         }
         if key == VIM_UP || key == VIM_DOWN {
-            return recall_prompt(v, key == VIM_UP);
+            return recall_prompt(mut v, key == VIM_UP);
         }
         if key >= VIM_LEFT || vim_has("\x08\x7f\x15\x17\x02\x05", k) {
-            return prompt_edit(v, key);
+            return prompt_edit(mut v, key);
         }
     }
-    v -> quoted = false;
-    return prompt_insert(v, &k, 1usize);
+    v.quoted = false;
+    return prompt_byte(mut v, k);
 }

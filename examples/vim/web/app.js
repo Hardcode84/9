@@ -94,7 +94,9 @@ function unsaved() {
 
 function load(name, data) {
   if (unsaved() && !confirm("Discard unsaved changes in this workspace?")) return;
-  editor = createEditor(wasm, name, data, download);
+  const next = createEditor(wasm, name, data, download);
+  editor?.dispose();
+  editor = next;
   error = "";
   draw();
   focusEditor();
@@ -205,6 +207,11 @@ function draw() {
   for (const id of actions) $(id).disabled = !!state.quit;
   status();
   clearTimeout(timer);
+  if (state.quit) {
+    editor.dispose();
+    editor = undefined;
+    return;
+  }
   if (state.queued) timer = setTimeout(() => run(() => editor.flush()), 1000);
 }
 

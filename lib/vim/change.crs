@@ -1,212 +1,125 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn vim_case(v: *Vim, lo: usize, hi: usize, k: u8) -> unit {
-    var b: *VimBuffer = &v -> text;
-    vim_checkpoint(v);
-    vim_capture(v, lo, hi);
+fn vim_case(v: mut Vim, lo: usize, hi: usize, k: u8) -> unit {
+    vim_checkpoint(mut v);
+    vim_capture(mut v, lo, hi);
     var i: usize = lo;
     while i < hi {
-        var c: u8 = b -> data[i];
+        var c: u8 = vim_byte(read v.text, i);
         if vim_letter(c) {
-            if k == *"u" {
-                b -> data[i] = c | 32u8;
-            } else if k == *"U" {
-                b -> data[i] = c & 223u8;
+            if k == ascii("u") {
+                vim_set_byte(mut v.text, i, c | 32u8);
+            } else if k == ascii("U") {
+                vim_set_byte(mut v.text, i, c & 223u8);
             } else {
-                b -> data[i] = c ^ 32u8;
+                vim_set_byte(mut v.text, i, c ^ 32u8);
             }
         }
         i = i + 1usize;
     }
-    b -> dirty = true;
-    b -> cursor = lo;
+    v.text.dirty = true;
+    v.text.cursor = lo;
 }
 
-fn set_indent(v: *Vim, line: usize, cols: usize) -> bool {
-    var b: *VimBuffer = &v -> text;
-    var end: usize = first_text(b, line);
+fn set_indent(v: mut Vim, line: usize, cols: usize) -> bool {
+    var end: usize = first_text(read v.text, line);
     var tabs: usize = 0usize;
-    if !v -> expandtab {
-        tabs = cols / (b -> tabstop as usize);
+    if !v.expandtab {
+        tabs = cols / (v.text.tabstop as usize);
     }
-    var spaces: usize = cols - tabs * (b -> tabstop as usize);
-    if tabs + spaces > v -> capacity - b -> size + (end - line) {
-        return vim_error(v, "Buffer full");
+    var spaces: usize = cols - tabs * (v.text.tabstop as usize);
+    if tabs + spaces > v.capacity - v.text.size + (end - line) {
+        return vim_error(mut v, "Buffer full");
     }
-    if !vim_replace(v, line, end, "\t", 1usize, tabs) {
+    if !replace_fill(mut v, line, end, 9u8, tabs) {
         return false;
     }
-    return vim_replace(v, line + tabs, line + tabs, " ", 1usize, spaces);
+    return replace_fill(mut v, line + tabs, line + tabs, 32u8, spaces);
 }
 
-fn vim_shift(v: *Vim, lo: usize, hi: usize, right: bool, n: usize) -> bool {
-    var b: *VimBuffer = &v -> text;
-    var line: usize = vim_start(b, hi - 1usize);
-    var delta: usize = v -> shiftwidth * n;
-    vim_checkpoint(v);
+fn vim_shift(v: mut Vim, lo: usize, hi: usize, right: bool, n: usize) -> bool {
+    var line: usize = vim_start(read v.text, hi - 1usize);
+    var delta: usize = v.shiftwidth * n;
+    vim_checkpoint(mut v);
     while true {
-        if b -> data[line] != 10u8 {
-            var cols: usize = vim_column(b, first_text(b, line));
+        if vim_byte(read v.text, line) != 10u8 {
+            var cols: usize = vim_column(read v.text, first_text(read v.text, line));
             if right {
                 cols = cols + delta;
             } else {
                 cols = cols - vim_min(cols, delta);
             }
-            if !set_indent(v, line, cols) {
-                vim_rollback(v);
+            if !set_indent(mut v, line, cols) {
+                vim_rollback(mut v);
                 return false;
             }
         }
         if line == lo {
             break;
         }
-        line = vim_start(b, line - 1usize);
+        line = vim_start(read v.text, line - 1usize);
     }
-    b -> cursor = vim_normal(b, first_text(b, lo));
+    v.text.cursor = vim_normal(read v.text, first_text(read v.text, lo));
     return true;
 }
 
-fn vim_apply(v: *Vim, lo: usize, hi: usize, lines: bool, op: u8) -> bool {
-    var b: *VimBuffer = &v -> text;
+fn vim_apply(v: mut Vim, lo: usize, hi: usize, lines: bool, op: u8) -> bool {
     if vim_has("uU~", op) {
-        vim_case(v, lo, hi, op);
+        vim_case(mut v, lo, hi, op);
         return true;
     }
     if vim_has("<>", op) {
         if !lines {
-            lo = vim_start(b, lo);
-            hi = vim_end(b, vim_min(hi, b -> size - 1usize)) + 1usize;
+            lo = vim_start(read v.text, lo);
+            hi = vim_end(read v.text, vim_min(hi, v.text.size - 1usize)) + 1usize;
         }
-        return vim_shift(v, lo, hi, op == *">", 1usize);
+        return vim_shift(mut v, lo, hi, op == ascii(">"), 1usize);
     }
-    return vim_cut(v, lo, hi, lines, op);
+    return vim_cut(mut v, lo, hi, lines, op);
 }
 
-fn vim_extra_change(v: *Vim, k: u8, n: usize) -> bool {
-    var b: *VimBuffer = &v -> text;
+fn vim_extra_change(v: mut Vim, k: u8, n: usize) -> bool {
     if k == 1u8 || k == 24u8 {
-        return adjust_number(v, n, k == 24u8);
+        return adjust_number(mut v, n, k == 24u8);
     }
-    if k == *"X" || k == 8u8 {
-        return vim_move(v, *"h", *"d", n, true);
+    if k == ascii("X") || k == 8u8 {
+        return vim_move(mut v, ascii("h"), ascii("d"), n, true);
     }
-    if k == *"s" {
-        return vim_move(v, *"l", *"c", n, true);
+    if k == ascii("s") {
+        return vim_move(mut v, ascii("l"), ascii("c"), n, true);
     }
-    if k == *"S" {
-        return vim_move(v, *"c", *"c", n, true);
+    if k == ascii("S") {
+        return vim_move(mut v, ascii("c"), ascii("c"), n, true);
     }
-    if k == *"~" {
-        var end: usize = vim_motion(b, b -> cursor, *"l", n);
-        vim_case(v, b -> cursor, end, k);
-        b -> cursor = vim_normal(b, end);
+    if k == ascii("~") {
+        var end: usize = vim_motion(read v.text, v.text.cursor, ascii("l"), n);
+        var start: usize = v.text.cursor;
+        vim_case(mut v, start, end, k);
+        v.text.cursor = vim_normal(read v.text, end);
         return true;
     }
-    return vim_error(v, "Unknown key");
+    return vim_error(mut v, "Unknown key");
 }
 
-fn number_start(b: *VimBuffer, p: usize) -> usize {
+fn number_start(b: read VimBuffer, p: usize) -> usize {
     var q: usize = p;
-    while q > 0usize && hex_digit(b -> data[q - 1usize]) {
+    while q > 0usize && hex_digit(vim_byte(read b, q - 1usize)) {
         q = q - 1usize;
     }
-    if q >= 2usize && (b -> data[q - 1usize] | 32u8) == *"x" && b -> data[q - 2usize] == 48u8 {
+    if q >= 2usize && (vim_byte(read b, q - 1usize) | 32u8) == ascii("x") && vim_byte(
+        read b,
+        q - 2usize
+    ) == 48u8 {
         return q - 2usize;
     }
-    if vim_digit(b -> data[p]) {
-        while p > 0usize && vim_digit(b -> data[p - 1usize]) {
+    if vim_digit(vim_byte(read b, p)) {
+        while p > 0usize && vim_digit(vim_byte(read b, p - 1usize)) {
             p = p - 1usize;
         }
     } else {
-        while b -> data[p] != 10u8 && !vim_digit(b -> data[p]) {
+        while vim_byte(read b, p) != 10u8 && !vim_digit(vim_byte(read b, p)) {
             p = p + 1usize;
         }
     }
     return p;
-}
-
-fn adjust_number(v: *Vim, n: usize, subtract: bool) -> bool {
-    var b: *VimBuffer = &v -> text;
-    var start: usize = number_start(b, b -> cursor);
-    if b -> data[start] == 10u8 {
-        return vim_error(v, "No number on line");
-    }
-    var hex: bool = is_hex_number(&b -> data[start]);
-    var base: u64 = 10u64;
-    var p: usize = start;
-    if hex {
-        base = 16u64;
-        p = p + 2usize;
-    }
-    var value: u64 = 0u64;
-    var upper: bool = false;
-    while vim_digit(b -> data[p]) || (hex && hex_digit(b -> data[p])) {
-        var c: u8 = b -> data[p];
-        var digit: u64 = c as u64 - 48u64;
-        if vim_letter(c) {
-            digit = (c | 32u8) as u64 - 87u64;
-            upper = c < 97u8;
-        }
-        if value > (~0u64 - digit) / base {
-            return vim_error(v, "Number too large");
-        }
-        value = value * base + digit;
-        p = p + 1usize;
-    }
-    var negative: bool = !hex && start != 0usize && b -> data[start - 1usize] == *"-";
-    if negative {
-        start = start - 1usize;
-    }
-    if subtract != negative {
-        if n as u64 > value && !hex {
-            negative = !negative;
-            value = n as u64 - value;
-        } else {
-            value = value - n as u64;
-        }
-    } else {
-        value = value + n as u64;
-    }
-    return write_number(v, start, p, base, value, negative, upper);
-}
-
-fn write_number(
-    v: *Vim,
-    lo: usize,
-    hi: usize,
-    base: u64,
-    value: u64,
-    negative: bool,
-    upper: bool
-) -> bool {
-    var digits: *u8 = "0123456789abcdef";
-    if upper {
-        digits = "0123456789ABCDEF";
-    }
-    var buf: [u8; 24] = uninit;
-    var i: usize = 24usize;
-    while true {
-        i = i - 1usize;
-        buf[i] = digits[(value % base) as usize];
-        value = value / base;
-        if value == 0u64 {
-            break;
-        }
-    }
-    if base == 16u64 {
-        lo = lo + 2usize;
-    } else if negative && buf[i] != 48u8 {
-        i = i - 1usize;
-        buf[i] = *"-";
-    }
-    vim_checkpoint(v);
-    if !vim_replace(v, lo, hi, &buf[i], 24usize - i, 1usize) {
-        return false;
-    }
-    v -> text.cursor = lo + 23usize - i;
-    return true;
-}
-
-fn is_hex_number(s: *u8) -> bool {
-    return *s == 48u8 && (s[1usize] | 32u8) == *"x" && hex_digit(s[2usize]);
 }

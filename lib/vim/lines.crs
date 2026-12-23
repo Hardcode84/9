@@ -18,11 +18,14 @@ fn line_command(a: *VimSession, r: *Range, name: *u8, s: *u8, force: bool) -> bo
         return normal_range(a, r, s, force);
     }
     if same(name, "y") || same(name, "yank") {
-        return vim_cut(v, r -> lo, r -> hi, true, *"y");
+        return vim_cut(mut * v, r -> lo, r -> hi, true, *"y");
     }
     if same(name, "j") || same(name, "join") {
         b -> cursor = r -> lo;
-        return vim_join(v, line_number(b, r -> hi) - line_number(b, r -> lo));
+        return vim_join(
+            mut * v,
+            line_number(read * b, r -> hi) - line_number(read * b, r -> lo)
+        );
     }
     return window_command(a, name, s, force);
 }
@@ -56,9 +59,9 @@ fn special_lines(a: *VimSession, r: *Range, name: *u8, s: *u8, next: **u8) -> bo
     command_end(s, next);
     if vim_has("<>", k) {
         if *s != 0u8 {
-            return vim_error(&a -> v, "Unexpected shift argument");
+            return vim_error(mut a -> v, "Unexpected shift argument");
         }
-        return vim_shift(&a -> v, r -> lo, r -> hi, k == *">", 1usize);
+        return vim_shift(mut a -> v, r -> lo, r -> hi, k == *">", 1usize);
     }
     if k == *"&" {
         return repeat_substitution(a);
@@ -66,7 +69,7 @@ fn special_lines(a: *VimSession, r: *Range, name: *u8, s: *u8, next: **u8) -> bo
     return transfer_lines(a, r, s, k == *"m");
 }
 
-fn transfer_lines(a: *VimSession, r: *Range, s: *u8, move: bool) -> bool {
+fn transfer_lines(a: *VimSession, r: *Range, s: *u8, relocate: bool) -> bool {
     var v: *Vim = &a -> v;
     var b: *VimBuffer = &v -> text;
     var pos: usize = 0usize;
@@ -76,31 +79,31 @@ fn transfer_lines(a: *VimSession, r: *Range, s: *u8, move: bool) -> bool {
             return false;
         }
         if s == before || *s != 0u8 {
-            return vim_error(v, "Expected destination address");
+            return vim_error(mut * v, "Expected destination address");
         }
-        pos = vim_end(b, pos) + 1usize;
+        pos = vim_end(read * b, pos) + 1usize;
     }
     var n: usize = r -> hi - r -> lo;
-    if move && pos > r -> lo && pos < r -> hi {
-        return vim_error(v, "Destination inside range");
+    if relocate && pos > r -> lo && pos < r -> hi {
+        return vim_error(mut * v, "Destination inside range");
     }
-    vim_copy(a -> scratch, &b -> data[r -> lo], n);
-    vim_checkpoint(v);
-    if move {
+    vim_copy(a -> scratch, &b -> bytes.data[r -> lo], n);
+    vim_checkpoint(mut * v);
+    if relocate {
         if pos == r -> lo || pos == r -> hi {
             return true;
         }
-        if !vim_replace(v, r -> lo, r -> hi, "", 0usize, 0usize) {
+        if !vim_replace(mut * v, r -> lo, r -> hi, "", 0usize, 0usize) {
             return false;
         }
         if pos >= r -> hi {
             pos = pos - n;
         }
     }
-    if !vim_replace(v, pos, pos, a -> scratch, n, 1usize) {
+    if !vim_replace(mut * v, pos, pos, a -> scratch, n, 1usize) {
         return false;
     }
-    b -> cursor = vim_start(b, pos + n - 1usize);
+    b -> cursor = vim_start(read * b, pos + n - 1usize);
     return true;
 }
 
@@ -108,22 +111,22 @@ fn normal_range(a: *VimSession, r: *Range, s: *u8, raw: bool) -> bool {
     var v: *Vim = &a -> v;
     var b: *VimBuffer = &v -> text;
     if *s == 0u8 || a -> depth >= 32usize {
-        return vim_error(v, "Missing keys or excessive nesting");
+        return vim_error(mut * v, "Missing keys or excessive nesting");
     }
     var n: usize = 1usize;
     if r -> explicit {
-        n = line_number(b, r -> hi) - line_number(b, r -> lo);
+        n = line_number(read * b, r -> hi) - line_number(read * b, r -> lo);
         b -> cursor = r -> lo;
     }
     a -> depth = a -> depth + 1usize;
     v -> history.hold = v -> history.hold + 1usize;
     var ok: bool = true;
     while n != 0usize && ok && !a -> quit {
-        var line: usize = vim_start(b, b -> cursor);
+        var line: usize = vim_start(read * b, b -> cursor);
         ok = normal_line(a, s, raw);
         n = n - 1usize;
         if n > 0usize && line < b -> size {
-            var next: usize = vim_end(b, line) + 1usize;
+            var next: usize = vim_end(read * b, line) + 1usize;
             if next >= b -> size {
                 break;
             }
@@ -140,19 +143,19 @@ fn normal_range(a: *VimSession, r: *Range, s: *u8, raw: bool) -> bool {
 fn normal_line(a: *VimSession, s: *u8, raw: bool) -> bool {
     while *s != 0u8 && !a -> quit {
         if raw {
-            if !unmapped(a, *s as usize) {
+            if !unmapped(mut * a, *s as usize) {
                 return false;
             }
-        } else if !vim_send(a, *s as usize) {
+        } else if !vim_send(mut * a, *s as usize) {
             return false;
         }
         s = s + 1isize;
     }
-    if !vim_flush(a) {
+    if !vim_flush(mut * a) {
         return false;
     }
-    if !idle(a) {
-        return unmapped(a, 27usize);
+    if !idle(read * a) {
+        return unmapped(mut * a, 27usize);
     }
     return true;
 }
@@ -160,12 +163,12 @@ fn normal_line(a: *VimSession, s: *u8, raw: bool) -> bool {
 fn filter_lines(a: *VimSession, r: *Range, s: *u8, invert: bool) -> bool {
     var sep: u8 = *s;
     if sep == 0u8 {
-        return vim_error(&a -> v, "Missing pattern");
+        return vim_error(mut a -> v, "Missing pattern");
     }
     s = s + 1isize;
     var pat: *u8 = piece(&s, sep);
     if !same(s, "d") && !same(s, "delete") {
-        return vim_error(&a -> v, "Expected global delete");
+        return vim_error(mut a -> v, "Expected global delete");
     }
     var rx: Pattern = uninit;
     if !compile_pattern(a, &rx, pat) {
@@ -175,29 +178,29 @@ fn filter_lines(a: *VimSession, r: *Range, s: *u8, invert: bool) -> bool {
     rx.begin = r -> lo;
     var n: usize = 0usize;
     while rx.begin < r -> hi {
-        rx.end = vim_end(b, rx.begin);
+        rx.end = vim_end(read * b, rx.begin);
         var p: usize = rx.begin;
         while p <= rx.end && rx_match(&rx, 0usize, rx.used, p) == MISS {
             if rx.budget == 0usize {
-                return vim_error(&a -> v, "Pattern too complex");
+                return vim_error(mut a -> v, "Pattern too complex");
             }
             p = p + 1usize;
         }
         if (p <= rx.end) == invert {
             var size: usize = rx.end + 1usize - rx.begin;
-            vim_copy(&a -> scratch[n], &b -> data[rx.begin], size);
+            vim_copy(&a -> scratch[n], &b -> bytes.data[rx.begin], size);
             n = n + size;
         }
         rx.begin = rx.end + 1usize;
     }
     if n == r -> hi - r -> lo {
-        return vim_error(&a -> v, "No matching lines");
+        return vim_error(mut a -> v, "No matching lines");
     }
-    vim_checkpoint(&a -> v);
-    if !vim_replace(&a -> v, r -> lo, r -> hi, a -> scratch, n, 1usize) {
+    vim_checkpoint(mut a -> v);
+    if !vim_replace(mut a -> v, r -> lo, r -> hi, a -> scratch, n, 1usize) {
         return false;
     }
-    b -> cursor = vim_normal(b, r -> lo);
+    b -> cursor = vim_normal(read * b, r -> lo);
     return true;
 }
 
@@ -271,15 +274,15 @@ fn sort_range(a: *VimSession, r: *Range, s: *u8, reverse: bool) -> bool {
     var b: *VimBuffer = &a -> v.text;
     var fold: bool = same(s, "i");
     if *s != 0u8 && !fold {
-        return vim_error(&a -> v, "Unsupported sort flag");
+        return vim_error(mut a -> v, "Unsupported sort flag");
     }
     var len: usize = r -> hi - r -> lo;
-    var lines: usize = line_number(b, r -> hi) - line_number(b, r -> lo);
+    var lines: usize = line_number(read * b, r -> hi) - line_number(read * b, r -> lo);
     if lines < 2usize {
         return true;
     }
     var width: usize = 1usize;
-    var src: *u8 = &b -> data[r -> lo];
+    var src: *u8 = &b -> bytes.data[r -> lo];
     var dst: *u8 = a -> scratch;
     while width < lines {
         merge_lines(src, dst, len, width, fold, reverse);
@@ -291,7 +294,7 @@ fn sort_range(a: *VimSession, r: *Range, s: *u8, reverse: bool) -> bool {
             dst = a -> scratch;
         }
     }
-    vim_checkpoint(&a -> v);
+    vim_checkpoint(mut a -> v);
     b -> cursor = r -> lo;
-    return vim_replace(&a -> v, r -> lo, r -> hi, src, len, 1usize);
+    return vim_replace(mut a -> v, r -> lo, r -> hi, src, len, 1usize);
 }

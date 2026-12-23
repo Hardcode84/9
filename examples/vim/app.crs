@@ -1,44 +1,52 @@
 // SPDX-License-Identifier: Apache-2.0
 
 const CAP: usize = 16777216usize;
-fn run_editor(a: *VimSession, argc: i32, argv: **u8) -> bool {
-    var batch: bool = argc > 1i32 && same(argv[1usize], "-s");
+fn run_editor(editor: mut Editor, args: read Arguments) -> bool {
+    var batch: bool = batch_input(read args);
     var i: i32 = 1i32;
     if batch {
         i = 3i32;
     }
+    var argc: i32 = argument_count(read args);
     if argc < i || argc > i + 1i32 {
-        return vim_error(&a -> v, "usage: crvim [-s keys] [file]");
+        return editor_error(mut editor, "usage: crvim [-s keys] [file]");
     }
-    if argc > i && !vim_load(a, argv[i as usize], true) {
+    if argc > i && !load_argument(mut editor, read args, i) {
         return false;
     }
     if batch {
-        return source(a, argv[2usize], true) && vim_flush(a);
+        return run_script(mut editor, read args) && editor_flush(mut editor);
     }
-    return terminal(a);
+    return terminal(mut editor);
 }
 
-fn main(argc: i32, argv: **u8) -> i32 {
-    var host: VimHost = uninit;
-    host.user = null(*u8);
-    host.alloc = allocate;
-    host.free = release;
-    host.read = file_read;
-    host.write = file_write;
-    var a: *VimSession = vim_create(&host, CAP);
-    if a == null(*VimSession) {
+fn application(host: mut VimHost, args: read Arguments) -> i32 {
+    var editor: Editor = editor_open(mut host, CAP);
+    if !editor_ready(read editor) {
         return 1i32;
     }
-    var ok: bool = run_editor(a, argc, argv);
-    if !ok {
-        var msg: *u8 = a -> v.message;
-        if !write_all(2usize, msg, vim_len(msg)) || !write_all(2usize, "\n", 1usize) {
-            ok = false;
+    if !run_editor(mut editor, read args) {
+        if !report_error(read editor) {
+            return 2i32;
         }
+        return 1i32;
     }
-    if !vim_destroy(a) || !ok {
+    drop editor;
+    if !host_ok(read host) {
         return 1i32;
     }
     return 0i32;
+}
+
+fn interact(a: mut VimSession, tty: Terminal) -> bool {
+    if !terminal_enter(mut tty) {
+        return false;
+    }
+    var paste: VimScratch = scratch_open(mut a);
+    if !scratch_ready(read paste) {
+        return false;
+    }
+    var ok: bool = read_terminal(mut paste, read tty);
+    drop paste;
+    return session_ok(read a) && ok;
 }

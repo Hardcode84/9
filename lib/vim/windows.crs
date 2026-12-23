@@ -4,6 +4,7 @@ record WindowStorage {
     history: VimHistory;
     marks: [usize; 28];
 }
+opaque;
 
 fn window_bytes(cap: usize) -> usize {
     return sizeof(WindowStorage) + 3usize * cap;
@@ -21,12 +22,12 @@ fn swap_bytes(x: *u8, y: *u8, n: usize) -> unit {
 fn switch_window(a: *VimSession) -> bool {
     var v: *Vim = &a -> v;
     if !a -> split {
-        return vim_error(v, "Only one window");
+        return vim_error(mut * v, "Only one window");
     }
     if v -> history.hold != 0usize {
-        return vim_error(v, "Cannot switch during compound change");
+        return vim_error(mut * v, "Cannot switch during compound change");
     }
-    vim_finish(v);
+    vim_finish(mut * v);
     var text: VimBuffer = v -> text;
     v -> text = a -> other;
     a -> other = text;
@@ -37,7 +38,7 @@ fn switch_window(a: *VimSession) -> bool {
     swap_bytes(&v -> history as *u8, &a -> extra -> history as *u8, sizeof(VimHistory));
     swap_bytes(&v -> marks as *u8, &a -> extra -> marks as *u8, sizeof([usize; 28]));
     v -> goal = MISS;
-    v -> message = "";
+    v -> storage.message = "";
     a -> lower = !a -> lower;
     return true;
 }
@@ -54,22 +55,22 @@ fn close_window(a: *VimSession) -> bool {
 fn new_window(a: *VimSession, path: *u8) -> bool {
     var v: *Vim = &a -> v;
     if a -> split {
-        return vim_error(v, "Only two windows available");
+        return vim_error(mut * v, "Only two windows available");
     }
     if v -> history.hold != 0usize {
-        return vim_error(v, "Cannot open during compound change");
+        return vim_error(mut * v, "Cannot open during compound change");
     }
     if *path != 0u8 && same(path, &a -> path[0usize]) {
-        return vim_error(v, "Document already open");
+        return vim_error(mut * v, "Document already open");
     }
     if a -> extra == null(*WindowStorage) {
         var mem: *u8 = a -> host -> alloc(a -> host -> user, window_bytes(v -> capacity));
         if mem == null(*u8) {
-            return vim_error(v, "Cannot allocate window");
+            return vim_error(mut * v, "Cannot allocate window");
         }
         a -> extra = mem as *WindowStorage;
-        a -> other.data = mem + sizeof(WindowStorage) as isize;
-        a -> extra -> history.bytes = &a -> other.data[v -> capacity];
+        a -> other.bytes.data = mem + sizeof(WindowStorage) as isize;
+        a -> extra -> history.log.bytes = &a -> other.bytes.data[v -> capacity];
     }
     a -> other_format = make FileFormat {
         encoding: RAW,
@@ -85,11 +86,11 @@ fn new_window(a: *VimSession, path: *u8) -> bool {
     }
     vim_loaded(v, 0usize);
     if *path != 0u8 && !vim_load(a, path, true) {
-        var msg: *u8 = v -> message;
+        var msg: *u8 = v -> storage.message;
         if !close_window(a) {
             return false;
         }
-        return vim_error(v, msg);
+        return vim_error(mut * v, msg);
     }
     return true;
 }
@@ -110,7 +111,7 @@ fn window_key(a: *VimSession, k: u8) -> bool {
         }
         return switch_window(a);
     }
-    return vim_error(&a -> v, "Unknown window command");
+    return vim_error(mut a -> v, "Unknown window command");
 }
 
 fn window_command(a: *VimSession, name: *u8, s: *u8, force: bool) -> bool {
@@ -119,18 +120,18 @@ fn window_command(a: *VimSession, name: *u8, s: *u8, force: bool) -> bool {
     }
     if same(name, "sp") || same(name, "split") {
         if *s == 0u8 {
-            return vim_error(&a -> v, "Split requires another document");
+            return vim_error(mut a -> v, "Split requires another document");
         }
         return new_window(a, s);
     }
     if same(name, "close") || same(name, "clo") {
         if !a -> split {
-            return vim_error(&a -> v, "Cannot close last window");
+            return vim_error(mut a -> v, "Cannot close last window");
         }
         return quit_window(a, false, force);
     }
     if same(name, "wincmd") && *s != 0u8 && s[1usize] == 0u8 {
         return window_key(a, *s);
     }
-    return vim_error(&a -> v, "Unknown command");
+    return vim_error(mut a -> v, "Unknown command");
 }

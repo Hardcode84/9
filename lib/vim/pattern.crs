@@ -25,10 +25,7 @@ record Pattern {
     previous: *u8;
     fold: bool;
 }
-
-fn hex_digit(c: u8) -> bool {
-    return vim_digit(c) || ((c | 32u8) >= 97u8 && (c | 32u8) <= 102u8);
-}
+opaque;
 
 fn rx_class(c: u8, k: u8) -> bool {
     var lower: u8 = k | 32u8;
@@ -291,7 +288,7 @@ fn compile_pattern(a: *VimSession, r: *Pattern, s: *u8) -> bool {
     r -> used = 0usize;
     r -> line = 0usize;
     r -> budget = 100000000usize;
-    r -> text = a -> v.text.data;
+    r -> text = a -> v.text.bytes.data;
     r -> previous = &a -> replacement[0usize];
     if prefix(s, "\\%#=") && vim_has("012", s[4usize]) {
         s = s + 5isize;
@@ -300,12 +297,12 @@ fn compile_pattern(a: *VimSession, r: *Pattern, s: *u8) -> bool {
         s = s + 2isize;
         r -> line = decimal(&s);
         if *s != *"l" {
-            return vim_error(&a -> v, "Invalid line assertion");
+            return vim_error(mut a -> v, "Invalid line assertion");
         }
         s = s + 1isize;
     }
     if !rx_parse(r, &s) || *s != 0u8 {
-        return vim_error(&a -> v, "Invalid or unsupported pattern");
+        return vim_error(mut a -> v, "Invalid or unsupported pattern");
     }
     return true;
 }

@@ -1,26 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn idle(a: *VimSession) -> bool {
-    var v: *Vim = &a -> v;
-    return v -> mode == 0u8 && v -> pending == 0u8 && v -> argument == 0u8 && a -> waiting == 0u8;
-}
-
-fn repeat_change(a: *VimSession) -> bool {
-    var i: usize = 0usize;
-    var n: usize = a -> repeat_len;
+fn repeat_change(a: mut VimSession) -> bool {
+    var counted: bool = session_count(read a) != 0usize;
+    var input: mut KeyInput = key_input(mut a);
+    var n: usize = input.repeat_len;
     if n == 0usize {
-        return vim_error(&a -> v, "No previous change");
+        return session_error(mut a, "No previous change");
     }
     if n > 4096usize {
-        return vim_error(&a -> v, "Change too long to repeat");
+        return session_error(mut a, "Change too long to repeat");
     }
-    if a -> v.count != 0usize {
-        while i < n && vim_digit(a -> repeat[i] as u8) {
+    var i: usize = 0usize;
+    if counted {
+        while i < n && vim_digit(input.repeat[i] as u8) {
             i = i + 1usize;
         }
     }
     while i < n {
-        if !process_key(a, a -> repeat[i] as usize) {
+        var current: mut KeyInput = key_input(mut a);
+        var k: usize = current.repeat[i] as usize;
+        if !process_key(mut a, k) {
             return false;
         }
         i = i + 1usize;
@@ -28,67 +27,53 @@ fn repeat_change(a: *VimSession) -> bool {
     return true;
 }
 
-fn log_key(a: *VimSession, key: usize) -> bool {
-    var r: *Register = a -> recording;
-    if r != null(*Register) && a -> v.history.hold == 0usize {
-        if r -> length == 4096usize || key >= 256usize {
-            a -> recording = null(*Register);
-            return vim_error(&a -> v, "Cannot record key in register");
-        }
-        r -> data[r -> length] = key as u8;
-        r -> length = r -> length + 1usize;
+fn log_key(a: mut VimSession, key: usize) -> bool {
+    if !record_macro(mut a, key) {
+        return false;
     }
-    if idle(a) && a -> v.count == 0usize && a -> v.selected == null(*Register) && !a -> v.discard {
-        a -> event_len = 0usize;
+    var start: bool = start_recording(read a);
+    var input: mut KeyInput = key_input(mut a);
+    if start {
+        input.event_len = 0usize;
     }
-    if a -> event_len < 4096usize {
-        a -> events[a -> event_len] = key as u16;
+    if input.event_len < 4096usize {
+        input.events[input.event_len] = key as u16;
     }
-    a -> event_len = a -> event_len + 1usize;
+    input.event_len = input.event_len + 1usize;
     return true;
 }
 
-fn remember_change(a: *VimSession) -> unit {
-    var v: *Vim = &a -> v;
-    if v -> history.hold != 0usize || v -> undo.size == 0usize || v -> history.lo == MISS {
+fn remember_change(a: mut VimSession) -> unit {
+    if !changed(read a) {
         return;
     }
-    if a -> events[0usize] == 58u16 {
+    var input: mut KeyInput = key_input(mut a);
+    if input.events[0usize] == 58u16 {
         return;
     }
-    a -> repeat_len = a -> event_len;
+    input.repeat_len = input.event_len;
     var i: usize = 0usize;
-    while i < vim_min(a -> event_len, 4096usize) {
-        a -> repeat[i] = a -> events[i];
+    while i < vim_min(input.event_len, 4096usize) {
+        input.repeat[i] = input.events[i];
         i = i + 1usize;
     }
 }
-
-fn unmapped(a: *VimSession, key: usize) -> bool {
-    var v: *Vim = &a -> v;
-    if idle(a) && key == 113usize && a -> recording != null(*Register) && v -> history.hold == 0usize {
-        a -> recording = null(*Register);
+fn unmapped(a: mut VimSession, key: usize) -> bool {
+    if idle(read a) && key == 113usize && stop_macro(mut a) {
         return true;
     }
-    if !log_key(a, key) {
+    if !log_key(mut a, key) {
         return false;
     }
     var ok: bool = true;
-    if idle(a) && key == 46usize {
-        ok = repeat_change(a);
+    if idle(read a) && key == 46usize {
+        ok = repeat_change(mut a);
     } else {
-        ok = process_key(a, key);
-        if ok && v -> mode == 0u8 {
-            remember_change(a);
+        ok = process_key(mut a, key);
+        if ok && session_mode(read a) == 0u8 {
+            remember_change(mut a);
         }
     }
-    if v -> mode == 0u8 {
-        vim_finish(v);
-    }
-    if !ok {
-        v -> discard = false;
-        v -> selected = null(*Register);
-        v -> count = 0usize;
-    }
+    complete_key(mut a, ok);
     return ok;
 }

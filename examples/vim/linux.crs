@@ -193,3 +193,43 @@ fn allocate(user: *u8, n: usize) -> *u8 {
 fn release(user: *u8, p: *u8, n: usize) -> bool {
     return sys(11usize, p as usize, n, 0usize) == 0isize;
 }
+
+record Arguments {
+    argv: **u8;
+    argc: i32;
+}
+opaque;
+fn main(argc: i32, argv: **u8) -> i32 {
+    var host: VimHost = uninit;
+    linux_host(&host);
+    var args: Arguments = make Arguments {
+        argv: argv,
+        argc: argc
+    };
+    return application(mut host, read args);
+}
+fn argument_count(args: read Arguments) -> i32 {
+    return args.argc;
+}
+fn batch_input(args: read Arguments) -> bool {
+    return args.argc > 1i32 && same(args.argv[1usize], "-s");
+}
+fn load_argument(editor: mut Editor, args: read Arguments, i: i32) -> bool {
+    if i < 1i32 || i >= args.argc {
+        trap;
+    }
+    return vim_load(editor.session, args.argv[i as usize], true);
+}
+fn run_script(editor: mut Editor, args: read Arguments) -> bool {
+    if args.argc < 3i32 {
+        trap;
+    }
+    return source(editor.session, args.argv[2usize], true);
+}
+fn report_error(editor: read Editor) -> bool {
+    var msg: *u8 = editor.session -> v.storage.message;
+    return write_all(2usize, msg, vim_len(msg)) && write_all(2usize, "\n", 1usize);
+}
+fn linux_host(host: *VimHost) -> unit initializes(host) {
+    vim_host_init(host, null(*u8), allocate, release, file_read, file_write);
+}

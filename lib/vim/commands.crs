@@ -20,7 +20,7 @@ fn address(a: *VimSession, input: **u8, result: *usize) -> bool {
     var s: *u8 = *input;
     var p: usize = b -> cursor;
     if vim_digit(*s) {
-        p = vim_line(b, decimal(&s));
+        p = vim_line(read * b, decimal(&s));
     } else if *s == *"$" {
         p = b -> size - 1usize;
         s = s + 1isize;
@@ -35,7 +35,7 @@ fn address(a: *VimSession, input: **u8, result: *usize) -> bool {
             index = 27usize;
         }
         if index >= 28usize || a -> v.marks[index] == 0usize {
-            return vim_error(&a -> v, "Invalid mark");
+            return vim_error(mut a -> v, "Invalid mark");
         }
         p = vim_min(b -> size, a -> v.marks[index]) - 1usize;
         s = s + 2isize;
@@ -47,7 +47,7 @@ fn address(a: *VimSession, input: **u8, result: *usize) -> bool {
             s = s + 1isize;
         }
         if *s == 0u8 {
-            return vim_error(&a -> v, "Unterminated address");
+            return vim_error(mut a -> v, "Unterminated address");
         }
         * s = 0u8;
         s = s + 1isize;
@@ -70,9 +70,9 @@ fn offset_address(b: *VimBuffer, input: **u8, s: *u8, result: *usize, p: usize) 
         if vim_digit(*s) {
             n = decimal(&s);
         }
-        p = vim_vertical(b, p, down, n);
+        p = vim_vertical(read * b, p, down, n);
     }
-    * result = vim_start(b, p);
+    * result = vim_start(read * b, p);
     *input = skip(s);
 }
 
@@ -98,9 +98,9 @@ fn parse_range(a: *VimSession, s: **u8, r: *Range) -> bool {
         }
     }
     if last < r -> lo {
-        return vim_error(&a -> v, "Invalid range");
+        return vim_error(mut a -> v, "Invalid range");
     }
-    r -> hi = vim_end(b, last) + 1usize;
+    r -> hi = vim_end(read * b, last) + 1usize;
     return true;
 }
 
@@ -114,7 +114,7 @@ fn save(a: *VimSession, r: *Range, path: *u8, force: bool) -> bool {
         path = &a -> path[0usize];
     }
     if *path == 0u8 {
-        return vim_error(&a -> v, "No file name");
+        return vim_error(mut a -> v, "No file name");
     }
     var current: bool = same(path, &a -> path[0usize]);
     if !r -> explicit {
@@ -123,13 +123,13 @@ fn save(a: *VimSession, r: *Range, path: *u8, force: bool) -> bool {
     }
     var whole: bool = r -> lo == 0usize && r -> hi == b -> size;
     if current && !whole && !append && !force {
-        return vim_error(&a -> v, "Use :w! to overwrite with a range");
+        return vim_error(mut a -> v, "Use :w! to overwrite with a range");
     }
     if !write_range(a, r, path, force || current, append) {
         return false;
     }
     after_write(a, path, current, whole, append);
-    a -> v.message = "Written";
+    a -> v.storage.message = "Written";
     return true;
 }
 
@@ -157,30 +157,30 @@ fn write_range(a: *VimSession, r: *Range, path: *u8, replace: bool, append: bool
     if b -> empty || (!b -> eol && r -> hi == b -> size) {
         n = n - 1usize;
     }
-    var data: *u8 = &b -> data[r -> lo];
+    var data: *u8 = &b -> bytes.data[r -> lo];
     if !a -> binary && a -> format.dos {
         n = expand_crlf(a, data, n);
         if n == MISS {
-            return vim_error(&a -> v, "Encoded file too large");
+            return vim_error(mut a -> v, "Encoded file too large");
         }
         data = a -> scratch;
     }
     if !a -> binary && a -> format.encoding != RAW {
         n = encode_file(a, data, n, append);
         if n == MISS {
-            return vim_error(&a -> v, "File conversion failed");
+            return vim_error(mut a -> v, "File conversion failed");
         }
         data = a -> converted;
     }
     if !a -> host -> write(a -> host -> user, path, data, n, replace, append) {
-        return vim_error(&a -> v, "Cannot write file");
+        return vim_error(mut a -> v, "Cannot write file");
     }
     return true;
 }
 
 fn edit(a: *VimSession, s: *u8, force: bool) -> bool {
     if a -> v.text.dirty && !force {
-        return vim_error(&a -> v, "No write since last change");
+        return vim_error(mut a -> v, "No write since last change");
     }
     var plus: *u8 = null(*u8);
     if *s == *"+" {
@@ -256,7 +256,7 @@ fn encoding_option(a: *VimSession, word: *u8) -> bool {
     } else if prefix(word, "fenc=") {
         var id: u8 = encoding_id(word + 5isize);
         if id == RAW {
-            return vim_error(&a -> v, "Unknown encoding");
+            return vim_error(mut a -> v, "Unknown encoding");
         }
         a -> format.encoding = id;
     } else if same(word, "fileencoding") || same(word, "bomb?") {
@@ -283,7 +283,7 @@ fn profile_option(a: *VimSession, word: *u8) -> bool {
     } else if same(word, "nocompatible") || same(word, "cpo-=A") {
         a -> write_alternate = false;
     } else if prefix(word, "viminfo+=") {
-        a -> v.message = "Session history is in memory only";
+        a -> v.storage.message = "Session history is in memory only";
     } else if !same(word, "encoding=utf-8") {
         return editing_option(&a -> v, word);
     }
@@ -306,7 +306,7 @@ fn execute(a: *VimSession, r: *Range, name: *u8, s: *u8, force: bool) -> bool {
         return true;
     }
     if same(name, "undo") || same(name, "u") {
-        return vim_history(v, false, 1usize);
+        return vim_history(mut * v, false, 1usize);
     }
     if same(name, "q") || same(name, "quit") || same(name, "qa") {
         return quit_window(a, same(name, "qa"), force);
@@ -320,10 +320,10 @@ fn buffer_command(a: *VimSession, r: *Range, name: *u8, s: *u8, force: bool) -> 
         return edit(a, s, force);
     }
     if same(name, "d") || same(name, "delete") {
-        return vim_cut(v, r -> lo, r -> hi, true, *"d");
+        return vim_cut(mut * v, r -> lo, r -> hi, true, *"d");
     }
     if same(name, "redo") {
-        return vim_history(v, true, 1usize);
+        return vim_history(mut * v, true, 1usize);
     }
     if same(name, "redir") {
         return redirect(a, s, force);
@@ -347,7 +347,7 @@ fn read_after(a: *VimSession, r: *Range, s: *u8) -> bool {
     var v: *Vim = &a -> v;
     var got: isize = read_document(a, s, a -> scratch);
     if got < 0isize {
-        return vim_error(v, "Cannot read file");
+        return vim_error(mut * v, "Cannot read file");
     }
     var n: usize = got as usize;
     if n == 0usize {
@@ -357,17 +357,17 @@ fn read_after(a: *VimSession, r: *Range, s: *u8) -> bool {
         a -> scratch[n] = 10u8;
         n = n + 1usize;
     }
-    vim_checkpoint(v);
-    if !vim_replace(v, r -> hi, r -> hi, a -> scratch, n, 1usize) {
+    vim_checkpoint(mut * v);
+    if !vim_replace(mut * v, r -> hi, r -> hi, a -> scratch, n, 1usize) {
         return false;
     }
-    v -> text.cursor = vim_start(&v -> text, r -> hi + n - 1usize);
+    v -> text.cursor = vim_start(read v -> text, r -> hi + n - 1usize);
     return true;
 }
 
 fn quit_window(a: *VimSession, all: bool, force: bool) -> bool {
     if !force && (a -> v.text.dirty || (all && a -> split && a -> other.dirty)) {
-        return vim_error(&a -> v, "No write since last change (use :q!)");
+        return vim_error(mut a -> v, "No write since last change (use :q!)");
     }
     if a -> split && !all {
         return close_window(a);
@@ -397,7 +397,7 @@ fn command(a: *VimSession, s: *u8) -> bool {
             return false;
         }
         if a -> v.mode == 0u8 {
-            vim_finish(&a -> v);
+            vim_finish(mut a -> v);
         }
         s = next;
     }
@@ -422,7 +422,7 @@ fn one_command(a: *VimSession, r: *Range, s: *u8, next: **u8) -> bool {
     }
     if *s != 0u8 {
         if !force && !vim_space(*s) {
-            return vim_error(&a -> v, "Unexpected command argument");
+            return vim_error(mut a -> v, "Unexpected command argument");
         }
         * s = 0u8;
         s = skip(s + 1isize);
@@ -469,7 +469,7 @@ fn editing_option(v: *Vim, word: *u8) -> bool {
     } else if on {
         return width_option(v, word);
     } else {
-        return vim_error(v, "Unsupported option");
+        return vim_error(mut * v, "Unsupported option");
     }
     return true;
 }
@@ -480,20 +480,20 @@ fn width_option(v: *Vim, word: *u8) -> bool {
         s = s + 1isize;
     }
     if *s != *"=" {
-        return vim_error(v, "Unsupported option");
+        return vim_error(mut * v, "Unsupported option");
     }
     * s = 0u8;
     s = s + 1isize;
     var n: usize = decimal(&s);
     if *s != 0u8 || n == 0usize || n > 255usize {
-        return vim_error(v, "Expected width from 1 to 255");
+        return vim_error(mut * v, "Expected width from 1 to 255");
     }
     if same(word, "ts") || same(word, "tabstop") {
         v -> text.tabstop = n as u8;
     } else if same(word, "sw") || same(word, "shiftwidth") {
         v -> shiftwidth = n;
     } else {
-        return vim_error(v, "Unsupported option");
+        return vim_error(mut * v, "Unsupported option");
     }
     return true;
 }

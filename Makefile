@@ -397,7 +397,8 @@ vim-web: all
 	python3 tools/vim_web.py
 
 check-vim-web: vim-web
-	$(BUILD)/crust stages/build/run.crs stages/ccn/tool.crs -w --CCN 15 -- lib/vim/*.crs examples/vim/*.crs examples/vim/web/*.crs
+	python3 tests/vim_ownership.py --crust $(BUILD)/crust --web
+	$(BUILD)/crust stages/build/run.crs stages/ccn/ownership-tool.crs -w --CCN 15 -- lib/vim/*.crs examples/vim/*.crs examples/vim/web/*.crs
 	$(JS_RUNTIME) tests/vim_web.js
 	python3 tests/vim_compare.py --web $(JS_RUNTIME)
 
@@ -408,8 +409,9 @@ check-vim-browser: vim-web
 	python3 tests/vim_browser.py
 
 check-vim: vim
+	python3 tests/vim_ownership.py --crust $(BUILD)/crust
 	$(BUILD)/crust examples/vim/main.crs --embedded
-	$(BUILD)/crust stages/build/run.crs stages/ccn/tool.crs -w --CCN 15 -- lib/vim/*.crs examples/vim/*.crs
+	$(BUILD)/crust stages/build/run.crs stages/ccn/ownership-tool.crs -w --CCN 15 -- lib/vim/*.crs examples/vim/*.crs
 	python3 tests/vim.py
 
 check-vim-compare: vim

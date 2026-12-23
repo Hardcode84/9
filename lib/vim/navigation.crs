@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn vim_min(a: usize, b: usize) -> usize {
+    if a < b {
+        return a;
+    }
+    return b;
+}
+
+// Positions include the LF of an empty line.
+fn vim_start(b: read VimBuffer, p: usize) -> usize {
+    while p != 0usize && vim_byte(read b, p - 1usize) != 10u8 {
+        p = p - 1usize;
+    }
+    return p;
+}
+
+fn vim_end(b: read VimBuffer, p: usize) -> usize {
+    while vim_byte(read b, p) != 10u8 {
+        p = p + 1usize;
+    }
+    return p;
+}
+
+fn vim_line(b: read VimBuffer, n: usize) -> usize {
+    var p: usize = 0usize;
+    while n > 1usize {
+        var next: usize = vim_end(read b, p) + 1usize;
+        if next >= b.size {
+            break;
+        }
+        p = next;
+        n = n - 1usize;
+    }
+    return p;
+}
+
+fn vim_prev(b: read VimBuffer, p: usize) -> usize {
+    if p == 0usize {
+        return 0usize;
+    }
+    var i: usize = p - 1usize;
+    while i > 0usize && p - i < 4usize && (vim_byte(read b, i) & 192u8) == 128u8 {
+        i = i - 1usize;
+    }
+    if vim_next(read b, i) == p {
+        return i;
+    }
+    return p - 1usize;
+}
+
+fn vim_normal(b: read VimBuffer, p: usize) -> usize {
+    p = vim_min(p, b.size - 1usize);
+    if vim_byte(read b, p) == 10u8 && p > 0usize && vim_byte(read b, p - 1usize) != 10u8 {
+        return vim_prev(read b, p);
+    }
+    return p;
+}
+
+fn vim_column(b: read VimBuffer, p: usize) -> usize {
+    var i: usize = vim_start(read b, p);
+    var x: usize = 0usize;
+    while i < p {
+        if vim_byte(read b, i) == 9u8 {
+            x = x + (b.tabstop as usize) - x % (b.tabstop as usize);
+        } else {
+            x = x + 1usize;
+        }
+        i = vim_next(read b, i);
+    }
+    return x;
+}
+
+// Return the byte position at or before a screen column, with the current tab width.
+fn vim_at(b: read VimBuffer, line: usize, col: usize) -> usize {
+    var x: usize = 0usize;
+    while vim_byte(read b, line) != 10u8 && x < col {
+        if vim_byte(read b, line) == 9u8 {
+            x = x + (b.tabstop as usize) - x % (b.tabstop as usize);
+        } else {
+            x = x + 1usize;
+        }
+        if x > col {
+            break;
+        }
+        line = vim_next(read b, line);
+    }
+    return line;
+}
+
+fn line_number(b: read VimBuffer, p: usize) -> usize {
+    var line: usize = 1usize;
+    while p != 0usize {
+        p = p - 1usize;
+        if vim_byte(read b, p) == 10u8 {
+            line = line + 1usize;
+        }
+    }
+    return line;
+}
+
+fn hex_digit(c: u8) -> bool {
+    return vim_digit(c) || ((c | 32u8) >= 97u8 && (c | 32u8) <= 102u8);
+}
+
+fn vim_width(c: u8) -> usize {
+    if c < 194u8 || c > 244u8 {
+        return 1usize;
+    }
+    if c < 224u8 {
+        return 2usize;
+    }
+    if c < 240u8 {
+        return 3usize;
+    }
+    return 4usize;
+}
+
+fn vim_scalar(cp: usize) -> bool {
+    return cp < VIM_INVALID && (cp < 55296usize || cp >= 57344usize);
+}
+
+// Supply positive dimensions. Start with top and left equal to zero.
+fn vim_view(b: read VimBuffer, w: mut VimView, rows: usize, cols: usize) -> unit {
+    var line: usize = vim_start(read b, b.cursor);
+    var first: usize = vim_start(read b, vim_min(w.top, line));
+    var row: usize = 0usize;
+    while line > first && row + 1usize < rows {
+        line = vim_start(read b, line - 1usize);
+        row = row + 1usize;
+    }
+    w.top = line;
+    w.row = row;
+    var x: usize = vim_column(read b, b.cursor);
+    if x < w.left {
+        w.left = x;
+    }
+    if x - w.left >= cols {
+        w.left = x + 1usize - cols;
+    }
+    w.column = x - w.left;
+}
+
+// Move by full or half pages. Supply the number of visible text rows.
+fn vim_page(v: mut Vim, rows: usize, down: bool, half: bool) -> unit {
+    var n: usize = 1usize;
+    if rows > 2usize {
+        n = rows - 2usize;
+    }
+    if half {
+        if rows > 1usize {
+            n = rows / 2usize;
+        }
+        if v.count != 0usize {
+            n = v.count;
+        }
+    } else if v.count != 0usize {
+        n = n * v.count;
+    }
+    v.count = 0usize;
+    vim_clear(mut v);
+    var b: mut VimBuffer = mut v.text;
+    b.cursor = vim_normal(
+        read b,
+        first_text(read b, vim_vertical(read b, b.cursor, down, n))
+    );
+}

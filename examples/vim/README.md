@@ -24,8 +24,8 @@ directory that contains `crvim`.
 ssh -t host crvim notes.txt
 ```
 
-[The build root](main.crs) selects the pinned LLVM backend. The compiler
-bootstrap uses the repository C seed. The editor and terminal host use Crust.
+[The build root](main.crs) selects the ownership stage and the pinned LLVM backend.
+The compiler bootstrap uses the repository C seed. The editor and terminal host use Crust.
 The linker uses the system assembly entry point in `Scrt1.o`.
 [The startup code](start.crs) calls the program and exits through a Linux
 system call. The executable has no libc dependency.
@@ -80,8 +80,10 @@ of type `Map<string, Uint8Array>` for additional files.
 Call `frame(rows, columns)` before the first key and after each change.
 Use its window rows, cursor and status to draw the view. Call `key(code)`
 for each input byte or key event. Use `paste(text)` for literal text.
-If a call returns zero, read the message in the next frame. Release all
-references to the editor to release its WebAssembly instance.
+If a call returns zero, read the message in the next frame. Finish the
+write callback before you call the editor again. Call `dispose()` once
+when you close the workspace. This releases the editor and its windows.
+Calls after disposal raise an error.
 
 ## Edit text
 
@@ -138,9 +140,10 @@ All three Vim engine selectors use this matcher.
 
 ## Embed the editor
 
-[The document example](embedded.crs) edits a title in memory. It supplies
-the file and allocation callbacks, sends keys, reads a clipped row, and
-checks the result of a failed save and a successful retry. Its build excludes
+[The checked client](embedded.crs) edits a title in memory. It sends keys,
+reads a clipped row, and retries a failed save. [The document host](document.crs)
+supplies the file and allocation callbacks. The example also checks allocation
+failure and cleanup of a second window after a release error. Its build excludes
 the terminal, input decoder and Linux file adapter.
 
 ```sh
@@ -148,34 +151,76 @@ build/crust examples/vim/main.crs --embedded
 build/crvim-embedded
 ```
 
-Compile the Crust files in [lib/vim](../../lib/vim) with the host program.
-Use a separate [VimSession](../../lib/vim/session.crs) for each editor.
+### Ownership checks
 
-1. Supply a `VimHost` with a user pointer and four callbacks. Keep the host
-   and its data live until `vim_destroy` returns.
-2. Call `vim_create(&host, capacity)`. The capacity is in bytes. Use a value
-   from 4 through 2147483647. Check for null. A session reserves ten times
-   this capacity plus the session record. The total must fit in `usize`.
-   The second window needs three
-   more buffers and a history record. The terminal and key scripts each
-   request a buffer.
-3. Call `vim_load(session, path, create)` to replace the active document.
-   Check for unsaved changes before this call.
-4. Call `vim_send(session, key)` for each UTF-8 byte or
-   [key event](../../lib/vim/keys.crs). Call `vim_flush(session)` after a
-   mapping timeout. On failure, read `session -> v.message`. Stop when
-   `session -> quit` is true. Use `vim_paste(session, data, size)` for a
-   separate array of literal bytes with LF line endings. Use
-   `vim_page(session, rows, down, half)` for page motion.
-5. For each [view](../../lib/vim/view.crs), set `top` and `left` to zero
-   before first use. Call `vim_view` with positive dimensions. Start at
-   `view.top`. Call `vim_selection` and `vim_row` for each row. Supply four
-   bytes per column for the row. Use the returned byte count. The cursor
-   row and column start at zero. Use `session -> v.text` for the active
-   buffer. When `session -> split` is true, use `session -> other` for
-   the second buffer. The active window is below the other window when
-   `session -> lower` is true.
-6. Call `vim_destroy(session)` and check its result.
+Use [the build root](main.crs) as a template. Import the ownership package
+and the LLVM package for your target. Call [`vim_build`](../../lib/vim/build.crs)
+with the library directory, target, trusted host sources, compiler arguments
+and backend. Put application sources in the compiler arguments. Use the
+trusted source list only for code that needs access to private storage or
+the host ABI.
+
+The ownership stage checks the application, input dispatch, mappings, repeat,
+motions, text objects, changes, Insert and Replace modes, prompt editing,
+undo and redo control, and view positioning. The root selects the terminal
+[application](app.crs), the embedded client or the browser
+[controller](web/controller.crs). The ownership stage also checks cursor
+placement and scrolling in the browser controller.
+
+The [trusted providers](../../lib/vim/build.crs) implement allocation,
+byte access, splicing, history storage, registers, block operations, search,
+Ex commands, file conversion, windows and row output. The host adapters
+also use raw pointers. The ownership stage checks the interfaces of these
+providers and trusts their bodies. See the [trust rules](../../docs/ownership-model.md#opaque-storage-and-explicit-trust).
+Keep raw pointers inside the providers. File callbacks must release access
+to the path and data buffers before they return.
+
+To check a client that uses only the library interfaces, run these commands
+from the repository root. Replace `client.crs` with the source path.
+
+```sh
+build/crust examples/vim/main.crs --check client.crs
+build/crust examples/vim/main.crs --web --check client.crs
+```
+
+### Editor lifetime
+
+1. In the host adapter, initialize one [`VimHost`](../../lib/vim/session.crs)
+   per editor with `vim_host_init`. Supply a user pointer and four callbacks.
+   Keep the user data live until the host goes out of scope.
+2. Call [`editor_open(mut host, capacity)`](../../lib/vim/editor.crs).
+   The returned `Editor` holds exclusive access to the host. Check
+   `editor_ready(read editor)` before use. A failed open also requires
+   cleanup. Use a capacity from 4 through 2147483647 bytes. A session
+   reserves ten times this capacity plus the session record. The total must
+   fit in `usize`. The second window needs three more buffers and a history
+   record. Terminal paste and key scripts each request a temporary buffer.
+3. Check `editor_dirty(read editor)` before you replace the document with
+   `editor_load(mut editor, path, create)`. Set `create` to true to accept
+   a missing file as an empty document.
+4. Call `editor_send(mut editor, key)` for each UTF-8 byte or
+   [key event](../../lib/vim/keys.crs). Call `editor_flush(mut editor)`
+   after a mapping timeout. Use `editor_keys` for a key string and
+   `editor_paste` for literal text with LF line endings. Both take
+   zero-terminated strings. Use `editor_page` for page motion. On failure,
+   use `editor_message_is` or read `v.storage.message` in the host adapter.
+   Stop when `editor_quit(read editor)` is true.
+5. Initialize each [`VimView`](../../lib/vim/view.crs) to zero. Call
+   `editor_view(read editor, mut view, rows, columns)` with positive
+   dimensions. Cursor rows and columns start at zero. Use `editor_byte`
+   for offsets below `editor_size`. The reference from
+   `editor_cursor(read editor)` gives the byte offset. Finish using that
+   reference before an edit, move or drop.
+6. Use `move` to transfer an editor. The owner releases its storage at
+   scope exit, including early returns. To check for release errors,
+   use `drop editor;` and then check `host_ok(read host)`. A release
+   error remains on the host.
+
+In a trusted renderer, start at `view.top`. Call `vim_selection` and
+`vim_row` for each row. Supply four bytes per column and use the returned
+byte count. Use `session -> v.text` for the active buffer. When
+`session -> split` is true, use `session -> other` for the second buffer.
+The active window is below the other window when `session -> lower` is true.
 
 | Callback | Contract |
 | --- | --- |
@@ -201,6 +246,9 @@ make check-vim-browser
 ```
 
 The local checks use an embedded host, key scripts and a pseudo-terminal.
+Both targets [check a valid move and reject invalid clients](../../tests/vim_ownership.py).
+These tests cover copies, double drops, access after a move, conflicting
+loans, private fields and raw pointer access.
 The SSH check needs OpenSSH client and server tools. It connects a private
 client and server through a pipe. It uses temporary keys.
 

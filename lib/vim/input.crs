@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn play_script(input: VimScratch, n: isize, keys: bool) -> bool {
+    if n < 0isize {
+        return script_read_error(mut input);
+    }
+    if keys {
+        return run_key_file(mut input, n as usize);
+    }
+    return run_ex_file(mut input, n as usize);
+}
+
+fn page_key(a: mut VimSession, key: usize, rows: usize) -> bool {
+    if key == PAGE_UP || key == PAGE_DOWN {
+        return page_session(mut a, rows, key == PAGE_DOWN, false);
+    }
+    if idle(read a) && key < 32usize && vim_has("\x02\x06\x04\x15", key as u8) {
+        return page_session(
+            mut a,
+            rows,
+            key == 6usize || key == 4usize,
+            key == 4usize || key == 21usize
+        );
+    }
+    return vim_send(mut a, key);
+}
+
+// End a partial mapping after the host input timeout.
+fn vim_flush(a: mut VimSession) -> bool {
+    var input: mut KeyInput = key_input(mut a);
+    var count: usize = input.queue_size;
+    if count == 0usize {
+        return true;
+    }
+    input.queue_size = 0usize;
+    var keys: [u8; 64] = input.queued;
+    var i: usize = 0usize;
+    while i < count && !stopped(read a) {
+        if !unmapped(mut a, keys[i] as usize) {
+            return false;
+        }
+        i = i + 1usize;
+    }
+    return true;
+}
+
+fn matches_mapping(input: read KeyInput, index: usize) -> bool {
+    if input.maps[index].length < input.queue_size {
+        return false;
+    }
+    var i: usize = 0usize;
+    while i < input.queue_size {
+        if input.maps[index].lhs[i] != input.queued[i] {
+            return false;
+        }
+        i = i + 1usize;
+    }
+    return true;
+}
+
+// Send one UTF-8 byte or a VIM_* event. Read the editor message on failure.
+fn vim_send(a: mut VimSession, key: usize) -> bool {
+    var direct: bool = !idle(read a) || key >= 256usize || key == 0usize;
+    var input: mut KeyInput = key_input(mut a);
+    if direct || input.map_count == 0usize {
+        var pending: bool = input.queue_size != 0usize;
+        drop input;
+        if pending && !vim_flush(mut a) {
+            return false;
+        }
+        return unmapped(mut a, key);
+    }
+    input.queued[input.queue_size] = key as u8;
+    input.queue_size = input.queue_size + 1usize;
+    var i: usize = 0usize;
+    while i < input.map_count {
+        if matches_mapping(read input, i) {
+            if input.maps[i].length > input.queue_size {
+                return true;
+            }
+            input.queue_size = 0usize;
+            drop input;
+            return replay_mapping(mut a, i);
+        }
+        i = i + 1usize;
+    }
+    return vim_flush(mut a);
+}
+
+fn page_session(a: mut VimSession, rows: usize, down: bool, half: bool) -> bool {
+    if !vim_flush(mut a) {
+        return false;
+    }
+    if !idle(read a) {
+        return session_error(mut a, "Page motion requires Normal mode");
+    }
+    move_page(mut a, rows, down, half);
+    return true;
+}

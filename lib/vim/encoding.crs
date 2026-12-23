@@ -228,7 +228,7 @@ fn decode_file(a: *VimSession, n: usize) -> bool {
             converted = transcode_in(a, data, n, enc, a -> converted);
         }
         if converted == MISS {
-            return vim_error(&a -> v, "Decoded file too large");
+            return vim_error(mut a -> v, "Decoded file too large");
         }
         data = a -> converted;
         n = converted;
@@ -241,7 +241,7 @@ fn decode_file(a: *VimSession, n: usize) -> bool {
     if a -> format.dos {
         n = collapse_crlf(data, n);
     }
-    vim_copy(a -> v.text.data, data, n);
+    vim_copy(a -> v.text.bytes.data, data, n);
     vim_loaded(&a -> v, n);
     return true;
 }
@@ -298,13 +298,13 @@ fn redirect(a: *VimSession, path: *u8, force: bool) -> bool {
             false,
             true
         ) {
-            return vim_error(&a -> v, "Cannot finish redirection");
+            return vim_error(mut a -> v, "Cannot finish redirection");
         }
         a -> redirect[0usize] = 0u8;
         return true;
     }
     if *path != *">" {
-        return vim_error(&a -> v, "Expected >file or >>file");
+        return vim_error(mut a -> v, "Expected >file or >>file");
     }
     path = path + 1isize;
     var append: bool = *path == *">";
@@ -313,7 +313,7 @@ fn redirect(a: *VimSession, path: *u8, force: bool) -> bool {
     }
     path = skip(path);
     if !a -> host -> write(a -> host -> user, path, "\n", 1usize, force, append) {
-        return vim_error(&a -> v, "Cannot redirect");
+        return vim_error(mut a -> v, "Cannot redirect");
     }
     vim_copy(&a -> redirect[0usize], path, vim_len(path) + 1usize);
     return true;
@@ -332,7 +332,7 @@ fn show_setting(a: *VimSession, word: *u8) -> bool {
     var out: *u8 = &a -> setting[0usize];
     vim_copy(out, title, vim_len(title));
     vim_copy(out + vim_len(title) as isize, value, vim_len(value) + 1usize);
-    a -> v.message = out + 1isize;
+    a -> v.storage.message = out + 1isize;
     if a -> redirect[0usize] != 0u8 && !a -> host -> write(
         a -> host -> user,
         &a -> redirect[0usize],
@@ -341,7 +341,7 @@ fn show_setting(a: *VimSession, word: *u8) -> bool {
         false,
         true
     ) {
-        return vim_error(&a -> v, "Cannot write setting");
+        return vim_error(mut a -> v, "Cannot write setting");
     }
     return true;
 }

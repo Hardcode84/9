@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record VimHost {
+    user: *u8;
+    alloc: fn(*u8, usize) -> *u8;
+    free: fn(*u8, *u8, usize) -> bool;
+    read: fn(*u8, *u8, *u8, usize) -> isize;
+    write: fn(*u8, *u8, *u8, usize, bool, bool) -> bool;
+}
+
+record VimSession {
+    regs: [Register; 26];
+    maps: [Mapping; 32];
+    path: [u8; 4096];
+    other_path: [u8; 4096];
+    alternate: [u8; 4096];
+    v: Vim;
+    redirect: [u8; 1024];
+    search: [u8; 1024];
+    replacement: [u8; 1024];
+    marks: [usize; 26];
+    queued: [u8; 64];
+    setting: [u8; 64];
+    other: VimBuffer;
+    host: *VimHost;
+    scratch: *u8;
+    converted: *u8;
+    selected: *Register;
+    queue_size: usize;
+    map_count: usize;
+    depth: usize;
+    format: FileFormat;
+    other_format: FileFormat;
+    binary: bool;
+    unix_only: bool;
+    write_alternate: bool;
+    detect_bom: bool;
+    waiting: u8;
+    backwards: bool;
+    quit: bool;
+}
+
+// The host must supply zeroed, aligned storage. Keep the host live until vim_destroy.
+fn vim_create(host: *VimHost, capacity: usize) -> *VimSession {
+    if capacity < 4usize || capacity > 0x7fffffffusize {
+        return null(*VimSession);
+    }
+    var mem: *u8 = host -> alloc(host -> user, sizeof(VimSession) + 5usize * capacity);
+    if mem == null(*u8) {
+        return null(*VimSession);
+    }
+    var a: *VimSession = mem as *VimSession;
+    a -> host = host;
+    a -> write_alternate = true;
+    var data: *u8 = mem + sizeof(VimSession) as isize;
+    a -> scratch = &data[3usize * capacity];
+    a -> converted = &data[4usize * capacity];
+    vim_init(
+        &a -> v,
+        data,
+        &data[capacity],
+        &data[2usize * capacity],
+        capacity,
+        0usize
+    );
+    return a;
+}
+
+fn vim_destroy(a: *VimSession) -> bool {
+    var host: *VimHost = a -> host;
+    var cap: usize = a -> v.capacity;
+    var ok: bool = true;
+    if a -> other.data != null(*u8) {
+        ok = host -> free(host -> user, a -> other.data, cap);
+    }
+    return host -> free(host -> user, a as *u8, sizeof(VimSession) + 5usize * cap) && ok;
+}
+
+fn same(a: *u8, b: *u8) -> bool {
+    while *a == *b {
+        if *a == 0u8 {
+            return true;
+        }
+        a = a + 1isize;
+        b = b + 1isize;
+    }
+    return false;
+}
+
+fn read_document(a: *VimSession, path: *u8, dst: *u8) -> isize {
+    var count: isize = a -> host -> read(a -> host -> user, path, dst, a -> v.capacity);
+    if count >= a -> v.capacity as isize {
+        return -1isize;
+    }
+    return count;
+}
+
+// Replace the active document. If create is true, accept a missing document as empty.
+fn vim_load(a: *VimSession, path: *u8, create: bool) -> bool {
+    var v: *Vim = &a -> v;
+    var len: usize = vim_len(path);
+    if len >= 4096usize {
+        return vim_error(v, "Path too long");
+    }
+    var n: isize = read_document(a, path, a -> scratch);
+    if n == -2isize && create {
+        n = 0isize;
+    }
+    if n < 0isize {
+        return vim_error(v, "Cannot read file");
+    }
+    if !decode_file(a, n as usize) {
+        return false;
+    }
+    if !same(path, &a -> path[0usize]) {
+        vim_copy(
+            &a -> alternate[0usize],
+            &a -> path[0usize],
+            vim_len(&a -> path[0usize]) + 1usize
+        );
+    }
+    vim_copy(&a -> path[0usize], path, len + 1usize);
+    return true;
+}
+
+fn dispatch(a: *VimSession, key: usize) -> bool {
+    var v: *Vim = &a -> v;
+    if v -> mode == 0u8 && v -> pending == 0u8 && (key == *"n" as usize || key == *"N" as usize) {
+        return find_text(
+            a,
+            &a -> search[0usize],
+            a -> backwards != (key == *"N" as usize),
+            false
+        );
+    }
+    if key == 0usize && vim_has(":/?", v -> mode) {
+        if v -> command_size > 1018usize {
+            return vim_error(v, "Command too long");
+        }
+        vim_copy(&v -> command[v -> command_size], "\\%x00", 5usize);
+        v -> command_size = v -> command_size + 5usize;
+        return true;
+    }
+    if !vim_key(v, key) {
+        return false;
+    }
+    if vim_has(":/?", v -> pending) {
+        var op: u8 = v -> pending;
+        v -> pending = 0u8;
+        var cmd: [u8; 1024] = uninit;
+        vim_copy(&cmd[0usize], &v -> command[0usize], v -> command_size + 1usize);
+        if op == *":" {
+            return command(a, &cmd[0usize]);
+        }
+        a -> backwards = op == *"?";
+        return search_prompt(a, &cmd[0usize], a -> backwards);
+    }
+    return true;
+}

@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record VimView {
+    top: usize;
+    left: usize;
+    row: usize;
+    column: usize;
+}
+
+// Supply positive dimensions. Start with top and left equal to zero.
+fn vim_view(b: *VimBuffer, w: *VimView, rows: usize, cols: usize) -> unit {
+    var line: usize = vim_start(b, b -> cursor);
+    var first: usize = vim_start(b, vim_min(w -> top, line));
+    var row: usize = 0usize;
+    while line > first && row + 1usize < rows {
+        line = vim_start(b, line - 1usize);
+        row = row + 1usize;
+    }
+    w -> top = line;
+    w -> row = row;
+    var x: usize = vim_column(b, b -> cursor);
+    if x < w -> left {
+        w -> left = x;
+    }
+    if x - w -> left >= cols {
+        w -> left = x + 1usize - cols;
+    }
+    w -> column = x - w -> left;
+}
+
+// Write a visible row to out. Allow four bytes per cell. Advance pos to the next row.
+fn vim_row(b: *VimBuffer, pos: *usize, left: usize, cols: usize, out: *u8) -> usize {
+    if *pos == b -> size {
+        out[0usize] = *"~";
+        return 1usize;
+    }
+    var p: usize = *pos;
+    var x: usize = 0usize;
+    var n: usize = 0usize;
+    while b -> data[p] != 10u8 && x < left + cols {
+        var c: u8 = b -> data[p];
+        var next: usize = p;
+        var cp: usize = vim_decode(b -> data, b -> size, &next);
+        if c == 9u8 {
+            var end: usize = vim_min(x + 8usize - x % 8usize, left + cols);
+            while x < end {
+                if x >= left {
+                    out[n] = 32u8;
+                    n = n + 1usize;
+                }
+                x = x + 1usize;
+            }
+        } else {
+            if x >= left {
+                if cp < 32usize || (cp >= 127usize && cp < 160usize) || cp == VIM_INVALID {
+                    out[n] = *"?";
+                    n = n + 1usize;
+                } else {
+                    vim_copy(out + n as isize, &b -> data[p], next - p);
+                    n = n + next - p;
+                }
+            }
+            x = x + 1usize;
+        }
+        p = next;
+    }
+    * pos = vim_end(b, p) + 1usize;
+    return n;
+}
+
+// Return the half-open selection in screen columns for the specified row.
+fn vim_selection(v: *Vim, line: usize, cols: usize, lo: *usize, hi: *usize) -> unit {
+    *lo = 0usize;
+    *hi = 0usize;
+    if v -> mode != 22u8 && !vim_has("vV", v -> mode) {
+        return;
+    }
+    var b: *VimBuffer = &v -> text;
+    var start: usize = vim_min(b -> cursor, v -> anchor);
+    var end: usize = b -> cursor + v -> anchor - start;
+    if line > end || vim_end(b, line) < start {
+        return;
+    }
+    * hi = cols;
+    if v -> mode == *"V" {
+        return;
+    }
+    if v -> mode == 22u8 {
+        var x: usize = vim_column(b, start);
+        var y: usize = vim_column(b, end);
+        *lo = vim_min(x, y);
+        *hi = x + y - *lo + 1usize;
+        return;
+    }
+    if line <= start {
+        *lo = vim_column(b, start);
+    }
+    if vim_end(b, line) >= end {
+        *hi = vim_column(b, end) + 1usize;
+        if b -> data[end] == 9u8 {
+            *hi = vim_column(b, end) + 8usize - vim_column(b, end) % 8usize;
+        }
+    }
+}

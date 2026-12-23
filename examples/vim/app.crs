@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const CAP: usize = 16777216usize;
+fn run_editor(a: *VimSession, argc: i32, argv: **u8) -> bool {
+    var batch: bool = argc > 1i32 && same(argv[1usize], "-s");
+    var i: i32 = 1i32;
+    if batch {
+        i = 3i32;
+    }
+    if argc < i || argc > i + 1i32 {
+        return vim_error(&a -> v, "usage: crvim [-s keys] [file]");
+    }
+    if argc > i && !vim_load(a, argv[i as usize], true) {
+        return false;
+    }
+    if batch {
+        return source(a, argv[2usize], true) && vim_flush(a);
+    }
+    return terminal(a);
+}
+
+fn main(argc: i32, argv: **u8) -> i32 {
+    var host: VimHost = uninit;
+    host.user = null(*u8);
+    host.alloc = allocate;
+    host.free = release;
+    host.read = file_read;
+    host.write = file_write;
+    var a: *VimSession = vim_create(&host, CAP);
+    if a == null(*VimSession) {
+        return 1i32;
+    }
+    var ok: bool = run_editor(a, argc, argv);
+    if !ok {
+        var msg: *u8 = a -> v.message;
+        if !write_all(2usize, msg, vim_len(msg)) || !write_all(2usize, "\n", 1usize) {
+            ok = false;
+        }
+    }
+    if !vim_destroy(a) || !ok {
+        return 1i32;
+    }
+    return 0i32;
+}

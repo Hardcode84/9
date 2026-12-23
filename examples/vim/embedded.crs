@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// A document host with one editable field and an in-memory backing store.
+record Document {
+    storage: [usize; 32768];
+    saved: [u8; 256];
+    used: usize;
+    writable: bool;
+}
+
+fn reserve(user: *u8, n: usize) -> *u8 {
+    var doc: *Document = user as *Document;
+    if n > sizeof([usize; 32768]) - doc -> used {
+        return null(*u8);
+    }
+    var p: *u8 = user + doc -> used as isize;
+    var i: usize = 0usize;
+    while i < n {
+        p[i] = 0u8;
+        i = i + 1usize;
+    }
+    doc -> used = doc -> used + n;
+    return p;
+}
+
+fn discard(user: *u8, p: *u8, n: usize) -> bool {
+    var doc: *Document = user as *Document;
+    if n > doc -> used || user + (doc -> used - n) as isize != p {
+        return false;
+    }
+    doc -> used = doc -> used - n;
+    return true;
+}
+
+fn fetch(user: *u8, path: *u8, dst: *u8, cap: usize) -> isize {
+    var doc: *Document = user as *Document;
+    if !same(path, "title") {
+        return -2isize;
+    }
+    var n: usize = vim_len(&doc -> saved[0usize]);
+    if n >= cap {
+        return -1isize;
+    }
+    vim_copy(dst, &doc -> saved[0usize], n);
+    return n as isize;
+}
+
+fn doc_store(user: *u8, path: *u8, src: *u8, n: usize, replace: bool, append: bool) -> bool {
+    var doc: *Document = user as *Document;
+    if !doc -> writable || !replace || append || n >= 256usize || !same(path, "title") {
+        return false;
+    }
+    vim_copy(&doc -> saved[0usize], src, n);
+    doc -> saved[n] = 0u8;
+    return true;
+}
+
+fn type_keys(a: *VimSession, keys: *u8) -> bool {
+    while *keys != 0u8 {
+        if !vim_send(a, *keys as usize) {
+            return false;
+        }
+        keys = keys + 1isize;
+    }
+    return vim_flush(a);
+}
+
+fn edit_title(a: *VimSession, doc: *Document) -> bool {
+    if !vim_load(a, "title", false) || !type_keys(a, "cwNew\x1b") {
+        return false;
+    }
+    if !vim_send(a, VIM_END) || !type_keys(a, "a!\x1b") {
+        return false;
+    }
+    var view: VimView = uninit;
+    view.top = 0usize;
+    view.left = 0usize;
+    vim_view(&a -> v.text, &view, 1usize, 6usize);
+    var row: [u8; 25] = uninit;
+    var p: usize = view.top;
+    var n: usize = vim_row(&a -> v.text, &p, view.left, 6usize, &row[0usize]);
+    row[n] = 0u8;
+    if !same(&row[0usize], "title!") || view.column != 5usize {
+        return false;
+    }
+    if type_keys(a, ":wq\n") || a -> quit || !a -> v.text.dirty {
+        return false;
+    }
+    doc -> writable = true;
+    return type_keys(a, ":wq\n") && a -> quit && same(&doc -> saved[0usize], "New title!");
+}
+
+fn main(argc: i32, argv: **u8) -> i32 {
+    var doc: Document = uninit;
+    doc.used = 0usize;
+    doc.writable = false;
+    vim_copy(&doc.saved[0usize], "Old title", 10usize);
+    var host: VimHost = uninit;
+    host.user = &doc as *u8;
+    host.alloc = reserve;
+    host.free = discard;
+    host.read = fetch;
+    host.write = doc_store;
+    var a: *VimSession = vim_create(&host, 256usize);
+    if a == null(*VimSession) {
+        return 1i32;
+    }
+    var ok: bool = edit_title(a, &doc);
+    if !vim_destroy(a) || doc.used != 0usize || !ok {
+        return 2i32;
+    }
+    return 0i32;
+}

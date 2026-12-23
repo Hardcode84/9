@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record Mapping {
+    length: usize;
+    lhs: [u8; 64];
+    rhs: [u8; 1024];
+}
+
+fn skip(s: *u8) -> *u8 {
+    while vim_space(*s) {
+        s = s + 1isize;
+    }
+    return s;
+}
+
+fn prefix(s: *u8, word: *u8) -> bool {
+    while *word != 0u8 {
+        if *s != *word {
+            return false;
+        }
+        s = s + 1isize;
+        word = word + 1isize;
+    }
+    return true;
+}
+
+fn mapping(a: *VimSession, s: *u8) -> bool {
+    var n: usize = 0usize;
+    while s[n] != 0u8 && !vim_space(s[n]) {
+        n = n + 1usize;
+    }
+    if n == 0usize || n >= 64usize || s[n] == 0u8 {
+        return vim_error(&a -> v, "Invalid mapping");
+    }
+    s[n] = 0u8;
+    var i: usize = 0usize;
+    while i < a -> map_count && !same(s, &a -> maps[i].lhs[0usize]) {
+        i = i + 1usize;
+    }
+    if i == 32usize {
+        return vim_error(&a -> v, "Mapping table full");
+    }
+    if i == a -> map_count {
+        a -> map_count = i + 1usize;
+    }
+    var m: *Mapping = &a -> maps[i];
+    m -> length = n;
+    vim_copy(&m -> lhs[0usize], s, n + 1usize);
+    var rhs: *u8 = skip(&s[n + 1usize]);
+    vim_copy(&m -> rhs[0usize], rhs, vim_len(rhs) + 1usize);
+    return true;
+}
+
+fn replay(a: *VimSession, s: *u8, n: usize) -> bool {
+    if a -> depth >= 32usize {
+        return vim_error(&a -> v, "Mapping or source nesting too deep");
+    }
+    a -> depth = a -> depth + 1usize;
+    var ok: bool = true;
+    while n != 0usize && !a -> quit && ok {
+        ok = vim_send(a, *s as usize);
+        s = s + 1isize;
+        n = n - 1usize;
+    }
+    a -> depth = a -> depth - 1usize;
+    return ok;
+}
+
+fn ex_script(a: *VimSession, s: *u8, n: usize) -> bool {
+    var i: usize = 0usize;
+    var nesting: usize = 0usize;
+    while i < n && !a -> quit {
+        var buf: [u8; 1024] = uninit;
+        var got: usize = script_line(s, n, &i, &buf[0usize]);
+        if got == MISS {
+            return vim_error(&a -> v, "Invalid script line");
+        }
+        var line: *u8 = skip(&buf[0usize]);
+        // In the non-eval profile conditional bodies are skipped.
+        if prefix(line, "if ") {
+            nesting = nesting + 1usize;
+        } else if same(line, "endif") && nesting > 0usize {
+            nesting = nesting - 1usize;
+        } else if nesting == 0usize && !same(line, "vim9script") && *line != *"#" {
+            if !command(a, line) {
+                return false;
+            }
+        }
+    }
+    if nesting != 0usize {
+        return vim_error(&a -> v, "Missing endif");
+    }
+    return true;
+}
+
+fn source(a: *VimSession, path: *u8, keys: bool) -> bool {
+    if a -> depth >= 32usize {
+        return vim_error(&a -> v, "Source nesting too deep");
+    }
+    var s: *u8 = a -> host -> alloc(a -> host -> user, a -> v.capacity);
+    if s == null(*u8) {
+        return vim_error(&a -> v, "Cannot allocate script");
+    }
+    var n: isize = read_document(a, path, s);
+    var ok: bool = false;
+    if n < 0isize {
+        vim_error(&a -> v, "Cannot open script");
+    } else if keys {
+        ok = replay(a, s, n as usize);
+    } else {
+        a -> depth = a -> depth + 1usize;
+        ok = ex_script(a, s, n as usize);
+        a -> depth = a -> depth - 1usize;
+    }
+    if !a -> host -> free(a -> host -> user, s, a -> v.capacity) {
+        return vim_error(&a -> v, "Cannot release script");
+    }
+    return ok;
+}
+
+fn script_line(s: *u8, n: usize, pos: *usize, buf: *u8) -> usize {
+    var i: usize = *pos;
+    var j: usize = 0usize;
+    while i < n {
+        var c: u8 = s[i];
+        i = i + 1usize;
+        if c == 10u8 {
+            break;
+        }
+        if c == 22u8 && i < n {
+            c = s[i];
+            i = i + 1usize;
+        }
+        if j == 1023usize || c == 0u8 {
+            return MISS;
+        }
+        buf[j] = c;
+        j = j + 1usize;
+    }
+    buf[j] = 0u8;
+    *pos = i;
+    return j;
+}
+
+// End a partial mapping after the host input timeout.
+fn vim_flush(a: *VimSession) -> bool {
+    var count: usize = a -> queue_size;
+    a -> queue_size = 0usize;
+    var keys: [u8; 64] = uninit;
+    vim_copy(&keys[0usize], &a -> queued[0usize], count);
+    var i: usize = 0usize;
+    while i < count && !a -> quit {
+        if !unmapped(a, keys[i] as usize) {
+            return false;
+        }
+        i = i + 1usize;
+    }
+    return true;
+}
+
+// Send one UTF-8 byte or a VIM_* event. Read v.message on failure.
+fn vim_send(a: *VimSession, key: usize) -> bool {
+    if key >= 256usize || key == 0usize || a -> map_count == 0usize || a -> v.mode != 0u8 || a -> v.pending != 0u8 || a -> waiting != 0u8 {
+        if a -> queue_size != 0usize && !vim_flush(a) {
+            return false;
+        }
+        return unmapped(a, key);
+    }
+    a -> queued[a -> queue_size] = key as u8;
+    a -> queue_size = a -> queue_size + 1usize;
+    a -> queued[a -> queue_size] = 0u8;
+    var i: usize = 0usize;
+    while i < a -> map_count {
+        var m: *Mapping = &a -> maps[i];
+        if prefix(&m -> lhs[0usize], &a -> queued[0usize]) {
+            if m -> length > a -> queue_size {
+                return true;
+            }
+            a -> queue_size = 0usize;
+            var rhs: [u8; 1024] = uninit;
+            var len: usize = vim_len(&m -> rhs[0usize]);
+            vim_copy(&rhs[0usize], &m -> rhs[0usize], len);
+            return replay(a, &rhs[0usize], len);
+        }
+        i = i + 1usize;
+    }
+    return vim_flush(a);
+}

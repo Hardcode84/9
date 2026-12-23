@@ -1,0 +1,429 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Patterns are byte oriented. Each node describes one atom and its repetition.
+const MISS: usize = 0xffffffffffffffffusize;
+record Atom {
+    next: usize;
+    min: usize;
+    max: usize;
+    test: [bool; 256];
+    kind: u8;
+    lazy: bool;
+}
+record Pattern {
+    atoms: [Atom; 128];
+    used: usize;
+    line: usize;
+    begin: usize;
+    end: usize;
+    budget: usize;
+    text: *u8;
+    previous: *u8;
+}
+
+fn hex_digit(c: u8) -> bool {
+    return vim_digit(c) || ((c | 32u8) >= 97u8 && (c | 32u8) <= 102u8);
+}
+
+fn rx_class(c: u8, k: u8) -> bool {
+    var lower: u8 = k | 32u8;
+    var hit: bool = false;
+    if lower == *"s" {
+        hit = vim_space(c);
+    }
+    if lower == *"d" {
+        hit = vim_digit(c);
+    }
+    if lower == *"o" {
+        hit = c >= 48u8 && c <= 55u8;
+    }
+    if lower == *"x" {
+        hit = hex_digit(c);
+    }
+    if lower == *"a" {
+        hit = vim_letter(c);
+    }
+    if lower == *"l" {
+        hit = c >= 97u8 && c <= 122u8;
+    }
+    if lower == *"u" {
+        hit = c >= 65u8 && c <= 90u8;
+    }
+    if lower == *"h" {
+        hit = vim_letter(c) || c == *"_";
+    }
+    if lower == *"w" {
+        hit = vim_class(c) == 1usize && c < 128u8;
+    }
+    return hit == (k == lower);
+}
+
+fn rx_code(s: **u8) -> usize {
+    var kind: u8 = **s;
+    var base: usize = 16usize;
+    var max: usize = 2usize;
+    if kind == *"o" {
+        base = 8usize;
+        max = 3usize;
+    } else if kind == *"u" {
+        max = 4usize;
+    } else if kind != *"x" {
+        return MISS;
+    }
+    var n: usize = 0usize;
+    var i: usize = 1usize;
+    while i <= max {
+        var c: u8 = (*s)[i];
+        var digit: usize = c as usize - 48usize;
+        if vim_letter(c) {
+            digit = (c | 32u8) as usize - 87usize;
+        }
+        if digit >= base || n * base + digit > 255usize {
+            break;
+        }
+        n = n * base + digit;
+        i = i + 1usize;
+    }
+    if i == 1usize {
+        return MISS;
+    }
+    * s = *s + i as isize;
+    return n;
+}
+
+fn rx_byte(s: **u8) -> usize {
+    var c: u8 = **s;
+    *s = *s + 1isize;
+    if c != 92u8 {
+        return c as usize;
+    }
+    var code: usize = rx_code(s);
+    if code != MISS {
+        return code;
+    }
+    if **s == *"t" {
+        *s = *s + 1isize;
+        return 9usize;
+    }
+    if vim_has("]\\-^", **s) {
+        c = **s;
+        *s = *s + 1isize;
+    }
+    return c as usize;
+}
+
+fn rx_set(t: *Atom, s: **u8) -> bool {
+    var neg: bool = **s == *"^";
+    if neg {
+        *s = *s + 1isize;
+    }
+    var i: usize = 0usize;
+    while i < 256usize {
+        t -> test[i] = neg;
+        i = i + 1usize;
+    }
+    while **s != 0u8 {
+        i = rx_byte(s);
+        var high: usize = i;
+        if **s == *"-" && (*s)[1usize] != *"]" && (*s)[1usize] != 0u8 {
+            *s = *s + 1isize;
+            high = rx_byte(s);
+            if high < i {
+                return false;
+            }
+        }
+        while i <= high {
+            t -> test[i] = !neg;
+            i = i + 1usize;
+        }
+        if **s == *"]" {
+            *s = *s + 1isize;
+            return true;
+        }
+    }
+    return false;
+}
+
+fn rx_escape(t: *Atom, s: **u8) -> bool {
+    if **s == *"_" {
+        *s = *s + 1isize;
+    }
+    var k: u8 = **s;
+    if k == 0u8 {
+        return false;
+    }
+    * s = *s + 1isize;
+    if k == *"%" {
+        var code: usize = rx_code(s);
+        if code == MISS {
+            return false;
+        }
+        t -> test[code] = true;
+    } else if vim_has("sdoxahwlu", k | 32u8) {
+        var i: usize = 0usize;
+        while i < 256usize {
+            t -> test[i] = rx_class(i as u8, k);
+            i = i + 1usize;
+        }
+    } else if k == *"t" {
+        t -> test[9usize] = true;
+    } else if !vim_letter(k) && !vim_digit(k) {
+        t -> test[k as usize] = true;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+fn rx_atom(t: *Atom, s: **u8) -> bool {
+    var c: u8 = **s;
+    *s = *s + 1isize;
+    if vim_has("^$~", c) {
+        t -> kind = c;
+        return true;
+    }
+    t -> kind = *"c";
+    if c == *"[" {
+        return rx_set(t, s);
+    }
+    var i: usize = 0usize;
+    while i < 256usize {
+        t -> test[i] = c == *".";
+        i = i + 1usize;
+    }
+    if c == 92u8 {
+        return rx_escape(t, s);
+    }
+    t -> test[c as usize] = true;
+    return true;
+}
+
+fn rx_quant(t: *Atom, s: **u8) -> bool {
+    t -> min = 1usize;
+    t -> max = 1usize;
+    t -> lazy = false;
+    if **s == *"*" {
+        t -> min = 0usize;
+        t -> max = MISS;
+        *s = *s + 1isize;
+    } else if prefix(*s, "\\+") {
+        t -> max = MISS;
+        *s = *s + 2isize;
+    } else if prefix(*s, "\\=") {
+        t -> min = 0usize;
+        *s = *s + 2isize;
+    } else if prefix(*s, "\\{") {
+        *s = *s + 2isize;
+        if **s == *"-" {
+            t -> lazy = true;
+            *s = *s + 1isize;
+        }
+        t -> min = decimal(s);
+        t -> max = t -> min;
+        if **s == *"," {
+            *s = *s + 1isize;
+            t -> max = MISS;
+            if vim_digit(**s) {
+                t -> max = decimal(s);
+            }
+        }
+        if **s != *"}" || t -> max < t -> min {
+            return false;
+        }
+        * s = *s + 1isize;
+    }
+    return true;
+}
+
+fn rx_parse(r: *Pattern, s: **u8) -> bool {
+    while **s != 0u8 && !prefix(*s, "\\)") {
+        if r -> used == 128usize {
+            return false;
+        }
+        var t: *Atom = &r -> atoms[r -> used];
+        r -> used = r -> used + 1usize;
+        if prefix(*s, "\\(") || prefix(*s, "\\%(") {
+            if (*s)[1usize] == *"%" {
+                *s = *s + 1isize;
+            }
+            * s = *s + 2isize;
+            if !rx_parse(r, s) || **s == 0u8 {
+                return false;
+            }
+            * s = *s + 2isize;
+            t -> kind = *"(";
+            if prefix(*s, "\\@<=") || prefix(*s, "\\@<!") {
+                t -> kind = (*s)[3usize];
+                *s = *s + 4isize;
+            } else if prefix(*s, "\\@>") {
+                *s = *s + 3isize;
+            }
+        } else if prefix(*s, "\\|") {
+            t -> kind = *"|";
+            *s = *s + 2isize;
+        } else if !rx_atom(t, s) {
+            return false;
+        }
+        t -> next = r -> used;
+        if !rx_quant(t, s) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn compile_pattern(a: *VimSession, r: *Pattern, s: *u8) -> bool {
+    r -> used = 0usize;
+    r -> line = 0usize;
+    r -> budget = 100000000usize;
+    r -> text = a -> v.text.data;
+    r -> previous = &a -> replacement[0usize];
+    if prefix(s, "\\%#=") && vim_has("012", s[4usize]) {
+        s = s + 5isize;
+    }
+    if prefix(s, "\\%") && vim_digit(s[2usize]) {
+        s = s + 2isize;
+        r -> line = decimal(&s);
+        if *s != *"l" {
+            return vim_error(&a -> v, "Invalid line assertion");
+        }
+        s = s + 1isize;
+    }
+    if !rx_parse(r, &s) || *s != 0u8 {
+        return vim_error(&a -> v, "Invalid or unsupported pattern");
+    }
+    return true;
+}
+
+fn rx_once(r: *Pattern, i: usize, p: usize) -> usize {
+    var t: *Atom = &r -> atoms[i];
+    var k: u8 = t -> kind;
+    if k == *"c" {
+        if p < r -> end && t -> test[r -> text[p] as usize] {
+            return p + 1usize;
+        }
+    } else if k == *"^" {
+        if p == r -> begin {
+            return p;
+        }
+    } else if k == *"$" {
+        if p == r -> end {
+            return p;
+        }
+    } else if k == *"~" {
+        var j: usize = 0usize;
+        while r -> previous[j] != 0u8 {
+            if p == r -> end || r -> text[p] != r -> previous[j] {
+                return MISS;
+            }
+            p = p + 1usize;
+            j = j + 1usize;
+        }
+        return p;
+    } else if k == *"(" {
+        return rx_match(r, i + 1usize, t -> next, p);
+    } else {
+        return rx_behind(r, i, p);
+    }
+    return MISS;
+}
+
+fn rx_behind(r: *Pattern, i: usize, p: usize) -> usize {
+    var t: *Atom = &r -> atoms[i];
+    var k: u8 = t -> kind;
+    var q: usize = r -> begin;
+    while q <= p && r -> budget != 0usize {
+        if rx_match(r, i + 1usize, t -> next, q) == p {
+            if k == *"=" {
+                return p;
+            }
+            return MISS;
+        }
+        q = q + 1usize;
+    }
+    if k == *"!" {
+        return p;
+    }
+    return MISS;
+}
+
+fn rx_sequence(r: *Pattern, i: usize, end: usize, p: usize) -> usize {
+    if r -> budget == 0usize {
+        return MISS;
+    }
+    r -> budget = r -> budget - 1usize;
+    if i == end || r -> atoms[i].kind == *"|" {
+        return p;
+    }
+    var t: *Atom = &r -> atoms[i];
+    var count: usize = 0usize;
+    var start: usize = p;
+    while count < t -> max && r -> budget != 0usize {
+        if t -> lazy && count >= t -> min {
+            var hit: usize = rx_sequence(r, t -> next, end, p);
+            if hit != MISS {
+                return hit;
+            }
+        }
+        r -> budget = r -> budget - 1usize;
+        var q: usize = rx_once(r, i, p);
+        if q == MISS {
+            break;
+        }
+        count = count + 1usize;
+        if q == p {
+            break;
+        }
+        p = q;
+    }
+    return rx_finish(r, i, end, p, count, start);
+}
+
+fn rx_finish(r: *Pattern, i: usize, end: usize, p: usize, count: usize, start: usize) -> usize {
+    var t: *Atom = &r -> atoms[i];
+    while count >= t -> min && r -> budget != 0usize {
+        var result: usize = rx_sequence(r, t -> next, end, p);
+        if result != MISS {
+            return result;
+        }
+        if count == t -> min || t -> lazy {
+            break;
+        }
+        count = count - 1usize;
+        if t -> kind == *"c" {
+            p = p - 1usize;
+        } else {
+            p = start;
+            var j: usize = 0usize;
+            while j < count {
+                if r -> budget == 0usize {
+                    return MISS;
+                }
+                r -> budget = r -> budget - 1usize;
+                p = rx_once(r, i, p);
+                if p == MISS {
+                    return MISS;
+                }
+                j = j + 1usize;
+            }
+        }
+    }
+    return MISS;
+}
+
+fn rx_match(r: *Pattern, i: usize, end: usize, p: usize) -> usize {
+    while i < end {
+        var result: usize = rx_sequence(r, i, end, p);
+        if result != MISS || r -> budget == 0usize {
+            return result;
+        }
+        while i < end && r -> atoms[i].kind != *"|" {
+            i = r -> atoms[i].next;
+        }
+        if i == end {
+            return MISS;
+        }
+        i = i + 1usize;
+    }
+    return p;
+}

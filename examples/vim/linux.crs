@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn write_all(fd: usize, s: *u8, n: usize) -> bool {
+    while n != 0usize {
+        var wrote: isize = sys(1usize, fd, s as usize, n);
+        if wrote == -4isize {
+            continue;
+        }
+        if wrote <= 0isize {
+            return false;
+        }
+        n = n - wrote as usize;
+        s = s + wrote;
+    }
+    return true;
+}
+
+fn file_read(user: *u8, path: *u8, data: *u8, cap: usize) -> isize {
+    var fd: isize = sys(2usize, path as usize, 0usize, 0usize);
+    if fd < 0isize {
+        return fd;
+    }
+    var used: usize = 0usize;
+    var status: isize = 0isize;
+    while true {
+        if used == cap {
+            status = -27isize;
+            break;
+        }
+        var got: isize = sys(0usize, fd as usize, &data[used] as usize, cap - used);
+        if got == -4isize {
+            continue;
+        }
+        if got <= 0isize {
+            status = got;
+            break;
+        }
+        used = used + got as usize;
+    }
+    if sys(3usize, fd as usize, 0usize, 0usize) != 0isize {
+        return -5isize;
+    }
+    if status < 0isize {
+        return status;
+    }
+    return used as isize;
+}
+
+// Linux x86-64 stat ABI.
+record FileStat {
+    device: usize;
+    inode: usize;
+    links: usize;
+    mode: u32;
+    uid: u32;
+    gid: u32;
+    pad: u32;
+    rest: [usize; 14];
+}
+
+fn regular(fd: usize, stat: *FileStat) -> bool {
+    return sys(5usize, fd, stat as usize, 0usize) == 0isize && (stat -> mode & 0xf000u32) == 0x8000u32;
+}
+
+fn append_file(path: *u8, data: *u8, n: usize) -> bool {
+    // O_WRONLY | O_CREAT | O_APPEND | O_NONBLOCK | O_NOFOLLOW.
+    var fd: isize = sys(2usize, path as usize, 0x20c41usize, 438usize);
+    if fd < 0isize {
+        return false;
+    }
+    var stat: FileStat = uninit;
+    var ok: bool = regular(fd as usize, &stat) && write_all(fd as usize, data, n);
+    return sys(3usize, fd as usize, 0usize, 0usize) == 0isize && ok;
+}
+
+fn temporary_path(path: *u8, out: *u8) -> bool {
+    var end: usize = vim_len(path);
+    while end > 0usize && path[end - 1usize] != *"/" {
+        end = end - 1usize;
+    }
+    if end + 24usize > 4096usize {
+        return false;
+    }
+    var nonce: [u8; 8] = uninit;
+    if sys(318usize, &nonce as usize, 8usize, 0usize) != 8isize {
+        return false;
+    }
+    vim_copy(out, path, end);
+    vim_copy(&out[end], ".crvim-", 7usize);
+    end = end + 7usize;
+    var i: usize = 0usize;
+    while i < 8usize {
+        out[end] = "0123456789abcdef"[(nonce[i] >> 4u8) as usize];
+        out[end + 1usize] = "0123456789abcdef"[(nonce[i] & 15u8) as usize];
+        i = i + 1usize;
+        end = end + 2usize;
+    }
+    out[end] = 0u8;
+    return true;
+}
+
+fn replacement_mode(path: *u8, stat: *FileStat) -> bool {
+    // Reject links and metadata that cannot be preserved by a simple rename.
+    var fd: isize = sys(2usize, path as usize, 0x20801usize, 0usize);
+    if fd == -2isize {
+        stat -> mode = 0u32;
+        return true;
+    }
+    if fd < 0isize {
+        return false;
+    }
+    var ok: bool = regular(fd as usize, stat) && stat -> links == 1usize && (
+        stat -> mode & 0xe00u32
+    ) == 0u32 && sys(196usize, fd as usize, 0usize, 0usize) == 0isize;
+    return sys(3usize, fd as usize, 0usize, 0usize) == 0isize && ok;
+}
+
+fn publish(temp: *u8, path: *u8, stat: *FileStat) -> bool {
+    // RENAME_NOREPLACE prevents a race with creation of a new file.
+    var flags: usize = 1usize;
+    if stat -> mode != 0u32 {
+        var current: FileStat = uninit;
+        if sys(6usize, path as usize, &current as usize, 0usize) != 0isize || current.inode != stat -> inode || current.device != stat -> device {
+            return false;
+        }
+        flags = 0usize;
+    }
+    var cwd: usize = (-100isize) as usize;
+    return syscall(316usize, cwd, temp as usize, cwd, path as usize, flags, 0usize) == 0isize;
+}
+
+fn write_temp(fd: usize, data: *u8, n: usize, stat: *FileStat) -> bool {
+    if stat -> mode != 0u32 {
+        var actual: FileStat = uninit;
+        if !regular(fd, &actual) || actual.uid != stat -> uid || actual.gid != stat -> gid {
+            return false;
+        }
+        if sys(91usize, fd, (stat -> mode & 511u32) as usize, 0usize) != 0isize {
+            return false;
+        }
+    }
+    return write_all(fd, data, n) && sys(74usize, fd, 0usize, 0usize) == 0isize;
+}
+
+fn file_write(
+    user: *u8,
+    path: *u8,
+    data: *u8,
+    n: usize,
+    replace: bool,
+    append: bool
+) -> bool {
+    if append {
+        return append_file(path, data, n);
+    }
+    var stat: FileStat = uninit;
+    stat.mode = 0u32;
+    if replace && !replacement_mode(path, &stat) {
+        return false;
+    }
+    var name: [u8; 4096] = uninit;
+    var temp: *u8 = &name[0usize];
+    if !temporary_path(path, temp) {
+        return false;
+    }
+    var mode: usize = 438usize;
+    if stat.mode != 0u32 {
+        mode = 384usize;
+    }
+    var fd: isize = sys(2usize, temp as usize, 193usize, mode);
+    if fd < 0isize {
+        return false;
+    }
+    var ok: bool = write_temp(fd as usize, data, n, &stat);
+    if sys(3usize, fd as usize, 0usize, 0usize) == 0isize && ok && publish(temp, path, &stat) {
+        return true;
+    }
+    if sys(87usize, temp as usize, 0usize, 0usize) != 0isize {
+        var error: *u8 = "Cannot remove temporary file\n";
+        write_all(2usize, error, vim_len(error));
+    }
+    return false;
+}
+
+fn allocate(user: *u8, n: usize) -> *u8 {
+    var addr: isize = syscall(9usize, 0usize, n, 3usize, 34usize, ~0usize, 0usize);
+    if addr < 0isize {
+        return null(*u8);
+    }
+    return addr as usize as *u8;
+}
+
+fn release(user: *u8, p: *u8, n: usize) -> bool {
+    return sys(11usize, p as usize, n, 0usize) == 0isize;
+}

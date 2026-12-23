@@ -1,0 +1,347 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const RAW: u8 = 0u8;
+const UTF8: u8 = 1u8;
+const UTF16: u8 = 2u8;
+const UTF16LE: u8 = 3u8;
+const UCS4: u8 = 4u8;
+const UCS4LE: u8 = 5u8;
+const LATIN1: u8 = 6u8;
+
+record FileFormat {
+    encoding: u8;
+    bom: bool;
+    dos: bool;
+}
+
+fn encoding_name(enc: u8) -> *u8 {
+    if enc == UTF8 {
+        return "utf-8";
+    }
+    if enc == UTF16 {
+        return "utf-16";
+    }
+    if enc == UTF16LE {
+        return "utf-16le";
+    }
+    if enc == UCS4 {
+        return "ucs-4";
+    }
+    if enc == UCS4LE {
+        return "ucs-4le";
+    }
+    if enc == LATIN1 {
+        return "latin1";
+    }
+    return "";
+}
+
+fn encoding_id(name: *u8) -> u8 {
+    if same(name, "latin-1") {
+        return LATIN1;
+    }
+    if same(name, "ucs-2") {
+        return UTF16;
+    }
+    if same(name, "ucs-2le") {
+        return UTF16LE;
+    }
+    var i: u8 = 1u8;
+    while i <= LATIN1 {
+        if same(name, encoding_name(i)) {
+            return i;
+        }
+        i = i + 1u8;
+    }
+    return RAW;
+}
+
+fn unit_bytes(enc: u8) -> usize {
+    if enc == UCS4 || enc == UCS4LE {
+        return 4usize;
+    }
+    return 2usize;
+}
+
+fn read_unit(s: *u8, enc: u8) -> usize {
+    var width: usize = unit_bytes(enc);
+    var value: usize = 0usize;
+    var i: usize = 0usize;
+    while i < width {
+        var index: usize = i;
+        if (enc & 1u8) != 0u8 {
+            index = width - 1usize - i;
+        }
+        value = value * 256usize + s[index] as usize;
+        i = i + 1usize;
+    }
+    return value;
+}
+
+fn write_unit(s: *u8, enc: u8, value: usize) -> usize {
+    var width: usize = unit_bytes(enc);
+    var i: usize = 0usize;
+    while i < width {
+        var index: usize = width - 1usize - i;
+        if (enc & 1u8) != 0u8 {
+            index = i;
+        }
+        s[index] = value as u8;
+        value = value >> 8usize;
+        i = i + 1usize;
+    }
+    return width;
+}
+
+fn detect(s: *u8, n: usize) -> u8 {
+    if n >= 4usize {
+        if read_unit(s, UCS4) == 65279usize {
+            return UCS4;
+        }
+        if read_unit(s, UCS4LE) == 65279usize {
+            return UCS4LE;
+        }
+    }
+    if n >= 2usize {
+        if read_unit(s, UTF16) == 65279usize {
+            return UTF16;
+        }
+        if read_unit(s, UTF16LE) == 65279usize {
+            return UTF16LE;
+        }
+    }
+    if n >= 3usize && prefix(s, "\xef\xbb\xbf") {
+        return UTF8;
+    }
+    return LATIN1;
+}
+
+fn read_scalar(s: *u8, n: usize, i: *usize, enc: u8) -> usize {
+    if enc == UTF8 {
+        return vim_decode(s, n, i);
+    }
+    var p: usize = *i;
+    if enc == LATIN1 {
+        *i = p + 1usize;
+        return s[p] as usize;
+    }
+    var width: usize = unit_bytes(enc);
+    if n - p < width {
+        return VIM_INVALID;
+    }
+    var code: usize = read_unit(&s[p], enc);
+    *i = p + width;
+    if width == 2usize && code >= 55296usize && code < 56320usize {
+        if n - *i < 2usize {
+            return VIM_INVALID;
+        }
+        var low: usize = read_unit(&s[*i], enc);
+        if low < 56320usize || low >= 57344usize {
+            return VIM_INVALID;
+        }
+        * i = *i + 2usize;
+        code = 65536usize + (code - 55296usize) * 1024usize + low - 56320usize;
+    }
+    if !vim_scalar(code) {
+        return VIM_INVALID;
+    }
+    return code;
+}
+
+fn transcode_in(a: *VimSession, s: *u8, n: usize, enc: u8, out: *u8) -> usize {
+    var i: usize = 0usize;
+    var j: usize = 0usize;
+    if enc != LATIN1 {
+        read_scalar(s, n, &i, enc);
+    }
+    while i < n {
+        var cp: usize = read_scalar(s, n, &i, enc);
+        if cp == VIM_INVALID || j > a -> v.capacity - 4usize {
+            return MISS;
+        }
+        j = j + vim_encode(&out[j], cp);
+    }
+    if j >= a -> v.capacity {
+        return MISS;
+    }
+    return j;
+}
+
+fn dos_lines(s: *u8, n: usize) -> bool {
+    var i: usize = 0usize;
+    var found: bool = false;
+    while i < n {
+        if s[i] == 10u8 {
+            if i == 0usize || s[i - 1usize] != 13u8 {
+                return false;
+            }
+            found = true;
+        }
+        i = i + 1usize;
+    }
+    return found;
+}
+
+fn collapse_crlf(s: *u8, n: usize) -> usize {
+    var i: usize = 0usize;
+    var j: usize = 0usize;
+    while i < n {
+        if s[i] == 13u8 && i + 1usize < n && s[i + 1usize] == 10u8 {
+            i = i + 1usize;
+        }
+        s[j] = s[i];
+        i = i + 1usize;
+        j = j + 1usize;
+    }
+    return j;
+}
+
+fn expand_crlf(a: *VimSession, s: *u8, n: usize) -> usize {
+    var i: usize = 0usize;
+    var j: usize = 0usize;
+    while i < n {
+        if j == a -> v.capacity {
+            return MISS;
+        }
+        if s[i] == 10u8 {
+            a -> scratch[j] = 13u8;
+            j = j + 1usize;
+            if j == a -> v.capacity {
+                return MISS;
+            }
+        }
+        a -> scratch[j] = s[i];
+        i = i + 1usize;
+        j = j + 1usize;
+    }
+    return j;
+}
+
+fn decode_file(a: *VimSession, n: usize) -> bool {
+    var enc: u8 = RAW;
+    var data: *u8 = a -> scratch;
+    if a -> detect_bom && !a -> binary {
+        enc = detect(data, n);
+        var converted: usize = transcode_in(a, data, n, enc, a -> converted);
+        if converted == MISS && enc != LATIN1 {
+            enc = LATIN1;
+            converted = transcode_in(a, data, n, enc, a -> converted);
+        }
+        if converted == MISS {
+            return vim_error(&a -> v, "Decoded file too large");
+        }
+        data = a -> converted;
+        n = converted;
+    }
+    a -> format = make FileFormat {
+        encoding: enc,
+        bom: enc != RAW && enc != LATIN1,
+        dos: !a -> binary && !a -> unix_only && dos_lines(data, n)
+    };
+    if a -> format.dos {
+        n = collapse_crlf(data, n);
+    }
+    vim_copy(a -> v.text.data, data, n);
+    vim_loaded(&a -> v, n);
+    return true;
+}
+
+fn write_scalar(out: *u8, enc: u8, cp: usize) -> usize {
+    if enc == UTF8 {
+        return vim_encode(out, cp);
+    }
+    if enc == LATIN1 {
+        if cp > 255usize {
+            return 0usize;
+        }
+        * out = cp as u8;
+        return 1usize;
+    }
+    if unit_bytes(enc) == 2usize && cp >= 65536usize {
+        cp = cp - 65536usize;
+        write_unit(out, enc, 55296usize + cp / 1024usize);
+        write_unit(out + 2isize, enc, 56320usize + cp % 1024usize);
+        return 4usize;
+    }
+    return write_unit(out, enc, cp);
+}
+
+fn encode_file(a: *VimSession, s: *u8, n: usize, append: bool) -> usize {
+    var enc: u8 = a -> format.encoding;
+    var out: *u8 = a -> converted;
+    var j: usize = 0usize;
+    if a -> format.bom && enc != LATIN1 && !append {
+        j = write_scalar(out, enc, 65279usize);
+    }
+    var i: usize = 0usize;
+    while i < n {
+        var cp: usize = vim_decode(s, n, &i);
+        if cp == VIM_INVALID || j > a -> v.capacity - 4usize {
+            return MISS;
+        }
+        var count: usize = write_scalar(&out[j], enc, cp);
+        if count == 0usize {
+            return MISS;
+        }
+        j = j + count;
+    }
+    return j;
+}
+
+fn redirect(a: *VimSession, path: *u8, force: bool) -> bool {
+    if same(path, "END") {
+        if !a -> host -> write(
+            a -> host -> user,
+            &a -> redirect[0usize],
+            "\n",
+            1usize,
+            false,
+            true
+        ) {
+            return vim_error(&a -> v, "Cannot finish redirection");
+        }
+        a -> redirect[0usize] = 0u8;
+        return true;
+    }
+    if *path != *">" {
+        return vim_error(&a -> v, "Expected >file or >>file");
+    }
+    path = path + 1isize;
+    var append: bool = *path == *">";
+    if append {
+        path = path + 1isize;
+    }
+    path = skip(path);
+    if !a -> host -> write(a -> host -> user, path, "\n", 1usize, force, append) {
+        return vim_error(&a -> v, "Cannot redirect");
+    }
+    vim_copy(&a -> redirect[0usize], path, vim_len(path) + 1usize);
+    return true;
+}
+
+fn show_setting(a: *VimSession, word: *u8) -> bool {
+    var title: *u8 = "\n  fileencoding=";
+    var value: *u8 = encoding_name(a -> format.encoding);
+    if same(word, "bomb?") {
+        title = "\n";
+        value = "nobomb";
+        if a -> format.bom {
+            value = "  bomb";
+        }
+    }
+    var out: *u8 = &a -> setting[0usize];
+    vim_copy(out, title, vim_len(title));
+    vim_copy(out + vim_len(title) as isize, value, vim_len(value) + 1usize);
+    a -> v.message = out + 1isize;
+    if a -> redirect[0usize] != 0u8 && !a -> host -> write(
+        a -> host -> user,
+        &a -> redirect[0usize],
+        out,
+        vim_len(out),
+        false,
+        true
+    ) {
+        return vim_error(&a -> v, "Cannot write setting");
+    }
+    return true;
+}

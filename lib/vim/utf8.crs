@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const VIM_INVALID: usize = 1114112usize;
+
+fn vim_scalar(cp: usize) -> bool {
+    return cp < VIM_INVALID && (cp < 55296usize || cp >= 57344usize);
+}
+
+// Return VIM_INVALID for an incomplete or invalid sequence. Consume one byte on error.
+fn vim_decode(s: *u8, n: usize, i: *usize) -> usize {
+    var p: usize = *i;
+    var c: usize = s[p] as usize;
+    *i = p + 1usize;
+    if c < 128usize {
+        return c;
+    }
+    if c < 194usize || c > 244usize {
+        return VIM_INVALID;
+    }
+    var width: usize = 2usize;
+    var min: usize = 128usize;
+    if c >= 240usize {
+        width = 4usize;
+        min = 65536usize;
+    } else if c >= 224usize {
+        width = 3usize;
+        min = 2048usize;
+    }
+    if n - p < width {
+        return VIM_INVALID;
+    }
+    c = c & (127usize >> width);
+    var j: usize = 1usize;
+    while j < width {
+        var next: usize = s[p + j] as usize;
+        if (next & 192usize) != 128usize {
+            return VIM_INVALID;
+        }
+        c = c * 64usize + (next & 63usize);
+        j = j + 1usize;
+    }
+    if c < min || !vim_scalar(c) {
+        return VIM_INVALID;
+    }
+    * i = p + width;
+    return c;
+}
+
+fn vim_encode(out: *u8, cp: usize) -> usize {
+    if cp < 128usize {
+        out[0usize] = cp as u8;
+        return 1usize;
+    }
+    var n: usize = 2usize;
+    if cp >= 65536usize {
+        n = 4usize;
+    } else if cp >= 2048usize {
+        n = 3usize;
+    }
+    var i: usize = n;
+    while i > 1usize {
+        i = i - 1usize;
+        out[i] = (128usize | (cp & 63usize)) as u8;
+        cp = cp >> 6usize;
+    }
+    out[0usize] = (256usize - (256usize >> n) + cp) as u8;
+    return n;
+}

@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Feed bytes in order. A timeout ends a pending Escape key.
+record Decoder {
+    state: u8;
+}
+
+const WAIT_KEY: usize = 512usize;
+const BAD_KEY: usize = 513usize;
+fn decode(d: *Decoder, c: u8) -> usize {
+    var state: u8 = d -> state;
+    d -> state = 0u8;
+    if state == 0u8 {
+        if c != 27u8 {
+            return c as usize;
+        }
+        d -> state = 1u8;
+        return WAIT_KEY;
+    }
+    if state == 1u8 && (c == *"[" || c == *"O") {
+        d -> state = 2u8;
+        return WAIT_KEY;
+    }
+    if state == 2u8 {
+        if c == *"3" {
+            d -> state = 3u8;
+            return WAIT_KEY;
+        }
+        return cursor_key(c);
+    }
+    if state == 3u8 && c == *"~" {
+        return VIM_DELETE;
+    }
+    return BAD_KEY;
+}
+
+fn cursor_key(c: u8) -> usize {
+    if c == *"A" {
+        return VIM_UP;
+    }
+    if c == *"B" {
+        return VIM_DOWN;
+    }
+    if c == *"C" {
+        return VIM_RIGHT;
+    }
+    if c == *"D" {
+        return VIM_LEFT;
+    }
+    if c == *"H" {
+        return VIM_HOME;
+    }
+    if c == *"F" {
+        return VIM_END;
+    }
+    return BAD_KEY;
+}

@@ -386,6 +386,23 @@ endif
 
 PARALLEL = $(or $(shell python3 tests/prepare.py --build $(BUILD) --sources parallel/package.crs),$(error Stage package query failed))
 
+ifeq ($(PROFILE),linux_x64)
+.PHONY: vim check-vim check-vim-upstream check-vim-ssh
+vim: all
+	$(BUILD)/crust examples/vim/main.crs
+
+check-vim: vim
+	$(BUILD)/crust examples/vim/main.crs --embedded
+	$(BUILD)/crust stages/build/run.crs stages/ccn/tool.crs -w --CCN 15 -- lib/vim/*.crs examples/vim/*.crs
+	python3 tests/vim.py
+
+check-vim-upstream: vim
+	python3 tests/vim.py --upstream build/vim-upstream
+
+check-vim-ssh: vim
+	python3 tests/vim.py --ssh
+endif
+
 .PHONY: test-tools check-parallel check-tasks
 
 check-tasks: all

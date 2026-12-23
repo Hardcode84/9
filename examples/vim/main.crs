@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0
+
+host_source(run, "../../stages/build/load.crs");
+if !application_setup(run, "../..") {
+    return 1i32;
+};
+var stages: *StageSession = stage_open(run, "../..", "../../build/stage-cache");
+extern fn llvm_backend_build(
+    context: *CrustContext,
+    entry: *CrustDecl,
+    options: *BackendOptions
+) -> i32 = "llvm_backend_build";
+if stages == null(*StageSession) || !stage_import(stages, "stages/llvm/compiler-package.crs") {
+    return 1i32;
+};
+var target: *CrustSource = host_input(run, "../../lib/vim/buffer.crs", 1u64);
+if target == null(*CrustSource) {
+    return 1i32;
+};
+var embedded: bool = run -> argc == 1i32 && cache_strcmp(run -> argv[0usize], "--embedded") == 0i32;
+if !embedded && run -> argc != 0i32 {
+    native_error(run -> context, "expected --embedded or no arguments");
+    return 1i32;
+};
+var args: [*u8; 21] = uninit;
+args[0usize] = "--ldflag=-nostdlib";
+args[1usize] = "--ldflag=-static";
+args[2usize] = "--ldflag=-Wl,-l:Scrt1.o";
+args[3usize] = "--export=__libc_start_main";
+args[4usize] = "-o";
+args[6usize] = host_path(run, "../../lib/vim/utf8.crs");
+args[7usize] = host_path(run, "../../lib/vim/keys.crs");
+args[8usize] = host_path(run, "../../lib/vim/view.crs");
+args[9usize] = host_path(run, "../../lib/vim/commands.crs");
+args[10usize] = host_path(run, "../../lib/vim/script.crs");
+args[11usize] = host_path(run, "../../lib/vim/search.crs");
+args[12usize] = host_path(run, "../../lib/vim/registers.crs");
+args[13usize] = host_path(run, "../../lib/vim/pattern.crs");
+args[14usize] = host_path(run, "../../lib/vim/encoding.crs");
+args[15usize] = host_path(run, "../../lib/vim/session.crs");
+args[16usize] = host_path(run, "start.crs");
+var count: i32 = 21i32;
+if embedded {
+    args[5usize] = host_path(run, "../../build/crvim-embedded");
+    args[17usize] = host_path(run, "embedded.crs");
+    count = 18i32;
+} else {
+    args[5usize] = host_path(run, "../../build/crvim");
+    args[17usize] = host_path(run, "linux.crs");
+    args[18usize] = host_path(run, "input.crs");
+    args[19usize] = host_path(run, "terminal.crs");
+    args[20usize] = host_path(run, "app.crs");
+};
+return c_build(target, 0usize, count, &args[0usize], llvm_backend_build);

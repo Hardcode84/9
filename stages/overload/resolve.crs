@@ -216,7 +216,7 @@ fn ov_standard_expression(
     if kind == CRUST_E_NULL {
         return (*expression).syntax_type;
     }
-    if kind == CRUST_E_SIZEOF || kind == CRUST_E_ALIGNOF || kind == CRUST_E_OFFSETOF {
+    if kind == CRUST_E_SIZEOF || kind == CRUST_E_ALIGNOF || kind == CRUST_E_OFFSETOF || kind == CRUST_E_COUNTOF {
         return ov_type(stage, CRUST_T_USIZE, location);
     }
     if kind == CRUST_E_CAST {

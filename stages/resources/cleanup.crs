@@ -74,15 +74,6 @@ fn rs_clone_expr(stage: *RsStage, source: *CrustExpr) -> *CrustExpr {
     return rs_clone_expr_depth(stage, source, 0u32);
 }
 
-fn rs_cleanup_number(stage: *RsStage, value: u64, location: *CrustLoc) -> *CrustExpr {
-    var expression: *CrustExpr = rs_expr_node(stage, CRUST_E_INTEGER, location);
-    if expression != null(*CrustExpr) {
-        (*expression).literal_type = CRUST_T_USIZE;
-        (*expression).integer = value;
-    }
-    return expression;
-}
-
 fn rs_cleanup_binary(
     stage: *RsStage,
     op: u32,
@@ -297,14 +288,14 @@ fn rs_drop_tree(function: *RsFunction, syntax: *CrustTypeSyntax, place: *CrustEx
             function,
             &output,
             rs_place_local(function, counter, location),
-            rs_cleanup_number(stage, (*syntax).count, location),
+            rs_usize_literal(stage, (*syntax).count, location),
             location
         );
         var condition: *CrustExpr = rs_cleanup_binary(
             stage,
             CRUST_OP_GT,
             rs_place_local(function, counter, location),
-            rs_cleanup_number(stage, 0u64, location),
+            rs_usize_literal(stage, 0u64, location),
             location
         );
         var body: RsStatements = make RsStatements {
@@ -315,7 +306,7 @@ fn rs_drop_tree(function: *RsFunction, syntax: *CrustTypeSyntax, place: *CrustEx
             stage,
             CRUST_OP_SUB,
             rs_place_local(function, counter, location),
-            rs_cleanup_number(stage, 1u64, location),
+            rs_usize_literal(stage, 1u64, location),
             location
         );
         rs_assign(

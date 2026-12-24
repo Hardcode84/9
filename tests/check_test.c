@@ -212,6 +212,19 @@ static void test_complete_forms(void)
                 "record R { x: u8; } fn f() -> u8 {"
                 "return make [R; 1] { make R { x: 1u8 } }[0usize].x; }",
                 NULL);
+    source_case("count of later array", "const n:usize=countof(a); const a:[u8;_]={1u8,2u8};",
+                NULL);
+    source_case("fixed bound", "const a:[u8;2]={1u8};", "initialize every element");
+    source_case("array list type", "fn f()->unit{var a:[u8;_]={1u8,2u16};}", "type mismatch");
+    source_case("explicit zero", "const a:[u8;0]={1u8};", "must be positive");
+    source_case("count of pointer", "fn f(p:*u8)->usize{return countof(p);}",
+                "requires a fixed array");
+    source_case("count of scalar", "const a:u8=1u8;const n:usize=countof(a);",
+                "requires a fixed array");
+    source_case("count of function", "fn f()->usize{return countof(f);}", "requires a fixed array");
+    source_case("count of unknown", "fn f()->usize{return countof(missing);}", "unknown");
+    source_case("count is a value", "fn f()->unit{var a:[u8;2]=uninit;countof(a)=3usize;}",
+                "writable");
     source_case("array initializer count", "const a: [u8; 2] = make [u8; 2] { 1u8 };",
                 "every element");
     source_case("array initializer type", "const a: [u8; 1] = make [u8; 1] { 1u16 };",
@@ -377,15 +390,15 @@ done:
     crust_context_destroy(&first);
 }
 
-static void test_constant_facts(void)
+static void constant_facts_case(const char *left, const char *same, const char *different)
 {
     CrustContext first;
     CrustContext second;
     CrustContext third;
     CrustContext consumer;
-    CrustSource a = source_text("const a: u8 = -255u8;", 50);
-    CrustSource b = source_text("const b: u8 = (1u8);", 50);
-    CrustSource c = source_text("const c: u8 = 2u8;", 50);
+    CrustSource a = source_text(left, 50);
+    CrustSource b = source_text(same, 50);
+    CrustSource c = source_text(different, 50);
     CrustUnit *ua;
     CrustUnit *ub;
     CrustUnit *uc;
@@ -412,6 +425,13 @@ done:
     crust_context_destroy(&third);
     crust_context_destroy(&second);
     crust_context_destroy(&first);
+}
+
+static void test_constant_facts(void)
+{
+    constant_facts_case("const a: u8 = -255u8;", "const b: u8 = (1u8);", "const c: u8 = 2u8;");
+    constant_facts_case("const a:usize=countof(table); const table:[u8;_]={1u8,2u8};",
+                        "const b:usize=2usize;", "const c:usize=3usize;");
 }
 
 static void function_constant_case(const char *text, bool accepted, const char *message)

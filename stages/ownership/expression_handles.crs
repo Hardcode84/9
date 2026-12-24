@@ -29,6 +29,19 @@ fn os_no_operand() -> OsOperand {
 fn os_extension_kind(check: read OsCheck, kind: u32) -> u32 {
     return rs_kind(check.stage -> resources, kind);
 }
+fn os_count_operand(check: mut OsCheck, state: read OsState, expression: read CrustExpr) -> OsOperand {
+    if os_abstract_active(&check) {
+        var slot: *OsSlot = os_local(&state, expression.name);
+        var syntax: *CrustTypeSyntax = null(*CrustTypeSyntax);
+        if slot != null(*OsSlot) {
+            syntax = os_abstract_base(&check, slot -> syntax);
+        }
+        if rs_count_type(check.stage -> resources, &expression, syntax) == null(*CrustTypeSyntax) {
+            return os_no_operand();
+        }
+    }
+    return os_scalar_operand(mut check, read expression, CRUST_T_USIZE);
+}
 fn os_literal_valid(check: mut OsCheck, expression: read CrustExpr) -> bool {
     return os_abstract_literal(&check, &expression);
 }

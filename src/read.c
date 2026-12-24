@@ -31,6 +31,7 @@ enum {
     TOK_SIZEOF,
     TOK_ALIGNOF,
     TOK_OFFSETOF,
+    TOK_COUNTOF,
     TOK_TRUE,
     TOK_FALSE,
     TOK_ARROW,
@@ -99,6 +100,7 @@ static const Keyword keywords[] = {KEYWORD("label", TOK_LABEL),
                                    KEYWORD("sizeof", TOK_SIZEOF),
                                    KEYWORD("alignof", TOK_ALIGNOF),
                                    KEYWORD("offsetof", TOK_OFFSETOF),
+                                   KEYWORD("countof", TOK_COUNTOF),
                                    KEYWORD("true", TOK_TRUE),
                                    KEYWORD("false", TOK_FALSE),
                                    TYPEWORD("i8", CRUST_T_I8),
@@ -552,7 +554,22 @@ static CrustExpr *read_expr(Reader *reader);
 static CrustStmt *read_block(Reader *reader);
 static CrustStmt *read_block_contents(Reader *reader);
 
-static CrustTypeSyntax *read_type(Reader *reader)
+static void read_array_type(Reader *reader, CrustTypeSyntax *type, bool *infer)
+{
+    type->kind = CRUST_T_ARRAY;
+    type->base = read_type(reader);
+    expect(reader, ';', "';' in array type");
+    if (infer && reader->token.kind == TOK_NAME && strcmp(reader->token.name->text, "_") == 0)
+        *infer = true;
+    else if (reader->token.kind == TOK_COUNT)
+        type->count = reader->token.integer;
+    else
+        crust_fail(reader->ctx, reader->token.loc, "expected an unsuffixed decimal array count");
+    next_token(reader);
+    expect(reader, ']', "']'");
+}
+
+static CrustTypeSyntax *read_type_with_count(Reader *reader, bool *infer)
 {
     CrustTypeSyntax *type;
     enter(reader);
@@ -568,15 +585,7 @@ static CrustTypeSyntax *read_type(Reader *reader)
         type->kind = CRUST_T_POINTER;
         type->base = read_type(reader);
     } else if (take(reader, '[')) {
-        type->kind = CRUST_T_ARRAY;
-        type->base = read_type(reader);
-        expect(reader, ';', "';' in array type");
-        if (reader->token.kind != TOK_COUNT)
-            crust_fail(reader->ctx, reader->token.loc,
-                       "expected an unsuffixed decimal array count");
-        type->count = reader->token.integer;
-        next_token(reader);
-        expect(reader, ']', "']'");
+        read_array_type(reader, type, infer);
     } else if (take(reader, TOK_FN)) {
         size_t capacity = 0;
         type->kind = CRUST_T_FUNCTION;
@@ -604,6 +613,8 @@ static CrustTypeSyntax *read_type(Reader *reader)
     return type;
 }
 
+static CrustTypeSyntax *read_type(Reader *reader) { return read_type_with_count(reader, NULL); }
+
 static CrustExpr *new_expr(Reader *reader, CrustExprKind kind, CrustLoc loc)
 {
     CrustExpr *expr = NEW(reader, CrustExpr);
@@ -628,6 +639,32 @@ static void read_arguments(Reader *reader, CrustExpr *expr, int end)
         }
     }
     expect(reader, end, end == ')' ? "')'" : "'}'");
+}
+
+static CrustExpr *read_initializer(Reader *reader, CrustTypeSyntax **syntax, bool *uninitialized)
+{
+    bool infer = false;
+    CrustTypeSyntax *type = read_type_with_count(reader, &infer);
+    CrustExpr *expr;
+    *syntax = type;
+    expect(reader, '=', "'='");
+    if (infer || (type->kind == CRUST_T_ARRAY && reader->token.kind == '{')) {
+        expr = new_expr(reader, CRUST_E_ARRAY, reader->token.loc);
+        expr->syntax_type = type;
+        expect(reader, '{', "'{'");
+        read_arguments(reader, expr, '}');
+        if (infer) {
+            if (expr->arg_count == 0)
+                crust_fail(reader->ctx, expr->loc, "cannot infer an empty array count");
+            type->count = expr->arg_count;
+        }
+        return expr;
+    }
+    if (uninitialized && take(reader, TOK_UNINIT)) {
+        *uninitialized = true;
+        return NULL;
+    }
+    return read_expr(reader);
 }
 
 static CrustExpr *read_constructor(Reader *reader, CrustLoc loc)
@@ -676,6 +713,8 @@ static CrustExpr *read_numeric_expr(Reader *reader, Token token)
     return expr;
 }
 
+static CrustExpr *read_query(Reader *reader, Token token);
+
 static CrustExpr *read_primary(Reader *reader)
 {
     Token token = reader->token;
@@ -710,6 +749,22 @@ static CrustExpr *read_primary(Reader *reader)
     case TOK_MAKE:
         next_token(reader);
         return read_constructor(reader, token.loc);
+    default:
+        return read_query(reader, token);
+    }
+}
+
+static CrustExpr *read_query(Reader *reader, Token token)
+{
+    CrustExpr *expr;
+    switch (token.kind) {
+    case TOK_COUNTOF:
+        next_token(reader);
+        expr = new_expr(reader, CRUST_E_COUNTOF, token.loc);
+        expect(reader, '(', "'('");
+        expr->name = read_name(reader);
+        expect(reader, ')', "')'");
+        return expr;
     case TOK_NULL:
     case TOK_SIZEOF:
     case TOK_ALIGNOF:
@@ -952,11 +1007,7 @@ static CrustStmt *read_simple_statement(Reader *reader)
         stmt = new_stmt(reader, CRUST_S_VAR, loc);
         stmt->name = read_name(reader);
         expect(reader, ':', "':'");
-        stmt->syntax_type = read_type(reader);
-        expect(reader, '=', "'='");
-        stmt->uninitialized = take(reader, TOK_UNINIT);
-        if (!stmt->uninitialized)
-            stmt->value = read_expr(reader);
+        stmt->value = read_initializer(reader, &stmt->syntax_type, &stmt->uninitialized);
     } else if (reader->token.kind == TOK_LABEL || reader->token.kind == TOK_GOTO) {
         stmt =
             new_stmt(reader, reader->token.kind == TOK_LABEL ? CRUST_S_LABEL : CRUST_S_GOTO, loc);
@@ -1114,9 +1165,7 @@ static CrustDecl *read_declaration(Reader *reader)
         decl->kind = CRUST_D_CONST;
         decl->name = read_name(reader);
         expect(reader, ':', "':'");
-        decl->syntax_type = read_type(reader);
-        expect(reader, '=', "'='");
-        decl->init = read_expr(reader);
+        decl->init = read_initializer(reader, &decl->syntax_type, NULL);
         expect_current(reader, ';', "';'");
     } else {
         crust_fail(reader->ctx, token.loc, "expected a declaration");

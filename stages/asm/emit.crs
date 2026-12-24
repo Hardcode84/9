@@ -644,13 +644,15 @@ fn x64_emit_unary(emitter: *CrustX64Emitter, expression: *CrustExpr) -> unit {
     }
 }
 
+fn x64_integer_literal(kind: u32) -> bool {
+    return kind == CRUST_E_INTEGER || kind == CRUST_E_BOOL || kind == CRUST_E_SIZEOF || kind == CRUST_E_ALIGNOF || kind == CRUST_E_OFFSETOF || kind == CRUST_E_COUNTOF;
+}
+
 fn x64_emit_literal_expression(emitter: *CrustX64Emitter, expression: *CrustExpr) -> unit {
     if (*emitter).failed {
         return;
     }
-    if (*expression).kind == CRUST_E_INTEGER || (*expression).kind == CRUST_E_BOOL || (
-        *expression
-    ).kind == CRUST_E_SIZEOF || (*expression).kind == CRUST_E_ALIGNOF || (*expression).kind == CRUST_E_OFFSETOF {
+    if x64_integer_literal(expression -> kind) {
         x64_output_text(emitter, "\tmovabsq $0x");
         x64_output_number(emitter, (*expression).integer, 16u64, 16usize);
         x64_output_text(emitter, ", %rax\n");
@@ -880,9 +882,7 @@ fn x64_emit_scalar_constant(emitter: *CrustX64Emitter, expression: *CrustExpr) -
         if crust_type_float(type) {
             value = expression -> left -> integer ^ (1u64 << (type -> size * 8u64 - 1u64));
         }
-    } else if (*expression).kind == CRUST_E_INTEGER || (*expression).kind == CRUST_E_BOOL || (
-        *expression
-    ).kind == CRUST_E_SIZEOF || (*expression).kind == CRUST_E_ALIGNOF || (*expression).kind == CRUST_E_OFFSETOF || expression -> kind == CRUST_E_FLOAT {
+    } else if x64_integer_literal(expression -> kind) || expression -> kind == CRUST_E_FLOAT {
         value = (*expression).integer;
     } else {
         trap;

@@ -341,6 +341,14 @@ its callee in `left`. A record initializer stores fields in written order in
 list in `body`. Lists end with a null `next`. String `byte_count` includes the
 additional final zero byte.
 
+For a direct array list, both readers supply a complete `CRUST_T_ARRAY`
+type and a `CRUST_E_ARRAY` initializer. The declaration and the initializer
+share the type syntax. The reader replaces an outer `_` with the number
+of arguments before it returns the declaration or statement.
+A `CRUST_E_COUNTOF` node stores the array identifier in `name`.
+After checking, `integer` holds the element count and `type` is the
+target `usize`. Emit this value without a load or a reference to storage.
+
 The declarations in `context.units` are local definitions. A supplied binding
 does not add its provider to that list. Providers retain ownership of their
 facts. The binding operation validates incomplete or conflicting facts at

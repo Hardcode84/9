@@ -26,7 +26,8 @@ fn stream_drop(value:mut Stream)->unit {
 
 DEFINITIONS = """
 fn array_value!(T)(i:usize)->i32 {
- var a:[[i32;2];1]=make [[i32;2];1]{make [i32;2]{3i32,7i32}};
+ var a:[[i32;2];_]={make [i32;2]{3i32,7i32}};
+ if countof(a)!=1usize {trap;}
  return a[0usize][i];
 }
 
@@ -181,6 +182,7 @@ def rejection_cases():
             "operator is unavailable",
         ),
         "unused-cast": ("fn bad!(T)(value:T)->i64{return value as i64;}", "cast requires"),
+        "unused-count": ("fn bad!(T)(x:read T)->usize{return countof(x);}", "fixed array"),
         "unused-offset": ("fn bad!(T)()->usize{return offsetof(T,value);}", "visible fields"),
         "unused-uninitialized": (
             "fn bad!(T)()->T{var value:T=uninit;return move value;}",

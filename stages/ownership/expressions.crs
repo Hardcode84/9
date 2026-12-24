@@ -23,6 +23,9 @@ fn os_eval_inner(check: mut OsCheck, state: mut OsState, expression: read CrustE
     if kind == os_extension_kind(read check, RS_MOVE) {
         return os_eval_move(mut check, mut state, read expression);
     }
+    if kind == CRUST_E_COUNTOF {
+        return os_count_operand(mut check, read state, read expression);
+    }
     if kind == CRUST_E_ARRAY {
         return os_eval_array_make(mut check, mut state, read expression);
     }

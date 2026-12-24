@@ -26,7 +26,7 @@ fn c_wasm_source(context: *CrustContext, source: *CrustSource, output: *u8) -> i
     }
     var decl: *CrustDecl = parsed -> declarations;
     while decl != null(*CrustDecl) {
-        if decl -> kind == CRUST_D_FUNCTION && decl -> body != null(*CrustStmt) {
+        if decl -> kind == CRUST_D_CONST || decl -> kind == CRUST_D_FUNCTION {
             decl -> link_name = "";
             if body_test_equal(decl -> name -> text, "wasm_probe") {
                 decl -> link_name = "wasm_probe";

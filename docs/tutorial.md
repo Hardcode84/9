@@ -106,17 +106,17 @@ fn add(totals: *Totals, value: u64) -> unit {
 }
 
 fn main(argc: i32, argv: **u8) -> i32 {
-    var values: [u64; 4] = make [u64; 4] { 1u64, 2u64, 3u64, 4u64 };
+    var values: [u64; _] = { 1u64, 2u64, 3u64, 4u64 };
     var totals: Totals = make Totals { sum: 0u64, count: 0usize };
     var transform: fn(u64) -> u64 = twice;
     var index: usize = 0usize;
 
-    while index < 4usize {
+    while index < countof(values) {
         add(&totals, transform(values[index]));
         index = index + 1usize;
     }
 
-    if totals.sum != 20u64 || totals.count != 4usize { return 1i32; }
+    if totals.sum != 20u64 || totals.count != countof(values) { return 1i32; }
     if puts("Four values, doubled: total 20.") < 0i32 { return 1i32; }
     return 0i32;
 }
@@ -228,10 +228,14 @@ declarations, assignments, and returns end with a semicolon.
 `record Totals` defines a type with named fields. `make Totals { ... }` supplies
 each field's initial value. Access a field with `totals.sum`.
 
-`[u64; 4]` is a fixed array with four elements. The array count is a decimal
-number in the type; an index expression has type `usize`. The `make` expression
-supplies exactly four values. The loop keeps `index` in the range from zero
-through three.
+The reader counts the four values in the list. It gives `values` the
+fixed type `[u64; 4]`. Use `[u64; _]` when the list determines the count.
+Write `[u64; 4]` if the program must reject a list of any other size.
+
+The expression `countof(values)` gives the number of elements as a `usize`.
+The loop keeps `index` in the range from zero through three.
+If you pass a pointer to the first element to a function, pass the count
+separately. A pointer has no array count.
 
 Assigning a record or array copies its value. For example, insert this after
 the loop:

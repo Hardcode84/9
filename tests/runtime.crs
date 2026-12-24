@@ -194,6 +194,41 @@ fn runtime_layout() -> i32 {
     return 0i32;
 }
 
+const row_count: usize = countof(rows);
+const rows: [[u32; 2]; _] = {
+    make [u32; 2] {
+        4u32,
+        5u32
+    },
+    make [u32; 2] {
+        8u32,
+        9u32
+    },
+    make [u32; 2] {
+        2u32,
+        3u32
+    },
+};
+fn runtime_counts() -> i32 {
+    var trace: u32 = 0u32;
+    var _: [u32; _] = {
+        tick(&trace, 1u32),
+        tick(&trace, 2u32),
+    };
+    var countof_buffer: [u8; 7] = uninit;
+    var counts: [usize; 3] = {
+        countof(_),
+        countof(countof_buffer),
+        countof(rows)
+    };
+    if trace != 12u32 || _[1usize] != 2u32 || counts[0usize] != 2usize || counts[1usize] != 7usize {
+        return 81i32;
+    }
+    if counts[2usize] != 3usize || row_count != 3usize || rows[row_count - 1usize][0usize] != 2u32 {
+        return 82i32;
+    }
+    return 0i32;
+}
 fn runtime_evaluation_order() -> i32 {
     var trace: u32 = 0u32;
     if tick(&trace, 1u32) + tick(&trace, 2u32) != 3u32 || trace != 12u32 {
@@ -390,6 +425,10 @@ fn main(argc: i32, argv: **u8) -> i32 {
         return result;
     }
     result = runtime_layout();
+    if result != 0i32 {
+        return result;
+    }
+    result = runtime_counts();
     if result != 0i32 {
         return result;
     }

@@ -881,7 +881,7 @@ fn c_variable(stage: *CStage, input: *CrustStmt) -> unit {
 }
 
 fn c_literal_kind(kind: u32) -> bool {
-    return kind == CRUST_E_INTEGER || kind == CRUST_E_FLOAT || kind == CRUST_E_BOOL || kind == CRUST_E_SIZEOF || kind == CRUST_E_ALIGNOF || kind == CRUST_E_OFFSETOF;
+    return kind == CRUST_E_INTEGER || kind == CRUST_E_FLOAT || kind == CRUST_E_BOOL || kind == CRUST_E_SIZEOF || kind == CRUST_E_ALIGNOF || kind == CRUST_E_OFFSETOF || kind == CRUST_E_COUNTOF;
 }
 
 fn c_function_body(

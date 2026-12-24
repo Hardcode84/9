@@ -70,7 +70,7 @@ fn og_library_expression(scope: *OgLibraryScope, expression: *CrustExpr, depth: 
     ) {
         return false;
     }
-    if (*expression).kind == CRUST_E_NAME && crust_map_get(
+    if ((*expression).kind == CRUST_E_NAME || expression -> kind == CRUST_E_COUNTOF) && crust_map_get(
         &(*scope).locals,
         (*expression).name as usize
     ) == null(*u8) && !og_library_global(

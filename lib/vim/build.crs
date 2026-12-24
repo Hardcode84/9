@@ -10,7 +10,7 @@ fn vim_build(
     argc: i32,
     emit: fn(*CrustContext, *CrustDecl, *BackendOptions) -> i32
 ) -> i32 {
-    var paths: [*u8; 16] = make [*u8; 16] {
+    var paths: [*u8; _] = {
         "buffer.crs",
         "utf8.crs",
         "view.crs",
@@ -28,7 +28,7 @@ fn vim_build(
         "editor.crs",
         "numbers.crs"
     };
-    var size: usize = 16usize + count;
+    var size: usize = countof(paths) + count;
     var trusted: *CrustSource = crust_try_alloc(
         root -> context,
         size * sizeof(CrustSource),
@@ -40,10 +40,10 @@ fn vim_build(
     var i: usize = 0usize;
     while i < size {
         var path: *u8 = uninit;
-        if i < 16usize {
+        if i < countof(paths) {
             path = stage_path(root, base, paths[i]);
         } else {
-            path = hosts[i - 16usize];
+            path = hosts[i - countof(paths)];
         }
         if path == null(*u8) {
             return 1i32;
@@ -55,7 +55,7 @@ fn vim_build(
         trusted[i] = *input;
         i = i + 1usize;
     }
-    var checks: [*u8; 10] = make [*u8; 10] {
+    var checks: [*u8; _] = {
         "navigation.crs",
         "motion.crs",
         "objects.crs",
@@ -69,14 +69,14 @@ fn vim_build(
     };
     var all: **u8 = crust_try_alloc(
         root -> context,
-        (argc as usize + 10usize) * sizeof(*u8),
+        (argc as usize + countof(checks)) * sizeof(*u8),
         alignof(*u8)
     ) as **u8;
     if all == null(**u8) {
         return 1i32;
     }
     i = 0usize;
-    while i < 10usize {
+    while i < countof(checks) {
         all[i] = stage_path(root, base, checks[i]);
         if all[i] == null(*u8) {
             return 1i32;
@@ -85,7 +85,7 @@ fn vim_build(
     }
     i = 0usize;
     while i < argc as usize {
-        all[10usize + i] = args[i];
+        all[countof(checks) + i] = args[i];
         i = i + 1usize;
     }
     var ctx: CrustContext = uninit;
@@ -98,7 +98,7 @@ fn vim_build(
         context: &ctx,
         source: null(*CrustSource),
         target_begin: 0usize,
-        argc: argc + 10i32,
+        argc: argc + countof(checks) as i32,
         argv: all
     };
     var result: i32 = ownership_program(&request, trusted, size, emit);

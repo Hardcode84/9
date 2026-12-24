@@ -257,6 +257,7 @@ static bool constant_bits(CrustExpr *expr, uint64_t *bits)
     case CRUST_E_BOOL:
     case CRUST_E_SIZEOF:
     case CRUST_E_ALIGNOF:
+    case CRUST_E_COUNTOF:
     case CRUST_E_OFFSETOF:
         *bits = expr->integer;
         return true;
@@ -767,6 +768,7 @@ static void check_bound_constant_leaf(CrustContext *ctx, CrustExpr *expr)
     case CRUST_E_NULL:
     case CRUST_E_SIZEOF:
     case CRUST_E_ALIGNOF:
+    case CRUST_E_COUNTOF:
     case CRUST_E_OFFSETOF:
         break;
     default:
@@ -1297,6 +1299,7 @@ static bool constant_kind(CrustExpr *expr)
     case CRUST_E_NULL:
     case CRUST_E_SIZEOF:
     case CRUST_E_ALIGNOF:
+    case CRUST_E_COUNTOF:
     case CRUST_E_OFFSETOF:
         return true;
     default:
@@ -1324,6 +1327,12 @@ static CrustType *check_name(Checker *checker, CrustExpr *expr)
     if (symbol->kind == CRUST_SYM_RECORD) {
         crust_fail(ctx, expr->loc, "a record name is not a value");
         return NULL;
+    }
+    if (expr->kind == CRUST_E_COUNTOF) {
+        if (symbol->type->kind != CRUST_T_ARRAY)
+            crust_fail(ctx, expr->loc, "countof requires a fixed array");
+        expr->integer = symbol->type->count;
+        return &ctx->builtins[CRUST_T_USIZE];
     }
     expr->symbol = symbol;
     if (checker->constant && symbol->kind != CRUST_SYM_FUNCTION)
@@ -1562,6 +1571,7 @@ static CrustType *check_expr(Checker *checker, CrustExpr *expr)
         check_constant_operation(ctx, expr);
     switch (expr->kind) {
     case CRUST_E_NAME:
+    case CRUST_E_COUNTOF:
         type = check_name(checker, expr);
         break;
     case CRUST_E_INTEGER:

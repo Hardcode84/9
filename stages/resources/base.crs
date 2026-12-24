@@ -132,6 +132,15 @@ fn rs_stmt_node(stage: *RsStage, kind: u32, location: *CrustLoc) -> *CrustStmt {
     return node;
 }
 
+fn rs_usize_literal(stage: *RsStage, value: u64, location: *CrustLoc) -> *CrustExpr {
+    var expression: *CrustExpr = rs_expr_node(stage, CRUST_E_INTEGER, location);
+    if expression != null(*CrustExpr) {
+        (*expression).literal_type = CRUST_T_USIZE;
+        (*expression).integer = value;
+    }
+    return expression;
+}
+
 fn rs_named(stage: *RsStage, name: *CrustName, location: *CrustLoc) -> *CrustExpr {
     var node: *CrustExpr = rs_expr_node(stage, CRUST_E_NAME, location);
     if node != null(*CrustExpr) {

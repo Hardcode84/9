@@ -409,7 +409,7 @@ fn gp_clone_name(clone: *GsClone, source: *CrustExpr, depth: u32) -> *CrustExpr 
 }
 
 fn gp_clone_expression(clone: *GsClone, source: *CrustExpr, depth: u32) -> *CrustExpr {
-    if (*source).kind != CRUST_E_NAME {
+    if (*source).kind != CRUST_E_NAME && source -> kind != CRUST_E_COUNTOF {
         return gs_clone_standard_expression(clone, source, depth);
     }
     if (*source).syntax_type != null(*CrustTypeSyntax) {

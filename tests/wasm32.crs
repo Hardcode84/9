@@ -16,7 +16,20 @@ fn address(value: usize) -> usize {
 fn check_double(value: usize) -> bool {
     return alignof(f64) == 8usize && (value as f64) + 1f64 == 4294967296f64 && 4294967296f64 as usize == value;
 }
+const lanes: [u32; _] = {
+    3u32,
+    4u32,
+    5u32
+};
+const lane_count: usize = countof(lanes);
 fn wasm_probe() -> i32 {
+    var sizes: [usize; _] = {
+        countof(lanes),
+        lane_count
+    };
+    if countof(sizes) != 2usize || sizes[0usize] + sizes[1usize] != 6usize {
+        return 5i32;
+    }
     if sizeof(usize) != 4usize || sizeof(*u32) != 4usize || sizeof(WasmRecord) != 24usize || alignof(
         WasmRecord
     ) != 8usize || offsetof(WasmRecord, wide) != 16usize {

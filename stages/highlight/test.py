@@ -82,6 +82,7 @@ def main():
         )
     cases = {
         "empty": b"",
+        "arrays": b"var _:[u8; // bound\n_ // inferred\n] = {1u8,}; var countof_items:usize=countof(_);_ = _;",
         "floats": b"f32 1f32 1.25e-3f32 1.2ef32 1ef32 f64 1f64 1.25e-300f64 1ef64 f64x",
         "comments": b"// fn fake() & <script>\r\nfn /* no block comments */ real()->unit{}\n",
         "strings": 'const text:*u8="a\\n<&>😀é";\r\n'.encode(),
@@ -134,6 +135,15 @@ def main():
             assert "\\xff\\x00\\x1b" in displayed and "\\xf0\\x80\\x80\\x80" in displayed
         else:
             assert displayed == raw.decode(), (name, displayed)
+    assert [t[1:] for t in results["arrays"] if t[0] == b"_"] == [
+        ("variable", 1),
+        ("keyword", 0),
+        ("variable", 0),
+        ("variable", 0),
+        ("variable", 0),
+    ]
+    assert (b"countof", "keyword", 0) in results["arrays"]
+    assert (b"countof_items", "variable", 1) in results["arrays"]
     assert (b"read", "variable", 1) in results["names"]
     assert (b"move", "function", 1) in results["names"]
     assert [token for token in results["else-if"] if token[1] == "keyword"] == [
@@ -181,7 +191,7 @@ def main():
     assert (b"let", "property", 0) in results["identifiers"]
     assert (b"match", "variable", 1) in results["identifiers"]
     assert (b"call", "variable", 0) in results["arms"]
-    for case in ("bindings", "guards", "arms"):
+    for case in ("arrays", "bindings", "guards", "arms"):
         path = work / (case + ".crs")
         assert run(tool, "--tokens", path) == run(
             build / "crust", "examples/highlight/main.crs", "--tokens", path

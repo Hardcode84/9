@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-const rr_keywords: [CrustReaderKeyword; 37] = make [CrustReaderKeyword; 37] {
+const rr_keywords: [CrustReaderKeyword; _] = {
     make CrustReaderKeyword {
         text: "as",
         size: 2usize,
@@ -212,6 +212,12 @@ const rr_keywords: [CrustReaderKeyword; 37] = make [CrustReaderKeyword; 37] {
         type: 13u32
     },
     make CrustReaderKeyword {
+        text: "countof",
+        size: 7usize,
+        kind: 295u32,
+        type: 13u32
+    },
+    make CrustReaderKeyword {
         text: "continue",
         size: 8usize,
         kind: 272u32,
@@ -291,11 +297,11 @@ fn rr_hex(byte: u8) -> i32 {
 
 // The keyword table is ordered by byte length, then by spelling.
 fn rr_keyword(text: *u8, size: usize) -> *CrustReaderKeyword {
-    if size < rr_keywords[0usize].size || size > rr_keywords[36usize].size {
+    if size < rr_keywords[0usize].size || size > rr_keywords[countof(rr_keywords) - 1usize].size {
         return null(*CrustReaderKeyword);
     }
     var begin: usize = 0usize;
-    var end: usize = 37usize;
+    var end: usize = countof(rr_keywords);
     while begin < end {
         var middle: usize = begin + (end - begin) / 2usize;
         var word: *CrustReaderKeyword = &rr_keywords[middle];

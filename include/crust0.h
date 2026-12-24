@@ -164,6 +164,7 @@ typedef enum {
     CRUST_E_ALIGNOF,
     CRUST_E_OFFSETOF,
     CRUST_E_FLOAT,
+    CRUST_E_COUNTOF,
     CRUST_E_END /* Exclusive end of seed expression kinds; not a seed node kind. */
 } CrustExprKind;
 

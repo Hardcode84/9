@@ -1138,6 +1138,7 @@ static uint64_t literal_bits(CrustExpr *expression)
     case CRUST_E_BOOL:
     case CRUST_E_SIZEOF:
     case CRUST_E_ALIGNOF:
+    case CRUST_E_COUNTOF:
     case CRUST_E_OFFSETOF:
         return expression->integer;
     case CRUST_E_STRING:

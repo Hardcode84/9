@@ -187,6 +187,7 @@ fn hl_token(lexer: *HlLexer) -> unit {
 
 // Classify seed syntax. Invalid tokens recover at their end or the next line.
 fn hl_seed(result: *HlResult, begin: usize, end: usize, user: *u8) -> bool {
+    var marker: usize = 0usize;
     var lexer: HlLexer = make HlLexer {
         bytes: (*(*result).source).bytes,
         cursor: begin,
@@ -211,6 +212,17 @@ fn hl_seed(result: *HlResult, begin: usize, end: usize, user: *u8) -> bool {
                 modifiers: 0u32
             };
             hl_token(&lexer);
+            if lexer.span.kind != HL_COMMENT {
+                if lexer.token == RR_RBRACKET && marker != 0usize {
+                    result -> spans[marker - 1usize].kind = HL_KEYWORD;
+                }
+                marker = 0usize;
+                if lexer.previous == RR_SEMICOLON && lexer.token == RR_NAME && lexer.cursor == lexer.span.begin + 1usize && lexer.bytes[
+                    lexer.span.begin
+                ] == *"_" {
+                    marker = result -> count + 1usize;
+                }
+            }
             if !hl_add(
                 result,
                 lexer.span.begin,

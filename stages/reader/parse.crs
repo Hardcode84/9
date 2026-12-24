@@ -130,6 +130,10 @@ fn rr_hook_checked(
 
 // Parse one type with its hook. Use rr_standard_type to delegate this production.
 fn rr_type(reader: *CrustReader) -> *CrustTypeSyntax {
+    return rr_type_with_count(reader, null(*bool));
+}
+
+fn rr_type_with_count(reader: *CrustReader, infer: *bool) -> *CrustTypeSyntax {
     if !rr_enter(reader) {
         return null(*CrustTypeSyntax);
     }
@@ -157,7 +161,7 @@ fn rr_type(reader: *CrustReader) -> *CrustTypeSyntax {
         hooks = (*hooks).next;
     }
     if result == null(*CrustTypeSyntax) {
-        result = rr_standard_type(reader);
+        result = rr_type_body(reader, infer);
     }
     rr_leave(reader);
     if (*reader).failed {
@@ -168,6 +172,30 @@ fn rr_type(reader: *CrustReader) -> *CrustTypeSyntax {
 
 // Bypass only this type hook. Nested types still use rr_type.
 fn rr_standard_type(reader: *CrustReader) -> *CrustTypeSyntax {
+    return rr_type_body(reader, null(*bool));
+}
+
+fn rr_array_type(reader: *CrustReader, result: *CrustTypeSyntax, infer: *bool) -> *CrustTypeSyntax {
+    result -> kind = CRUST_T_ARRAY;
+    result -> base = rr_type(reader);
+    if !rr_expect(reader, RR_SEMICOLON, "expected ';' in array type") {
+        return null(*CrustTypeSyntax);
+    }
+    if infer != null(*bool) && rr_is_name(reader, "_") {
+        *infer = true;
+    } else if reader -> token.kind == RR_COUNT {
+        result -> count = reader -> token.integer;
+    } else {
+        rr_error(reader, reader -> token.offset, "expected an unsuffixed decimal array count");
+        return null(*CrustTypeSyntax);
+    }
+    if !rr_next(reader) || !rr_expect(reader, RR_RBRACKET, "expected ']'") {
+        return null(*CrustTypeSyntax);
+    }
+    return result;
+}
+
+fn rr_type_body(reader: *CrustReader, infer: *bool) -> *CrustTypeSyntax {
     if (*reader).failed {
         return null(*CrustTypeSyntax);
     }
@@ -191,23 +219,7 @@ fn rr_standard_type(reader: *CrustReader) -> *CrustTypeSyntax {
                 (*result).base = rr_type(reader);
             } else {
                 if rr_take(reader, RR_LBRACKET) {
-                    (*result).kind = CRUST_T_ARRAY;
-                    (*result).base = rr_type(reader);
-                    if !rr_expect(reader, RR_SEMICOLON, "expected ';' in array type") {
-                        return null(*CrustTypeSyntax);
-                    }
-                    if (*reader).token.kind != RR_COUNT {
-                        rr_error(
-                            reader,
-                            (*reader).token.offset,
-                            "expected an unsuffixed decimal array count"
-                        );
-                        return null(*CrustTypeSyntax);
-                    }
-                    (*result).count = (*reader).token.integer;
-                    if !rr_next(reader) || !rr_expect(reader, RR_RBRACKET, "expected ']'") {
-                        return null(*CrustTypeSyntax);
-                    }
+                    return rr_array_type(reader, result, infer);
                 } else {
                     if rr_take(reader, RR_FN) {
                         return rr_function_type(reader, result);
@@ -259,6 +271,39 @@ fn rr_arguments(reader: *CrustReader, expression: *CrustExpr, end: u32) -> bool 
         return rr_expect(reader, end, "expected ')'");
     }
     return rr_expect(reader, end, "expected '}'");
+}
+
+fn rr_initializer(reader: *CrustReader, syntax: **CrustTypeSyntax, uninitialized: *bool) -> *CrustExpr {
+    var infer: bool = false;
+    var type: *CrustTypeSyntax = rr_type_with_count(reader, &infer);
+    if type == null(*CrustTypeSyntax) || !rr_expect(reader, RR_ASSIGN, "expected '='") {
+        return null(*CrustExpr);
+    }
+    * syntax = type;
+    if infer || (type -> kind == CRUST_T_ARRAY && reader -> token.kind == RR_LBRACE) {
+        var expr: *CrustExpr = rr_new_expr(reader, CRUST_E_ARRAY, reader -> token.offset);
+        if expr == null(*CrustExpr) || !rr_expect(reader, RR_LBRACE, "expected '{'") || !rr_arguments(
+            reader,
+            expr,
+            RR_RBRACE
+        ) {
+            return null(*CrustExpr);
+        }
+        expr -> syntax_type = type;
+        if infer {
+            if expr -> arg_count == 0usize {
+                rr_error(reader, expr -> loc.offset, "cannot infer an empty array count");
+                return null(*CrustExpr);
+            }
+            type -> count = expr -> arg_count as u64;
+        }
+        return expr;
+    }
+    if uninitialized != null(*bool) && rr_take(reader, RR_UNINIT) {
+        *uninitialized = true;
+        return null(*CrustExpr);
+    }
+    return rr_expression(reader);
 }
 
 fn rr_constructor(reader: *CrustReader, offset: usize) -> *CrustExpr {
@@ -1041,11 +1086,7 @@ fn rr_standard_declaration(reader: *CrustReader) -> *CrustDecl {
     if !rr_expect(reader, RR_COLON, "expected ':'") {
         return null(*CrustDecl);
     }
-    (*result).syntax_type = rr_type(reader);
-    if !rr_expect(reader, RR_ASSIGN, "expected '='") {
-        return null(*CrustDecl);
-    }
-    (*result).init = rr_expression(reader);
+    result -> init = rr_initializer(reader, &result -> syntax_type, null(*bool));
     if !rr_expect(reader, RR_SEMICOLON, "expected ';'") {
         return null(*CrustDecl);
     }
@@ -1214,6 +1255,9 @@ fn rr_primary_compound(reader: *CrustReader, token: *CrustReaderToken) -> *Crust
             }
             return rr_constructor(reader, (*token).offset);
         }
+        if token -> kind == RR_COUNTOF {
+            return rr_count_expression(reader, token -> offset);
+        }
         if (*token).kind == RR_NULL || (*token).kind == RR_SIZEOF || (*token).kind == RR_ALIGNOF {
             return rr_type_expression(reader, token);
         } else {
@@ -1221,6 +1265,22 @@ fn rr_primary_compound(reader: *CrustReader, token: *CrustReaderToken) -> *Crust
         }
     }
     if (*reader).failed {
+        return null(*CrustExpr);
+    }
+    return result;
+}
+
+fn rr_count_expression(reader: *CrustReader, offset: usize) -> *CrustExpr {
+    var result: *CrustExpr = rr_new_expr(reader, CRUST_E_COUNTOF, offset);
+    if result == null(*CrustExpr) || !rr_next(reader) || !rr_expect(
+        reader,
+        RR_LPAREN,
+        "expected '('"
+    ) {
+        return null(*CrustExpr);
+    }
+    result -> name = rr_name(reader);
+    if !rr_expect(reader, RR_RPAREN, "expected ')'") {
         return null(*CrustExpr);
     }
     return result;
@@ -1324,14 +1384,7 @@ fn rr_variable(reader: *CrustReader, offset: usize) -> *CrustStmt {
     if !rr_expect(reader, RR_COLON, "expected ':'") {
         return null(*CrustStmt);
     }
-    (*result).syntax_type = rr_type(reader);
-    if !rr_expect(reader, RR_ASSIGN, "expected '='") {
-        return null(*CrustStmt);
-    }
-    (*result).uninitialized = rr_take(reader, RR_UNINIT);
-    if!(*result).uninitialized {
-        (*result).value = rr_expression(reader);
-    }
+    result -> value = rr_initializer(reader, &result -> syntax_type, &result -> uninitialized);
     return result;
 }
 

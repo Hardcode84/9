@@ -95,10 +95,12 @@ def runtime_cases():
         (
             "array-index-field-cast-inference",
             program(
-                "var values:[u8;2]=make [u8;2]{1u8,2u8}; var box:Box=make Box{x:3u32}; "
+                "var values:[u8;_]={1u8,2u8}; var box:Box=make Box{x:3u32}; "
+                "if pick(countof(values))!=2i32{return 2i32;}"
                 "if pick(values[1usize])!=8i32 || pick(box.x)!=32i32 "
                 "|| pick(7u64 as u8)!=8i32{return 1i32;}",
                 "record Box{x:u32;} fn pick(value:u8)->i32{return 8i32;} "
+                "fn pick(value:usize)->i32{return value as i32;}"
                 "fn pick(value:u32)->i32{return 32i32;}",
             ),
             b"",

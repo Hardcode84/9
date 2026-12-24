@@ -132,7 +132,7 @@ fn sj_literal(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
         sj_constant(p, dst, script_offset(p, e -> symbol) as u64);
     } else if k == CRUST_E_NULL {
         sj_constant(p, dst, 0u64);
-    } else if k == CRUST_E_BOOL || k == CRUST_E_INTEGER || k == CRUST_E_FLOAT || k == CRUST_E_SIZEOF || k == CRUST_E_ALIGNOF || k == CRUST_E_OFFSETOF {
+    } else if k == CRUST_E_BOOL || k == CRUST_E_INTEGER || k == CRUST_E_FLOAT || k == CRUST_E_SIZEOF || k == CRUST_E_ALIGNOF || k == CRUST_E_OFFSETOF || k == CRUST_E_COUNTOF {
         sj_constant(p, dst, e -> integer);
     } else {
         script_reject(p, e -> loc.offset, "unsupported expression in script");

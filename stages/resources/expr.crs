@@ -718,6 +718,39 @@ fn rs_null_expression(function: *RsFunction, source: *CrustExpr) -> *RsValue {
     return rs_value(function, syntax, expression);
 }
 
+// Resolve against the source binding before array parameters become pointers.
+fn rs_count_type(stage: *RsStage, expression: *CrustExpr, syntax: *CrustTypeSyntax) -> *CrustTypeSyntax {
+    if syntax == null(*CrustTypeSyntax) {
+        var global: *RsGlobal = rs_global(stage, expression -> name);
+        if global != null(*RsGlobal) && global -> source -> kind == CRUST_D_CONST {
+            syntax = global -> syntax;
+        }
+    }
+    if syntax == null(*CrustTypeSyntax) || syntax -> kind != CRUST_T_ARRAY {
+        rs_error(stage, &expression -> loc, "countof requires a fixed array");
+        return null(*CrustTypeSyntax);
+    }
+    return syntax;
+}
+
+fn rs_count_expression(function: *RsFunction, source: *CrustExpr) -> *RsValue {
+    var stage: *RsStage = function -> stage;
+    var local: *RsLocal = crust_map_get(&function -> locals, source -> name as usize) as *RsLocal;
+    var syntax: *CrustTypeSyntax = null(*CrustTypeSyntax);
+    if local != null(*RsLocal) {
+        syntax = local -> syntax;
+    }
+    syntax = rs_count_type(stage, source, syntax);
+    if syntax == null(*CrustTypeSyntax) {
+        return null(*RsValue);
+    }
+    return rs_value(
+        function,
+        rs_type_node(stage, CRUST_T_USIZE, &source -> loc),
+        rs_usize_literal(stage, syntax -> count, &source -> loc)
+    );
+}
+
 fn rs_type_expression(function: *RsFunction, source: *CrustExpr) -> *RsValue {
     var stage: *RsStage = (*function).stage;
     var location: *CrustLoc = &(*source).loc;
@@ -816,6 +849,9 @@ fn rs_scalar_expression(function: *RsFunction, source: *CrustExpr, output: *RsSt
     var kind: u32 = (*source).kind;
     if rs_literal_kind(kind) {
         return rs_literal_expression(function, source);
+    }
+    if kind == CRUST_E_COUNTOF {
+        return rs_count_expression(function, source);
     }
     if kind == CRUST_E_NULL {
         return rs_null_expression(function, source);

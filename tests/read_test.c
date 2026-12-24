@@ -134,6 +134,18 @@ static void test_grammar_corpus(void)
     SYNTAX("syntax: trailing_parameter_comma", "fn test(a: u32,) -> u32 { return a; }", true);
     SYNTAX("syntax: record_fields", "record Pair { left: u8; right: *Pair; }", true);
     SYNTAX("syntax: forward_pointer_record", "record A { b: *B; } record B { a: *A; }", true);
+    SYNTAX("inferred array", "const _: [u8; _] = {1u8, 2u8,}; const n:usize=countof(_);", true);
+    SYNTAX("outer count", "fn f()->unit{var a:[[u8;1];_]={make [u8;1] {1u8},};}", true);
+    SYNTAX("explicit array list", "fn f()->unit{var a:[u8;2]={1u8,2u8};}", true);
+    SYNTAX("empty inferred array", "const a:[u8;_]={};", false);
+    SYNTAX("inferred uninit", "fn f()->unit{var a:[u8;_]=uninit;}", false);
+    SYNTAX("inferred name", "fn f()->unit{var a:[u8;_]=other;}", false);
+    SYNTAX("nested count", "const a:[[u8;_];1]={make [u8;1]{1u8}};", false);
+    SYNTAX("inferred field", "record R{a:[u8;_];}", false);
+    SYNTAX("inferred constructor", "const a:[u8;1]=make [u8;_]{1u8};", false);
+    SYNTAX("inferred pointer", "fn f()->unit{var a:*[u8;_]=uninit;}", false);
+    SYNTAX("countof expression", "const n:usize=countof(rows[next()]);", false);
+    SYNTAX("countof type", "const n:usize=countof([u8;2]);", false);
     SYNTAX("syntax: typed_array_constructor",
            "fn test() -> unit { var a: [u32; 2] = make [u32; 2] { 1u32, 2u32, }; }", true);
     SYNTAX(
@@ -650,6 +662,8 @@ static void test_read_one(void)
     one_case("stream external function", "extern fn f() -> unit = \"f\";", true, CRUST_D_EXTERN);
     one_case("stream constant", "const x: R = make R { x: 1u8 };", true, CRUST_D_CONST);
     one_case("stream variable", "var x: [u8; 1] = make [u8; 1] { 1u8 };", false, CRUST_S_VAR);
+    one_case("stream array", "var a:[u8;_]={1u8,};", false, CRUST_S_VAR);
+    one_case("stream array count", "const n:usize=countof(a);", true, CRUST_D_CONST);
     one_case("stream expression", "install();", false, CRUST_S_EXPR);
     one_case("stream assignment", "x = 2i32;", false, CRUST_S_ASSIGN);
     one_case("stream return", "return 7i32;", false, CRUST_S_RETURN);

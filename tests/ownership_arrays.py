@@ -11,8 +11,8 @@ from ownership_support import ROOT, command, execute, rejected
 PROGRAM = """
 record Pair { x:i32; y:i32; }
 record Table { cells:[Pair;2]; flags:[bool;2]; }
-fn read_at(a:read [Pair;2],i:usize)->i32 { return a[i].x; }
-fn write_at(a:mut [Pair;2],i:usize)->unit { a[i].x=9i32; }
+fn read_at(a:read [Pair;2],i:usize)->i32 { if countof(a)!=2usize {trap;} return a[i].x; }
+fn write_at(a:mut [Pair;2],i:usize)->unit { if i>=countof(a) {trap;} a[i].x=9i32; }
 fn array()->[Pair;2] {
     return make [Pair;2] {make Pair{x:1i32,y:2i32},make Pair{x:3i32,y:4i32}};
 }
@@ -31,6 +31,9 @@ fn main(argc:i32,argv:**u8)->i32 {
     nested[1usize][0usize]=7i32;
     if nested[0usize][0usize]!=1i32 || nested[1usize][0usize]!=7i32 {trap;}
     var fresh:[i32;2]=uninit;
+    if countof(fresh)!=2usize {trap;}
+    var dims:[usize;_]={countof(nested),countof(fresh),};
+    if countof(dims)!=2usize || dims[0usize]!=2usize {trap;}
     fresh=make [i32;2]{5i32,6i32};
     if fresh[0usize]!=5i32 || fresh[1usize]!=6i32 {trap;}
     return 0i32;
@@ -60,6 +63,7 @@ def check_arrays(build, directory, sanitize):
     execute(generated, symbols, directory, "arrays", sanitize, b"")
     prefix = "fn f()->unit {var a:[i32;2]=make [i32;2]{1i32,2i32};"
     cases = {
+        "count-scalar": ("fn f(x:i32)->usize {return countof(x);}", "fixed array"),
         "array-uninit": (
             "fn f()->i32 {var a:[i32;2]=uninit;return a[0usize];}",
             "fully initialized",

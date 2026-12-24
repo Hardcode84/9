@@ -313,6 +313,19 @@ static void roots(void)
     CHECK(crust_script_destroy(s));
 }
 
+static void array_counts(void)
+{
+    const char source[] = "const ids:[u32;_]={7u32,9u32,};const n:usize=countof(ids);"
+                          "var globals:[usize;_]={n,3usize,4usize};"
+                          "fn size()->usize{var scratch:[u8;7]=uninit;"
+                          "return countof(globals)+countof(scratch)+globals[0usize];}";
+    CrustScriptModule *m = compile(source, NULL);
+    CrustScript *s = crust_script_create(m, crust_script_data_start(m), 2, NULL, 0, NULL);
+    CHECK(s && crust_script_release(m));
+    CHECK(crust_script_initialize(s, NULL) == CRUST_SCRIPT_DONE);
+    CHECK(query(s, "size") == 12 && crust_script_destroy(s));
+}
+
 static void order(void)
 {
     const char source[] = "fn first()->u64 {return later;}"
@@ -339,6 +352,7 @@ int main(void)
     lookup();
     roots();
     order();
+    array_counts();
     failed_init();
     imported_handler();
     backward_edges();

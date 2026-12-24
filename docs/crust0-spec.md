@@ -122,8 +122,9 @@ ends before the next line feed or at end of input. There are no block comments.
 
 An identifier starts with an ASCII letter or `_`. Later characters can also
 be decimal digits. Identifiers are case-sensitive. All quoted words in the
-grammar, including primitive type names, are reserved. Keywords require an
-identifier boundary. Names such as `sizeof_buffer` remain identifiers.
+grammar, including primitive type names, are reserved except for `_`.
+Keywords require an identifier boundary. Names such as `sizeof_buffer`
+remain identifiers.
 
 Use longest matching punctuation tokens. In particular, `->`, `==`,
 `!=`, `<=`, `>=`, `<<`, `>>`, `&&`, and `||` are single tokens.
@@ -131,7 +132,9 @@ Use longest matching punctuation tokens. In particular, `->`, `==`,
 A typed integer token has decimal digits, or `0x` followed by hexadecimal
 digits, then one integer type suffix. Examples are `12u32`, `0xffu8`, and
 `1usize`. Separators and unsuffixed expression integers are not accepted.
-An array count is an unsuffixed decimal token in the array type grammar.
+An explicit array count is an unsuffixed decimal token. In the outer count
+of an array declaration with a list initializer, the identifier `_` selects
+the number of elements in the list. It remains an identifier elsewhere.
 Malformed numeric text is an error, not a valid numeric prefix plus a name.
 
 A floating token has decimal digits, an optional fractional part, an optional
@@ -171,7 +174,7 @@ RootAction  = Declaration | SimpleStatement
 Declaration = "record" Name "{" Field { Field } "}"
               | "fn" Name Params "->" Type Block
               | "extern" "fn" Name Params "->" Type "=" String ";"
-              | "const" Name ":" Type "=" Expr ";" ;
+              | "const" Name ":" ( Type "=" Expr | ArrayList ) ";" ;
 Field       = Name ":" Type ";" ;
 Params      = "(" [ Param { "," Param } [ "," ] ] ")" ;
 Param       = Name ":" Type ;
@@ -180,6 +183,8 @@ Type        = IntegerType | "f32" | "f64" | "bool" | "unit" | Name
             | "*" Type | ArrayType
             | "fn" "(" [ Types ] ")" "->" Type ;
 ArrayType   = "[" Type ";" Count "]" ;
+ArrayList   = ArrayType "=" "{" [ Arguments ] "}"
+            | "[" Type ";" "_" "]" "=" "{" Arguments "}" ;
 IntegerType = "i8" | "i16" | "i32" | "i64" | "isize"
             | "u8" | "u16" | "u32" | "u64" | "usize" ;
 
@@ -189,7 +194,7 @@ Statement   = Block
             | "while" Expr Block
             | SimpleStatement ;
 IfStatement = "if" Expr Block [ "else" ( Block | IfStatement ) ] ;
-SimpleStatement = "var" Name ":" Type "=" ( "uninit" | Expr ) ";"
+SimpleStatement = "var" Name ":" ( Type "=" ( "uninit" | Expr ) | ArrayList ) ";"
             | "break" ";" | "continue" ";"
             | "label" Name ";" | "goto" Name ";"
             | "return" [ Expr ] ";" | "trap" ";"
@@ -218,6 +223,7 @@ Primary     = Name | Integer | Float | String | "true" | "false"
             | "make" ArrayType "{" [ Arguments ] "}"
             | "null" "(" Type ")"
             | "sizeof" "(" Type ")" | "alignof" "(" Type ")"
+            | "countof" "(" Name ")"
             | "offsetof" "(" Name "," Name ")" ;
 Fields      = FieldInit { "," FieldInit } [ "," ] ;
 FieldInit   = Name ":" Expr ;
@@ -289,9 +295,11 @@ fixed arrays. `unit` is permitted only as a function result. It has no stored
 value, address, size, or alignment. Thus `*unit`, unit fields, and unit variables
 are errors. Use `*u8` for an erased data address.
 
-Array counts must be positive decimal literals. An array has exactly that many
-elements. Its alignment is the element alignment; its stride is the element
-size. Its size is count times stride. There are no zero-size types or arrays.
+Each array has a fixed positive count. The reader gets the count from
+a decimal literal or from an initializer list as specified in section 7.
+An array has exactly that many elements. Its alignment is the element
+alignment. Its stride is the element size. Its size is count times stride.
+There are no zero-size types or arrays.
 Reject any storage type whose size exceeds the maximum `isize` value. Compute
 layout with checked mathematical integers; layout overflow is a static error.
 
@@ -332,6 +340,18 @@ any written field order. Each value must have that field's exact type.
 `make [T; N] { ... }` requires exactly N expressions of type T.
 No field or element is initialized implicitly.
 
+A `var` or `const` declaration with an array type can use a nonempty
+initializer list directly after `=`. For example, `var a: [u8; _] = {1u8, 2u8,};`
+and `var a: [u8; 2] = {1u8, 2u8};` both mean
+`var a: [u8; 2] = make [u8; 2] {1u8, 2u8};`.
+The reader counts the expressions in the outer list. A final comma adds
+no element. If the declaration gives a decimal count, the list must have
+exactly that many elements. Each element must have the stated type.
+
+Use `_` only for the outer count of such a declaration. Specify all inner
+counts. Fields, function signatures, `make` expressions and declarations
+with `uninit` require explicit counts.
+
 An integer token has its suffix type and must fit that type. For direct unary
 minus on a signed integer token, apply the sign before range checking.
 Thus `-128i8` is valid; `128i8` and `-(128i8)` are errors. Other unary minus
@@ -347,6 +367,13 @@ It does not allocate storage. `sizeof(T)` and `alignof(T)` return `usize` target
 facts for a storage type. `offsetof(R, f)` returns the byte offset of a declared
 record field as `usize`. These operations have no operand evaluation or runtime
 reflection.
+
+`countof(a)` returns the outer element count of the fixed array named
+`a` as a target `usize`. Its argument must be a single identifier that
+names an array. A pointer, field selection, index or call is an error.
+This layout query uses only the declared type. It reads no storage, so
+the array can be uninitialized. The count includes all slots, including
+any sentinel. The result is a value and has no address.
 
 ### Floating-point operations
 
@@ -435,6 +462,8 @@ Reading another constant, arithmetic, casts, calls, pointer dereferences, and
 conditional evaluation are not constant initializers in Crust0. A generator can
 produce literal tables before the reader runs. This avoids a general constant
 execution engine in the seed. Layout queries depend only on the type graph.
+A constant initializer can use `countof` on a visible array constant
+because the query requires only its type.
 Function names produce symbol references without executing their bodies.
 
 Constants need no dynamic initialization order. All constant storage is ready

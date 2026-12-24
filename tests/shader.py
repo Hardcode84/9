@@ -363,6 +363,11 @@ fn compute()->unit {
     rejected = {
         "trap": ("fn compute()->unit{trap;}", "shader_require"),
         "pointer": ("fn compute()->unit{var p:*u32=null(*u32);}", "shader values"),
+        "fixed array": ("fn compute()->unit{var a:[u32;_]={1u32,};}", "shader values"),
+        "array count": (
+            "const a:[u32;_]={1u32,};fn compute()->unit{var n:u32=countof(a) as u32;}",
+            "shader values",
+        ),
         "usize": ("fn compute()->unit{var i:usize=1usize;}", "shader values"),
         "f64": ("fn compute()->unit{var d:f64=1f64;}", "shader values"),
         "uninitialized": ("fn compute()->unit{var f:f32=uninit;}", "initializer"),

@@ -73,23 +73,25 @@ fn append_file(path: *u8, data: *u8, n: usize) -> bool {
     return sys(3usize, fd as usize, 0usize, 0usize) == 0isize && ok;
 }
 
-fn temporary_path(path: *u8, out: *u8) -> bool {
+fn temporary_path(path: *u8, out: *u8, capacity: usize) -> bool {
     var end: usize = vim_len(path);
     while end > 0usize && path[end - 1usize] != *"/" {
         end = end - 1usize;
     }
-    if end + 24usize > 4096usize {
+    var nonce: [u8; 8] = uninit;
+    var temp_prefix: *u8 = ".crvim-";
+    var length: usize = vim_len(temp_prefix);
+    if end + length + 2usize * countof(nonce) + 1usize > capacity {
         return false;
     }
-    var nonce: [u8; 8] = uninit;
-    if sys(318usize, &nonce as usize, 8usize, 0usize) != 8isize {
+    if sys(318usize, &nonce as usize, countof(nonce), 0usize) != countof(nonce) as isize {
         return false;
     }
     vim_copy(out, path, end);
-    vim_copy(&out[end], ".crvim-", 7usize);
-    end = end + 7usize;
+    vim_copy(&out[end], temp_prefix, length);
+    end = end + length;
     var i: usize = 0usize;
-    while i < 8usize {
+    while i < countof(nonce) {
         out[end] = "0123456789abcdef"[(nonce[i] >> 4u8) as usize];
         out[end + 1usize] = "0123456789abcdef"[(nonce[i] & 15u8) as usize];
         i = i + 1usize;
@@ -160,7 +162,7 @@ fn file_write(
     }
     var name: [u8; 4096] = uninit;
     var temp: *u8 = &name[0usize];
-    if !temporary_path(path, temp) {
+    if !temporary_path(path, temp, countof(name)) {
         return false;
     }
     var mode: usize = 438usize;

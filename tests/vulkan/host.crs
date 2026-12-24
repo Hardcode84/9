@@ -20,7 +20,7 @@ fn error(message: *u8) -> bool {
 
 fn print_number(value: i64) -> unit {
     var buffer: [u8; 22] = uninit;
-    var index: usize = 21usize;
+    var index: usize = countof(buffer) - 1usize;
     buffer[index] = 0u8;
     var number: u64 = value as u64;
     if value < 0i64 {

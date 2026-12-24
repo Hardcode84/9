@@ -318,8 +318,8 @@ def main():
         f'host_import(run,host_open(run,{json.dumps((build / "crust-c-library.so").as_posix())}),{json.dumps((ROOT / "stages/c/api.crs").as_posix())});\n'
         f'host_import(run,host_open(run,{json.dumps((build / "crust-union-library.so").as_posix())}),{json.dumps((ROOT / "stages/union/api.crs").as_posix())});\n'
         f'host_source(run,{json.dumps((ROOT / "stages/union/build.crs").as_posix())});\n'
-        'var arguments:[*u8;2]=make [*u8;2]{"-o",host_path(run,"same-file")};\n'
-        "return union_build(run->source,run->cursor,2i32,&arguments[0usize], c_backend_build);\n"
+        'var arguments:[*u8;_]={"-o",host_path(run,"same-file")};\n'
+        "return union_build(run->source,run->cursor,countof(arguments) as i32,&arguments[0usize], c_backend_build);\n"
         + RUNTIME
     )
     run([build / "crust", root])

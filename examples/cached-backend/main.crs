@@ -38,7 +38,7 @@ var state: BuildState = make BuildState {
     first: null(fn(*CrustRun, *u8) -> i32),
     output: host_path(run, "../../build/cached-hello")
 };
-var sources: [*u8; 38] = make [*u8; 38] {
+var seed_sources: [*u8; _] = {
     "../../api/crust0.crs",
     "../../api/crust0_host.crs",
     "../../api/crust0_eval.crs",
@@ -52,7 +52,9 @@ var sources: [*u8; 38] = make [*u8; 38] {
     "../../stages/asm/emit.crs",
     "../../stages/asm/program.crs",
     "../../stages/native/intrinsics.crs",
-    "../../stages/native/syscall_linux.crs",
+    "../../stages/native/syscall_linux.crs"
+};
+var backend_sources: [*u8; _] = {
     "../../stages/c/model.crs",
     "../../stages/c/base.crs",
     "../../stages/c/types.crs",
@@ -66,7 +68,9 @@ var sources: [*u8; 38] = make [*u8; 38] {
     "../../stages/native/linux.crs",
     "../../stages/native/asm.crs",
     "../../stages/native/execute.crs",
-    "../../stages/native/c.crs",
+    "../../stages/native/c.crs"
+};
+var cache_sources: [*u8; _] = {
     "../../stages/c/api.crs",
     "../../stages/native/api.crs",
     "../../stages/native/bootstrap.crs",
@@ -89,13 +93,13 @@ var sources: [*u8; 38] = make [*u8; 38] {
         count: 0usize,
         capacity: 0usize
     };
-    var index: usize = 0usize;
-    while index < 38usize {
-        var path: *u8 = host_path(run, sources[index]);
-        if path == null(*u8) || !cache_input(ctx, &inputs, path) {
-            return 1i32;
-        }
-        index = index + 1usize;
+    if !backend_inputs(run, &inputs, &seed_sources[0usize], countof(seed_sources)) || !backend_inputs(
+        run,
+        &inputs,
+        &backend_sources[0usize],
+        countof(backend_sources)
+    ) || !backend_inputs(run, &inputs, &cache_sources[0usize], countof(cache_sources)) {
+        return 1i32;
     }
     if !cache_add(ctx, &inputs, (*run).source) || !cache_loaded_sources(run, &inputs) || !cache_host_input(
         ctx,
@@ -103,16 +107,16 @@ var sources: [*u8; 38] = make [*u8; 38] {
     ) {
         return 1i32;
     }
-    var tools: [*u8; 2] = make [*u8; 2] {
+    var tools: [*u8; _] = {
         "/usr/bin/as",
         "/usr/bin/ld"
     };
-    if !cache_tools(ctx, &inputs, &tools[0usize], 2usize, directory) {
+    if !cache_tools(ctx, &inputs, &tools[0usize], countof(tools), directory) {
         return 1i32;
     }
     var producer: BackendBuild = make BackendBuild {
-        source_count: 28usize,
-        seed_count: 14usize
+        source_count: countof(seed_sources) + countof(backend_sources),
+        seed_count: countof(seed_sources)
     };
     var request: CacheBuild = make CacheBuild {
         inputs: inputs.items,
@@ -176,7 +180,7 @@ fn build_target(root: *CrustRun, user: *u8) -> i32 {
     }
     var context: CrustContext = uninit;
     crust_context_init(&context, null(*CrustAllocator));
-    var arguments: [*u8; 2] = make [*u8; 2] {
+    var arguments: [*u8; _] = {
         "-o",
         (*state).output
     };
@@ -184,7 +188,7 @@ fn build_target(root: *CrustRun, user: *u8) -> i32 {
         context: &context,
         source: (*root).source,
         target_begin: (*root).cursor,
-        argc: 2i32,
+        argc: countof(arguments) as i32,
         argv: &arguments[0usize]
     };
     if (*root).argc != 0i32 {

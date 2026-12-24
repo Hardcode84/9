@@ -15,7 +15,7 @@ fn stage_setup(root: *CrustRun, base: *u8) -> bool {
     if api == null(*u8) || !host_source(root, api) {
         return false;
     }
-    var paths: [*u8; 19] = make [*u8; 19] {
+    var paths: [*u8; _] = {
         // Target frontend and backend callback contracts.
         "stages/c/api.crs",
         // Native library and process support.
@@ -46,7 +46,7 @@ fn stage_setup(root: *CrustRun, base: *u8) -> bool {
         "stages/build/library.crs"
     };
     var index: usize = 0usize;
-    while index < 19usize {
+    while index < countof(paths) {
         if paths[index] == null(*u8) {
             return false;
         }
@@ -90,7 +90,7 @@ fn application_setup(root: *CrustRun, base: *u8) -> bool {
     if !stage_setup(root, base) {
         return false;
     }
-    var paths: [*u8; 3] = make [*u8; 3] {
+    var paths: [*u8; _] = {
         // Select output callbacks and optional package compiler overrides.
         "stages/build/backend.crs",
         // Read and check target source in a separate compiler context.
@@ -99,7 +99,7 @@ fn application_setup(root: *CrustRun, base: *u8) -> bool {
         "stages/build/application.crs"
     };
     var index: usize = 0usize;
-    while index < 3usize {
+    while index < countof(paths) {
         var path: *u8 = stage_path(root, base, paths[index]);
         if path == null(*u8) || !host_source(root, path) {
             return false;

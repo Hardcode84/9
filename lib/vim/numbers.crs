@@ -59,7 +59,7 @@ fn write_number(
         digits = "0123456789ABCDEF";
     }
     var buf: [u8; 24] = uninit;
-    var i: usize = 24usize;
+    var i: usize = countof(buf);
     while true {
         i = i - 1usize;
         buf[i] = digits[(value % base) as usize];
@@ -75,10 +75,10 @@ fn write_number(
         buf[i] = *"-";
     }
     vim_checkpoint(mut * v);
-    if !vim_replace(mut * v, lo, hi, &buf[i], 24usize - i, 1usize) {
+    if !vim_replace(mut * v, lo, hi, &buf[i], countof(buf) - i, 1usize) {
         return false;
     }
-    v -> text.cursor = lo + 23usize - i;
+    v -> text.cursor = lo + (countof(buf) - i) - 1usize;
     return true;
 }
 

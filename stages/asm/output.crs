@@ -39,11 +39,11 @@ fn x64_output_byte(emitter: *CrustX64Emitter, byte: u8) -> unit {
     x64_output_bytes(emitter, &byte, 1usize);
 }
 
-// Write right-aligned digits into a 32-byte buffer. Base is 8, 10, or 16.
-// Width does not exceed 32. Return the first digit's offset.
-fn x64_digits(buffer: *u8, value: u64, base: u64, width: usize) -> usize {
+// Write digits from the end of the buffer. Base is 8, 10, or 16.
+// The digits and padding must fit. Return the first digit offset.
+fn x64_digits(buffer: *u8, size: usize, value: u64, base: u64, width: usize) -> usize {
     var digits: *u8 = "0123456789abcdef";
-    var index: usize = 32usize;
+    var index: usize = size;
     while true {
         index = index - 1usize;
         buffer[index] = digits[(value % base) as usize];
@@ -52,7 +52,7 @@ fn x64_digits(buffer: *u8, value: u64, base: u64, width: usize) -> usize {
             break;
         }
     }
-    while 32usize - index < width {
+    while size - index < width {
         index = index - 1usize;
         buffer[index] = ASCII_DIGIT_0;
     }
@@ -64,8 +64,8 @@ fn x64_output_number(emitter: *CrustX64Emitter, value: u64, base: u64, width: us
         return;
     }
     var digits: [u8; 32] = uninit;
-    var index: usize = x64_digits(&digits[0usize], value, base, width);
-    x64_output_bytes(emitter, &digits[index], 32usize - index);
+    var index: usize = x64_digits(&digits[0usize], countof(digits), value, base, width);
+    x64_output_bytes(emitter, &digits[index], countof(digits) - index);
 }
 
 fn crust_x64_write(emitter: *CrustX64Emitter, text: *u8) -> bool {
@@ -158,12 +158,12 @@ fn x64_error_detail(
 ) -> bool {
     var message: [u8; 512] = uninit;
     var index: usize = 0usize;
-    while index < 511usize && prefix[index] != 0u8 {
+    while index < countof(message) - 1usize && prefix[index] != 0u8 {
         message[index] = prefix[index];
         index = index + 1usize;
     }
     var next: usize = 0usize;
-    while index < 511usize && detail[next] != 0u8 {
+    while index < countof(message) - 1usize && detail[next] != 0u8 {
         message[index] = detail[next];
         index = index + 1usize;
         next = next + 1usize;

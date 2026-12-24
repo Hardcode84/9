@@ -19,14 +19,14 @@ fn stage_build(context: *CrustContext, request: *CacheBuild, output: *u8) -> boo
     ) && stage_tools(context, &inputs, build -> toolchain, output);
     stage_diagnostic(context, &target);
     crust_context_destroy(&target);
-    var suffixes: [*u8; 4] = make [*u8; 4] {
+    var suffixes: [*u8; _] = {
         ".input",
         ".symbols",
         ".o",
         ".renamed"
     };
     var index: usize = 0usize;
-    while index < 4usize {
+    while index < countof(suffixes) {
         var path: *u8 = native_join(context, output, suffixes[index]);
         if path == null(*u8) || !cache_remove(context, path) {
             success = false;

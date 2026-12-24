@@ -33,7 +33,7 @@ if (*run).argc != 0i32 {
         backend.emit
     );
 };
-var arguments: [*u8; 5] = make [*u8; 5] {
+var arguments: [*u8; _] = {
     "-o",
     host_path(run, "../../../build/generics-ownership"),
     host_path(run, "payloads.crs"),
@@ -43,7 +43,7 @@ var arguments: [*u8; 5] = make [*u8; 5] {
 return ownership_generics_build(
     null(*CrustSource),
     0usize,
-    5i32,
+    countof(arguments) as i32,
     &arguments[0usize],
     provider,
     1usize,

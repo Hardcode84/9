@@ -14,9 +14,15 @@ if !application_backend(run, stages, &backend, c_backend_build) {
 };
 
 var target: *CrustSource = host_input(run, "program.crs", 1u64);
-var arguments: [*u8; 3] = make [*u8; 3] {
+var arguments: [*u8; _] = {
     "-o",
     host_path(run, "../../build/multiple-files"),
     host_path(run, "greeting.crs")
 };
-return c_build(target, 0usize, 3i32, &arguments[0usize], backend.emit);
+return c_build(
+    target,
+    0usize,
+    countof(arguments) as i32,
+    &arguments[0usize],
+    backend.emit
+);

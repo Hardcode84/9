@@ -7,7 +7,6 @@ import importlib.util
 import json
 import os
 import random
-import re
 import resource
 import statistics
 import struct
@@ -27,92 +26,122 @@ CLOCK = """
 record BenchTime { seconds:i64; nanoseconds:i64; }
 extern fn bench_clock(id:i32, time:*BenchTime)->i32="clock_gettime";
 """
-BOOTSTRAP = """
-    var start:BenchTime=uninit;
+HANDOFF = """
+fn bench_handoff(root:*CrustRun, session:*NativeSession, library:*u8, start:*BenchTime)->i32 {
+    BIND_ASSEMBLER
     var ready:BenchTime=uninit;
     var done:BenchTime=uninit;
-    if bench_clock(1i32,&start)!=0i32 {return 90i32;}
-    var context:CrustContext=uninit;
-    crust_context_init(&context,null(*CrustAllocator));
-    var status:i32=1i32;
-    var image:*NativeImage=native_image((*run).context,&session);
-    if image!=null(*NativeImage) &&
-       native_prepare(run,&context,&sources[0usize],17usize,&exports[0usize],4usize) &&
-       native_asm_image(&context,&session,image) && host_bind(run,crust_run_open(run,image->library),"native_start") {
-        if bench_clock(1i32,&ready)!=0i32 {return 90i32;}
-        status=native_start(run,&session);
-        if bench_clock(1i32,&done)!=0i32 {return 90i32;}
-        var durations:[i64;2]=make [i64;2]{
-            (ready.seconds-start.seconds)*1000000000i64+ready.nanoseconds-start.nanoseconds,
-            (done.seconds-ready.seconds)*1000000000i64+done.nanoseconds-ready.nanoseconds
-        };
-        if crust0_host_write_stream(2u32,&durations as *u8,sizeof([i64;2]))!=0i32 {return 91i32;}
-    }
-    if context.error_count!=0usize {
-        crust_set_error((*run).context,context.error_loc.source,context.error_loc.offset,&context.error[0usize]);
-    }
-    crust_context_destroy(&context);
-    if !native_cleanup((*run).context,&session) {return 92i32;}
+    if bench_clock(1i32,&ready)!=0i32 {return 90i32;}
+    var status:i32=native_start(root,session);
+    if bench_clock(1i32,&done)!=0i32 {return 90i32;}
+    var durations:[i64;2]={
+        (ready.seconds-start->seconds)*1000000000i64+ready.nanoseconds-start->nanoseconds,
+        (done.seconds-ready.seconds)*1000000000i64+done.nanoseconds-ready.nanoseconds
+    };
+    if crust0_host_write_stream(2u32,&durations as *u8,countof(durations)*sizeof(i64))!=0i32 {return 91i32;}
+    return status;
+}
 """
 
 
-def roots(workload, directory, build, backend="prepared", source_root=ROOT):
-    quote = M.crust_string
-    source = (source_root / "examples/native/main.crs").read_text()
-    if backend == "source":
-        paths = [
-            source_root / "stages/asm" / (name + ".crs")
-            for name in ("model", "output", "plan", "emit", "program")
+def replace_once(source, old, new):
+    if source.count(old) != 1:
+        raise ValueError(f"Expected one native benchmark insertion point for {old!r}")
+    return source.replace(old, new)
+
+
+def assembly_sources(build, source_root):
+    # Resolve the selected package outside the timed process. The seed already has crust0.
+    package = M.checked(
+        [
+            str(build / "crust"),
+            str(source_root / "stages/build/main.crs"),
+            "sources",
+            str(source_root / "stages/asm/package.crs"),
+            str(build / "stage-cache"),
         ]
+    )
+    return [
+        Path(path)
+        for path in package.decode().splitlines()
+        if Path(path) != source_root / "api/crust0.crs"
+    ]
+
+
+def timed_bootstrap(directory, source_root, bind):
+    bootstrap = (source_root / "stages/native/bootstrap.crs").read_text()
+    bootstrap = replace_once(
+        bootstrap,
+        "    var context: CrustContext = uninit;",
+        """
+    var start:BenchTime=uninit;
+    if bench_clock(1i32,&start)!=0i32 {return 90i32;}
+    var context: CrustContext = uninit;""",
+    )
+    bootstrap = replace_once(
+        bootstrap,
+        "status = native_start(root, session);",
+        "status = bench_handoff(root, session, library, &start);",
+    )
+    bootstrap += HANDOFF.replace("BIND_ASSEMBLER", bind)
+    timed = directory / "timed-bootstrap.crs"
+    timed.write_text(bootstrap)
+    return timed
+
+
+def native_root(workload, directory, build, backend, source_root):
+    quote = M.crust_string
+    # Compare both compiler builds with the same driver and their own stage sources.
+    example = (ROOT / "examples/native/main.crs").read_text()
+    source = example[example.index('host_source(run, "../../stages/native/api.crs");') :]
+    source = source[: source.index("// The last native action gives these unread bytes")]
+    source = replace_once(source, '"../../build"', quote(directory)).replace(
+        '"../../', quote(source_root)[:-1] + "/"
+    )
+    header = [
+        f"host_source(run,{quote(source_root / path)});"
+        for path in (
+            "api/crust0_stage.crs",
+            "stages/c/api.crs",
+            "stages/native/model.crs",
+            "stages/native/files_linux.crs",
+            "stages/native/linux.crs",
+        )
+    ]
+    if backend == "source":
+        paths = assembly_sources(build, source_root)
         combined = directory / "assembly-stage.crs"
         combined.write_bytes(b"\n".join(path.read_bytes() for path in paths))
-        source, count = re.subn(
-            r"var assembly:.*?;\s*if assembly.*?};", "", source, count=1, flags=re.S
+        header.append(f"host_source(run,{quote(combined)});")
+        header.append(
+            'extern fn bench_native_asm(context:*CrustContext,session:*NativeSession,image:*NativeImage)->bool="native_asm_image";'
         )
-        assert count == 1
-        source = source.replace(
-            'host_source(run, "../../api/crust0_x64.crs");', f"host_source(run, {quote(combined)});"
+        sources = source[source.index("var sources:") : source.index("var exports:")]
+        additions = [quote(path) for path in paths if quote(path) not in sources]
+        source = replace_once(
+            source, quote(source_root / "api/crust0_x64.crs"), ", ".join(additions)
         )
-        source = source.replace(
-            '"../../api/crust0_x64.crs",', ", ".join(quote(path) for path in paths) + ","
+        source = replace_once(
+            source, '    "native_start",', '    "native_asm_image",\n    "native_start",'
         )
-        source = source.replace("[*u8; 17]", "[*u8; 21]").replace("17usize", "21usize")
-        source = source.replace("[*u8; 4]", "[*u8; 5]").replace(
-            '    "native_start",', '    "native_asm_image",\n    "native_start",'
+        source = source[: source.index("var libraries:")] + source[source.index("var session:") :]
+        source = replace_once(source, "&libraries[0usize]", "null(**u8)")
+        source = replace_once(source, "countof(libraries)", "0usize")
+        bind = 'if !host_bind(root,library,"bench_native_asm"){return 1i32;} session -> compile=bench_native_asm;'
+    elif backend == "prepared":
+        bind = ""
+        header.append(f'var assembly:*u8={quote(build / "crust-asm-library.so")};')
+        header.append(
+            f'host_import(run,host_open(run,assembly),{quote(source_root / "api/crust0_x64.crs")});'
         )
-        source = source.replace("4usize", "5usize")
-        source, count = re.subn(
-            r"var libraries:.*?\n};",
-            'extern fn bench_native_asm(context:*CrustContext,session:*NativeSession,image:*NativeImage)->bool="native_asm_image";\n'
-            "var libraries:[*u8;1]=make [*u8;1]{stages->backend};",
-            source,
-            count=1,
-            flags=re.S,
-        )
-        assert count == 1
-        source = source.replace("library_count: 2usize", "library_count: 1usize")
-    source = source.replace('"../.."', quote(source_root))
-    source = source.replace('"../../', f'"{source_root}/')
-    source = source.replace(f'"{source_root}/build"', quote(directory))
-    source = source.replace(
-        str(source_root / "build/crust-asm-library.so"), str(build / "crust-asm-library.so")
-    )
-    source = source.replace("record BuildState", CLOCK + "record BuildState")
-    count, exports = (21, 5) if backend == "source" else (17, 4)
-    pattern = (
-        r"var status:\s*i32\s*=\s*native_bootstrap\(\s*run,\s*&session,"
-        rf"\s*&sources\[0usize\],\s*{count}usize,\s*&exports\[0usize\],\s*{exports}usize\s*\);"
-    )
-    bootstrap = BOOTSTRAP.replace("17usize", f"{count}usize").replace("4usize", f"{exports}usize")
-    if backend == "source":
-        bootstrap = bootstrap.replace(
-            "status=native_start(run,&session);",
-            'if !host_bind(run,crust_run_open(run,image->library),"bench_native_asm"){return 1i32;}\n'
-            "session.compile=bench_native_asm;\n        status=native_start(run,&session);",
-        )
-    source, replacements = re.subn(pattern, lambda _: bootstrap, source)
-    assert replacements == 1
-    source = source.replace(
+        source = replace_once(source, "    stages -> backend\n", "")
+    else:
+        raise ValueError(f"Unknown native backend {backend!r}")
+    timed = timed_bootstrap(directory, source_root, bind)
+    source = replace_once(source, quote(source_root / "stages/native/bootstrap.crs"), quote(timed))
+    source = "\n".join(header) + CLOCK + source
+    source = replace_once(
+        source,
         "var status: i32 = c_program(&request, c_backend_build);",
         """
     var start:BenchTime=uninit;
@@ -124,10 +153,15 @@ def roots(workload, directory, build, backend="prepared", source_root=ROOT):
     if crust0_host_write_stream(2u32,&duration as *u8,sizeof(i64))!=0i32 {return 91i32;}
 """,
     )
-    source = source.split("// The last native action gives these unread bytes", 1)[0]
     source += workload["paths"]["crust"].read_text()
     native = directory / (workload["name"] + "-native.crs")
     native.write_text(source)
+    return native
+
+
+def roots(workload, directory, build, backend="prepared"):
+    quote = M.crust_string
+    native = native_root(workload, directory, build, backend, ROOT)
     installed = directory / (workload["name"] + "-installed.crs")
     M.staged_source(workload["paths"]["crust"], installed, build / "crust-c-library.so")
     combined = directory / "interpreted-library.crs"

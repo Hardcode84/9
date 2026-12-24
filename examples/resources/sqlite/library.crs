@@ -68,7 +68,7 @@ fn write_number(stream: i32, value: u64) -> i32 {
     unsafe {
         var storage: *u8 = (&bytes) as *u8;
         var digits: *u8 = "0123456789";
-        var begin: usize = 20usize;
+        var begin: usize = countof(bytes);
         while true {
             begin = begin - 1usize;
             storage[begin] = digits[(value % 10u64) as usize];
@@ -77,7 +77,7 @@ fn write_number(stream: i32, value: u64) -> i32 {
                 break;
             }
         }
-        return write_bytes(stream, storage + (begin as isize), 20usize - begin);
+        return write_bytes(stream, storage + (begin as isize), countof(bytes) - begin);
     }
 }
 
@@ -257,11 +257,11 @@ fn output_bytes(view: read Bytes, context: mut QueryContext) -> i32 {
         var index: usize = 0usize;
         while result == SQL_OK && index < view.size {
             var byte: u8 = view.data[index];
-            var pair: [u8; 2] = make [u8; 2] {
+            var pair: [u8; 2] = {
                 digits[(byte >> 4u8) as usize],
                 digits[(byte & 15u8) as usize]
             };
-            result = write_bytes(1i32, &pair[0usize], 2usize);
+            result = write_bytes(1i32, &pair[0usize], countof(pair));
             index = index + 1usize;
         }
         if result == SQL_OK {

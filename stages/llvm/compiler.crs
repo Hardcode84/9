@@ -46,7 +46,7 @@ record LlTools {
     compiler: *u8;
     optimization: *u8;
 }
-const LLVM_LEVELS: [*u8; 4] = make [*u8; 4] {
+const LLVM_LEVELS: [*u8; 4] = {
     "-O0",
     "-O1",
     "-O2",
@@ -85,7 +85,7 @@ fn llvm_toolchain(toolchain: *StageToolchain, directory: *u8, optimization: u32)
 }
 fn llvm_stage_object(request: *StageObject) -> bool {
     var tools: *LlTools = request -> user as *LlTools;
-    var arguments: [*u8; 13] = make [*u8; 13] {
+    var arguments: [*u8; _] = {
         tools -> compiler,
         "--no-default-config",
         "-target",

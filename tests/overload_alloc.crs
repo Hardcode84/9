@@ -20,7 +20,7 @@ fn oa_text(stream: u32, text: *u8) -> bool {
 
 fn oa_number(stream: u32, value: usize) -> bool {
     var digits: [u8; 20] = uninit;
-    var begin: usize = 20usize;
+    var begin: usize = countof(digits);
     while true {
         begin = begin - 1usize;
         digits[begin] = ((value % 10usize) as u8) + 48u8;
@@ -29,7 +29,7 @@ fn oa_number(stream: u32, value: usize) -> bool {
             break;
         }
     }
-    return crust0_host_write_stream(stream, &digits[begin], 20usize - begin) == 0i32;
+    return crust0_host_write_stream(stream, &digits[begin], countof(digits) - begin) == 0i32;
 }
 
 fn oa_allocate(user: *u8, size: usize) -> *u8 {

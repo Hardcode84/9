@@ -19,36 +19,53 @@ if !application_load(stages, &backend, "stages/resources/package.crs") {
 };
 
 var target: *CrustSource = host_input(run, "program.crs", 1u64);
-var capacity: usize = ((*run).argc as usize) + 12usize;
+var flags: [*u8; _] = {
+    host_path(run, "library.crs"),
+    "--ldflag",
+    host_path(run, "../../../.profile-cache/resources-baseline/sqlite3.o"),
+    "--ldflag",
+    SQLITE_SYSTEM_LIBRARY,
+    "--ldflag",
+    "-lm",
+    "--ldflag",
+    "-pthread"
+};
+var output: *u8 = null(*u8);
+if run -> argc == 0i32 {
+    output = host_path(run, "../../../build/sqlite-resource");
+};
+var defaults: [*u8; _] = {
+    "-o",
+    output,
+    "--cflag=-O2"
+};
+var extra: **u8 = run -> argv;
+var count: usize = run -> argc as usize;
+if count == 0usize {
+    extra = &defaults[0usize];
+    count = countof(defaults);
+};
+if run -> context -> error_count != 0usize || count > 2147483647usize - countof(flags) {
+    return 1i32;
+};
 var arguments: **u8 = crust_try_alloc(
-    (*run).context,
-    capacity * sizeof(*u8),
+    run -> context,
+    (countof(flags) + count) * sizeof(*u8),
     alignof(*u8)
 ) as **u8;
 if arguments == null(**u8) {
     return 1i32;
 };
-arguments[0usize] = host_path(run, "library.crs");
-arguments[1usize] = "--ldflag";
-arguments[2usize] = host_path(run, "../../../.profile-cache/resources-baseline/sqlite3.o");
-arguments[3usize] = "--ldflag";
-arguments[4usize] = SQLITE_SYSTEM_LIBRARY;
-arguments[5usize] = "--ldflag";
-arguments[6usize] = "-lm";
-arguments[7usize] = "--ldflag";
-arguments[8usize] = "-pthread";
-var count: usize = 9usize;
-if (*run).argc == 0i32 {
-    arguments[count] = "-o";
-    arguments[count + 1usize] = host_path(run, "../../../build/sqlite-resource");
-    arguments[count + 2usize] = "--cflag=-O2";
-    count = count + 3usize;
-} else {
-    var index: usize = 0usize;
-    while index < (*run).argc as usize {
-        arguments[count] = (*run).argv[index];
-        count = count + 1usize;
-        index = index + 1usize;
-    }
-};
-return resource_build(target, 0usize, count as i32, arguments, backend.emit);
+crust0_host_move_bytes(arguments as *u8, &flags as *u8, countof(flags) * sizeof(*u8));
+crust0_host_move_bytes(
+    &arguments[countof(flags)] as *u8,
+    extra as *u8,
+    count * sizeof(*u8)
+);
+return resource_build(
+    target,
+    0usize,
+    (countof(flags) + count) as i32,
+    arguments,
+    backend.emit
+);

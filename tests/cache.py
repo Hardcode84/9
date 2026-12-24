@@ -78,8 +78,8 @@ fn produce(ctx:*CrustContext, request:*CacheBuild, path:*u8)->bool {{
 }}
 var input:*CrustSource=host_input(run,{quoted(data)},1u64);
 var dependency:*CrustSource=host_input(run,{quoted(dependency)},2u64);
-var inputs:[*CrustSource;3]=make [*CrustSource;3]{{input,dependency,(*run).source}};
-var request:CacheBuild=make CacheBuild{{inputs:&inputs[0usize],count:3usize,build:produce,user:null(*u8)}};
+var inputs:[*CrustSource;_]={{input,dependency,(*run).source}};
+var request:CacheBuild=make CacheBuild{{inputs:&inputs[0usize],count:countof(inputs),build:produce,user:null(*u8)}};
 var result:CacheArtifact=uninit;
 {before}
 {{

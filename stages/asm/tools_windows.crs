@@ -3,7 +3,7 @@
 extern fn asm_wfopen(path: *u16, mode: *u16) -> *u8 = "_wfopen";
 fn asm_open(context: *CrustContext, path: *u8) -> *u8 {
     var wide: *u16 = win_wide(context, path);
-    var mode: [u16; 3] = make [u16; 3] {
+    var mode: [u16; _] = {
         119u16,
         98u16,
         0u16
@@ -36,7 +36,7 @@ fn asm_stage_toolchain(toolchain: *StageToolchain) -> bool {
     );
 }
 fn asm_stage_object(request: *StageObject) -> bool {
-    var args: [*u8; 6] = make [*u8; 6] {
+    var args: [*u8; _] = {
         request -> user,
         "--64",
         win_basename(request -> source),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 fn format_setup(run: *CrustRun, base: *u8) -> bool {
-    var paths: [*u8; 14] = make [*u8; 14] {
+    var paths: [*u8; _] = {
         "stages/ascii.crs",
         "stages/native/model.crs",
         stage_provider(run, "stages/native/files_", ".crs"),
@@ -18,7 +18,7 @@ fn format_setup(run: *CrustRun, base: *u8) -> bool {
         "stages/format/program.crs"
     };
     var index: usize = 0usize;
-    while index < 14usize {
+    while index < countof(paths) {
         var path: *u8 = stage_path(run, base, paths[index]);
         if path == null(*u8) || !host_source(run, path) {
             return false;

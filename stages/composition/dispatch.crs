@@ -110,7 +110,7 @@ fn rc_ambiguous(
     count: usize
 ) -> unit {
     var message: [u8; 512] = uninit;
-    var limit: usize = sizeof([u8; 512]) - 1usize;
+    var limit: usize = countof(message) - 1usize;
     var buffer: *u8 = &message[0usize];
     var at: usize = rc_append(buffer, 0usize, limit, "ambiguous ");
     at = rc_append(buffer, at, limit, rc_production_name(input -> production));

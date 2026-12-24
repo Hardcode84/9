@@ -49,7 +49,6 @@ def ratio(rows, candidate, baselines):
 def snapshot(root, build):
     module = load(root)
     inputs = module.M.source_hashes()
-    inputs["examples/native/main.crs"] = B.sha256(root / "examples/native/main.crs")
     artifacts = {
         name: M.artifact_info(build / name, not name.endswith(".a"))
         for name in (
@@ -259,6 +258,7 @@ def main():
         for path in (
             Path(__file__),
             ROOT / "benchmarks/native/measure.py",
+            ROOT / "examples/native/main.crs",
             ROOT / "benchmarks/source-order/measure.py",
             ROOT / "benchmarks/bootstrap/measure.py",
         )
@@ -314,9 +314,9 @@ def main():
         for label, state in states.items():
             work = directory / f"{workload['name']}-{label}"
             work.mkdir()
-            root = N.roots(workload, work, Path(state["build"]), args.backend, Path(state["root"]))[
-                "native"
-            ]
+            root = N.native_root(
+                workload, work, Path(state["build"]), args.backend, Path(state["root"])
+            )
             output, symbols = work / "target.c", work / "target.rsp"
             entry["roots"][label] = {
                 "path": str(root),

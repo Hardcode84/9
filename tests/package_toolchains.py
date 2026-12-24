@@ -73,19 +73,19 @@ def selected_inputs(package, work, seed, run, compiler, root):
     if flags==null(*CrustSource) || !cache_read(config->context,FLAGS,flags) || !cache_add(config->context,&config->inputs,flags){return false;}
     config->user=flags->bytes;
     config->object=selected_object;
-    var paths:[*u8;1]=make [*u8;1]{ASSEMBLER};
-    return cache_tools(config->context,&config->inputs,&paths[0usize],1usize,config->directory);
+    var paths:[*u8;_]={ASSEMBLER};
+    return CAPTURE_TOOL;
 }
 fn selected_object(request:*StageObject)->bool {
-    var arguments:[*u8;7]=make [*u8;7]{ASSEMBLER,"--64",request->user,request->source,"-o",request->output,null(*u8)};
+    var arguments:[*u8;_]={ASSEMBLER,"--64",request->user,request->source,"-o",request->output,null(*u8)};
     return cache_tool(request->context,&arguments[0usize],null(*u8));
 }
 """.replace(
-            "cache_tools(config->context,&config->inputs,&paths[0usize],1usize,config->directory)",
+            "CAPTURE_TOOL",
             (
                 "cache_file_input(config->context,&config->inputs,paths[0usize])"
                 if WINDOWS
-                else "cache_tools(config->context,&config->inputs,&paths[0usize],1usize,config->directory)"
+                else "cache_tools(config->context,&config->inputs,&paths[0usize],countof(paths),config->directory)"
             ),
         )
         .replace("FLAGS", json.dumps(str(flags)))

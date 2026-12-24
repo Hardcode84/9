@@ -134,7 +134,7 @@ fn body_test_native(argv: **u8) -> i32 {
         crust_context_destroy(&context);
         return checked;
     }
-    var flags: [*u8; 1] = make [*u8; 1] {
+    var flags: [*u8; _] = {
         "-O0"
     };
     var options: BackendOptions = make BackendOptions {
@@ -142,7 +142,7 @@ fn body_test_native(argv: **u8) -> i32 {
         output: argv[1usize],
         symbols: null(*u8),
         cflags: &flags[0usize],
-        cflag_count: 1usize,
+        cflag_count: countof(flags),
         ldflags: null(**u8),
         ldflag_count: 0usize
     };
@@ -216,7 +216,7 @@ fn body_statement_test(output: *u8) -> i32 {
     if !crust_collect(&context) || !crust_resolve(&context) || !crust_check(&context) {
         return 14i32;
     }
-    var flags: [*u8; 1] = make [*u8; 1] {
+    var flags: [*u8; _] = {
         "-O0"
     };
     var options: BackendOptions = make BackendOptions {
@@ -224,7 +224,7 @@ fn body_statement_test(output: *u8) -> i32 {
         output: output,
         symbols: null(*u8),
         cflags: &flags[0usize],
-        cflag_count: 1usize,
+        cflag_count: countof(flags),
         ldflags: null(**u8),
         ldflag_count: 0usize
     };
@@ -477,7 +477,7 @@ fn output_contract_case(
         size: body_test_length(text),
         identity: 1u64
     };
-    var args: [*u8; 2] = make [*u8; 2] {
+    var args: [*u8; _] = {
         "--prepare",
         "--library"
     };
@@ -485,7 +485,7 @@ fn output_contract_case(
         context: &context,
         source: &source,
         target_begin: 0usize,
-        argc: 2i32,
+        argc: countof(args) as i32,
         argv: &args[0usize]
     };
     var result: i32 = c_program(&request, emit);

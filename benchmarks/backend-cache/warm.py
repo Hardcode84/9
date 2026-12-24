@@ -30,8 +30,8 @@ fn warm_mark(tag:i64)->unit {
 CONTROL = """
 warm_mark(3i64);
 var empty:CacheInputs=make CacheInputs {items:null(**CrustSource), count:0usize, capacity:0usize};
-var paths:[*u8;4]=make [*u8;4]{"/dev/null","/dev/null","/dev/null","/dev/null"};
-if !cache_tools(run->context,&empty,&paths[0usize],4usize,stages->directory) {return 1i32;};
+var paths:[*u8;_]={"/dev/null","/dev/null","/dev/null","/dev/null"};
+if !cache_tools(run->context,&empty,&paths[0usize],countof(paths),stages->directory) {return 1i32;};
 if !cache_tools(run->context,&empty,&paths[0usize],1usize,stages->directory) {return 1i32;};
 if !cache_tools(run->context,&empty,&paths[0usize],1usize,stages->directory) {return 1i32;};
 warm_mark(11i64);

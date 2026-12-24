@@ -304,11 +304,7 @@ fn odd(value:u32)->bool { if value==0u32{return false;} return even(value-1u32);
     )
     saved = suite.write("snapshot-input.crs", "immutable snapshot\n")
     encoded = os.fsencode(saved.as_posix())
-    body = (
-        f"var path_bytes:[u8; {len(encoded)+1}] = make [u8; {len(encoded)+1}] {{"
-        + ",".join(f"{byte}u8" for byte in encoded + b"\0")
-        + "};\n"
-    )
+    body = "var path_bytes:[u8; _] = {" + ",".join(f"{byte}u8" for byte in encoded + b"\0") + "};\n"
     body += "var snapshot:*CrustSource=host_input(run,&path_bytes[0usize],99u64);\n"
     body += "if snapshot==null(*CrustSource){return 1i32;}; path_bytes[0usize]=88u8;\n"
     body += f"if (*snapshot).path[0usize]!={encoded[0]}u8 || (*snapshot).size!={len('immutable snapshot'+chr(10))}usize || (*snapshot).bytes[0usize]!=105u8{{return 2i32;}};\n"

@@ -76,7 +76,7 @@ fn c_driver_io_error(driver: *CDriver, action: *u8, path: *u8, number: i32) -> b
 
 fn c_driver_temporary_name(driver: *CDriver, destination: *u8) -> *u8 {
     var random: [u8; 16] = uninit;
-    if c_driver_entropy(&random[0usize], 16usize) != 0i32 {
+    if c_driver_entropy(&random[0usize], countof(random)) != 0i32 {
         c_driver_io_error(
             driver,
             "cannot obtain temporary randomness",
@@ -104,7 +104,7 @@ fn c_driver_temporary_name(driver: *CDriver, destination: *u8) -> *u8 {
     c_buffer_text(&buffer, ".crust-");
     var digits: *u8 = "0123456789abcdef";
     index = 0usize;
-    while index < 16usize {
+    while index < countof(random) {
         c_buffer_bytes(&buffer, &digits[(random[index] >> 4u8) as usize], 1usize);
         c_buffer_bytes(&buffer, &digits[(random[index] & 15u8) as usize], 1usize);
         index = index + 1usize;

@@ -187,7 +187,7 @@ fn og_allocation_sticky(program: *OgProgram, counts: *OgAllocation) -> unit {
     var calls: usize = (*counts).calls;
     var message: [u8; 512] = uninit;
     var index: usize = 0usize;
-    while index < 512usize {
+    while index < countof(message) {
         message[index] = (*context).error[index];
         index = index + 1usize;
     }
@@ -205,7 +205,7 @@ fn og_allocation_sticky(program: *OgProgram, counts: *OgAllocation) -> unit {
         trap;
     }
     index = 0usize;
-    while index < 512usize {
+    while index < countof(message) {
         if message[index] != (*context).error[index] {
             trap;
         }
@@ -330,7 +330,7 @@ fn og_library_client_check(
 ) -> bool {
     var client: CrustContext = uninit;
     crust_context_init(&client, allocator);
-    var args: [*u8; 2] = make [*u8; 2] {
+    var args: [*u8; _] = {
         "--check",
         path
     };
@@ -338,7 +338,7 @@ fn og_library_client_check(
         context: &client,
         source: null(*CrustSource),
         target_begin: 0usize,
-        argc: 2i32,
+        argc: countof(args) as i32,
         argv: &args[0usize]
     };
     var success: bool = conditional_import_program(&request, library, c_backend_build) == 0i32;

@@ -398,11 +398,18 @@ fn x64_choose_prefix(program: *CrustX64Program) -> bool {
         candidate = candidate + 1usize;
     }
     var digits: [u8; 32] = uninit;
-    var begin: usize = x64_digits(&digits[0usize], candidate as u64, 10u64, 0usize);
+    var begin: usize = x64_digits(
+        &digits[0usize],
+        countof(digits),
+        candidate as u64,
+        10u64,
+        0usize
+    );
+    var length: usize = countof(digits) - begin;
     x64_memcpy(&(*program).label_prefix[0usize], ".Lcrust_", 8usize);
-    x64_memcpy(&(*program).label_prefix[8usize], &digits[begin], 32usize - begin);
-    (*program).label_prefix[40usize - begin] = ASCII_UNDERSCORE;
-    (*program).label_prefix[41usize - begin] = 0u8;
+    x64_memcpy(&(*program).label_prefix[8usize], &digits[begin], length);
+    (*program).label_prefix[8usize + length] = ASCII_UNDERSCORE;
+    (*program).label_prefix[9usize + length] = 0u8;
     return true;
 }
 

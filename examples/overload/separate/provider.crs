@@ -20,7 +20,7 @@ fn write_all(output: *Output, bytes: *u8, size: usize) -> i32 {
 
 fn format(output: *Output, value: u64) -> i32 {
     var digits: [u8; 20] = uninit;
-    var index: usize = 20usize;
+    var index: usize = countof(digits);
     var number: u64 = value;
     while true {
         index = index - 1usize;
@@ -30,7 +30,7 @@ fn format(output: *Output, value: u64) -> i32 {
             break;
         }
     }
-    return write_all(output, &digits[index], 20usize - index);
+    return write_all(output, &digits[index], countof(digits) - index);
 }
 
 fn format(output: *Output, text: *u8) -> i32 {

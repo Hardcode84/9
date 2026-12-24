@@ -25,7 +25,7 @@ if stages == null(*StageSession) || !stage_import(stages, "stages/ownership/pack
 };
 var mode: i32 = web as i32;
 if run -> argc == mode + 2i32 && cache_strcmp(run -> argv[mode as usize], "--check") == 0i32 {
-    var check: [*u8; 2] = make [*u8; 2] {
+    var check: [*u8; _] = {
         "--check",
         run -> argv[mode as usize + 1usize]
     };
@@ -36,7 +36,7 @@ if run -> argc == mode + 2i32 && cache_strcmp(run -> argv[mode as usize], "--che
         null(**u8),
         0usize,
         &check[0usize],
-        2i32,
+        countof(check) as i32,
         llvm_backend_build
     );
 };
@@ -45,10 +45,11 @@ if !embedded && run -> argc != mode {
     native_error(run -> context, "expected --embedded or [--web] [--check CLIENT]");
     return 1i32;
 };
-var providers: [*u8; 4] = uninit;
 if web {
-    providers[0usize] = "web/host.crs";
-    var args: [*u8; 15] = make [*u8; 15] {
+    var providers: [*u8; _] = {
+        "web/host.crs"
+    };
+    var args: [*u8; _] = {
         "--library",
         "--emit",
         "--export=web_create",
@@ -70,41 +71,57 @@ if web {
         "../../lib/vim",
         true,
         &providers[0usize],
-        1usize,
+        countof(providers),
         &args[0usize],
-        15i32,
+        countof(args) as i32,
         llvm_backend_build
     );
 };
-var native: [*u8; 8] = make [*u8; 8] {
+var output: *u8 = "../../build/crvim";
+var app: *u8 = "app.crs";
+if embedded {
+    output = "../../build/crvim-embedded";
+    app = "embedded.crs";
+};
+var native: [*u8; _] = {
     "--ldflag=-nostdlib",
     "--ldflag=-static",
     "--ldflag=-Wl,-l:Scrt1.o",
     "--export=__libc_start_main",
     "-o",
-    host_path(run, "../../build/crvim"),
-    host_path(run, "app.crs"),
+    host_path(run, output),
+    host_path(run, app),
     "--export=memcpy"
 };
-providers[0usize] = "start.crs";
-var count: usize = 4usize;
 if embedded {
-    providers[1usize] = "document.crs";
-    native[5usize] = host_path(run, "../../build/crvim-embedded");
-    native[6usize] = host_path(run, "embedded.crs");
-    count = 2usize;
-} else {
-    providers[1usize] = "linux.crs";
-    providers[2usize] = "input.crs";
-    providers[3usize] = "terminal.crs";
+    var providers: [*u8; _] = {
+        "start.crs",
+        "document.crs"
+    };
+    return vim_build(
+        run,
+        "../../lib/vim",
+        false,
+        &providers[0usize],
+        countof(providers),
+        &native[0usize],
+        countof(native) as i32,
+        llvm_backend_build
+    );
+};
+var providers: [*u8; _] = {
+    "start.crs",
+    "linux.crs",
+    "input.crs",
+    "terminal.crs"
 };
 return vim_build(
     run,
     "../../lib/vim",
     false,
     &providers[0usize],
-    count,
+    countof(providers),
     &native[0usize],
-    8i32,
+    countof(native) as i32,
     llvm_backend_build
 );

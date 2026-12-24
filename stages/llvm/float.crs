@@ -14,7 +14,7 @@ fn ll_float_literal(stage: *LlStage, type: *CrustType, bits: u64) -> *u8 {
         " to float)"
     );
 }
-const LL_FLOAT: [*u8; 16] = make [*u8; 16] {
+const LL_FLOAT: [*u8; 16] = {
     "fadd",
     "fsub",
     "fmul",

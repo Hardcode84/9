@@ -3,20 +3,20 @@
 // Capture the Linux x86-64 assembler executable.
 fn asm_stage_toolchain(toolchain: *StageToolchain) -> bool {
     toolchain -> object = asm_stage_object;
-    var paths: [*u8; 1] = make [*u8; 1] {
+    var paths: [*u8; _] = {
         "/usr/bin/as"
     };
     return cache_tools(
         toolchain -> context,
         &toolchain -> inputs,
         &paths[0usize],
-        1usize,
+        countof(paths),
         toolchain -> directory
     );
 }
 
 fn asm_stage_object(request: *StageObject) -> bool {
-    var arguments: [*u8; 6] = make [*u8; 6] {
+    var arguments: [*u8; _] = {
         "/usr/bin/as",
         "--64",
         request -> source,

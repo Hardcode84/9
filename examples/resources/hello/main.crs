@@ -17,14 +17,14 @@ if !application_load(stages, &backend, "stages/resources/package.crs") {
     return 1i32;
 };
 
-var arguments: [*u8; 2] = make [*u8; 2] {
+var arguments: [*u8; _] = {
     "-o",
     host_path(run, "../../../build/resource-hello")
 };
 return resource_build(
     (*run).source,
     (*run).cursor,
-    2i32,
+    countof(arguments) as i32,
     &arguments[0usize],
     backend.emit
 );

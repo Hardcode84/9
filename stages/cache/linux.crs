@@ -37,7 +37,7 @@ fn cache_tool(context: *CrustContext, arguments: **u8, output: *u8) -> bool {
                 trap;
             }
         }
-        var environment: [*u8; 3] = make [*u8; 3] {
+        var environment: [*u8; _] = {
             "PATH=/usr/bin:/bin",
             "LANG=C",
             null(*u8)

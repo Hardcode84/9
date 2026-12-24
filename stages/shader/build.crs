@@ -13,7 +13,7 @@ fn sp_tools(stage: *SpStage, driver: *CDriver, output: *u8) -> bool {
     }
     var context: *CrustContext = ll_context(&stage -> llvm);
     var opt: *u8 = ll_join(&stage -> llvm, stage -> config -> llvm_directory, SP_OPT);
-    var normalize: [*u8; 7] = make [*u8; 7] {
+    var normalize: [*u8; 7] = {
         opt,
         "-S",
         "-passes=mem2reg,structurizecfg",
@@ -26,7 +26,7 @@ fn sp_tools(stage: *SpStage, driver: *CDriver, output: *u8) -> bool {
         return false;
     }
     var llc: *u8 = ll_join(&stage -> llvm, stage -> config -> llvm_directory, SP_LLC);
-    var arguments: [*u8; 8] = make [*u8; 8] {
+    var arguments: [*u8; 8] = {
         llc,
         "--spirv-ext=+SPV_KHR_float_controls",
         "-O0",
@@ -39,7 +39,7 @@ fn sp_tools(stage: *SpStage, driver: *CDriver, output: *u8) -> bool {
     if !ll_ok(&stage -> llvm) || !sp_run(context, &arguments[0usize], 4usize, 6usize) {
         return false;
     }
-    var validate: [*u8; 5] = make [*u8; 5] {
+    var validate: [*u8; 5] = {
         stage -> config -> validator,
         "--target-env",
         "vulkan1.2",

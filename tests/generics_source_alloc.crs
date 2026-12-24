@@ -78,7 +78,7 @@ fn source_sticky(program: *GsProgram, counts: *SourceAllocation) -> unit {
     var calls: usize = (*counts).calls;
     var message: [u8; 512] = uninit;
     var index: usize = 0usize;
-    while index < 512usize {
+    while index < countof(message) {
         message[index] = (*context).error[index];
         index = index + 1usize;
     }
@@ -91,7 +91,7 @@ fn source_sticky(program: *GsProgram, counts: *SourceAllocation) -> unit {
         trap;
     }
     index = 0usize;
-    while index < 512usize {
+    while index < countof(message) {
         if message[index] != (*context).error[index] {
             trap;
         }

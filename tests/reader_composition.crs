@@ -165,7 +165,7 @@ fn test_conflict(text: *u8, start: *u8, expected: *u8) -> bool {
     var b: CrustReaderHooks = uninit;
     rs_reader_hooks(&resources, &a, null(*CrustReaderHooks));
     ov_reader_hooks(&b, null(*CrustReaderHooks));
-    var providers: [RcProvider; 4] = make [RcProvider; 4] {
+    var providers: [RcProvider; _] = {
         make RcProvider {
             name: "a",
             matches: rs_matches,
@@ -190,7 +190,7 @@ fn test_conflict(text: *u8, start: *u8, expected: *u8) -> bool {
     var reader: *CrustReaderHooks = rc_compose(
         &context,
         &providers[0usize],
-        4usize,
+        countof(providers),
         null(fn(*RcInput, **RcProvider, usize) -> *RcProvider)
     );
     var source: CrustSource = make CrustSource {

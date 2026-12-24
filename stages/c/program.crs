@@ -29,7 +29,7 @@ fn c_driver_stderr(text: *u8) -> unit {
 
 fn c_driver_print_number(value: u64) -> unit {
     var digits: [u8; 20] = uninit;
-    var index: usize = 20usize;
+    var index: usize = countof(digits);
     while true {
         index = index - 1usize;
         digits[index] = (value % 10u64) as u8 + ASCII_DIGIT_0;
@@ -38,7 +38,7 @@ fn c_driver_print_number(value: u64) -> unit {
             break;
         }
     }
-    crust0_host_write_stream(2u32, &digits[index], 20usize - index);
+    crust0_host_write_stream(2u32, &digits[index], countof(digits) - index);
 }
 
 fn c_driver_diagnostic(context: *CrustContext, tool: *u8) -> unit {

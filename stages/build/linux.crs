@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 fn stage_gcc(context: *CrustContext, source: *u8, output: *u8, adapter: *u8) -> bool {
-    var arguments: [*u8; 17] = make [*u8; 17] {
+    var option: *u8 = null(*u8);
+    if adapter != null(*u8) {
+        option = "-Xassembler";
+    }
+    var arguments: [*u8; _] = {
         "/usr/bin/gcc",
         "-std=c99",
         "-pedantic-errors",
@@ -16,20 +20,16 @@ fn stage_gcc(context: *CrustContext, source: *u8, output: *u8, adapter: *u8) -> 
         "-o",
         output,
         "-c",
-        null(*u8),
-        null(*u8),
+        option,
+        adapter,
         null(*u8)
     };
-    if adapter != null(*u8) {
-        arguments[14usize] = "-Xassembler";
-        arguments[15usize] = adapter;
-    }
     return cache_tool(context, &arguments[0usize], null(*u8));
 }
 
 fn stage_bootstrap_tools(session: *StageSession) -> bool {
     var context: *CrustContext = session -> root -> context;
-    var paths: [*u8; 4] = make [*u8; 4] {
+    var paths: [*u8; 4] = {
         "/usr/bin/objcopy",
         "/usr/bin/ld",
         "/usr/bin/gcc",
@@ -40,7 +40,13 @@ fn stage_bootstrap_tools(session: *StageSession) -> bool {
         count: 0usize,
         capacity: 0usize
     };
-    if !cache_tools(context, &tools, &paths[0usize], 4usize, session -> directory) {
+    if !cache_tools(
+        context,
+        &tools,
+        &paths[0usize],
+        countof(paths),
+        session -> directory
+    ) {
         return false;
     }
     // Every package uses the linker tools. Only the C toolchain uses GCC and as.
@@ -73,14 +79,14 @@ fn stage_tools(
     if source == null(*u8) || symbols == null(*u8) || object == null(*u8) || renamed == null(*u8) {
         return false;
     }
-    var rename: [*u8; 5] = make [*u8; 5] {
+    var rename: [*u8; _] = {
         "/usr/bin/objcopy",
         symbols,
         object,
         renamed,
         null(*u8)
     };
-    var link: [*u8; 14] = make [*u8; 14] {
+    var link: [*u8; _] = {
         "/usr/bin/ld",
         "-shared",
         "-Bsymbolic",
@@ -122,7 +128,7 @@ fn stage_c_object(request: *StageObject) -> bool {
     }
     var length: usize = native_strlen(LINUX_ASSEMBLER_GUARD);
     var bytes: [u8; 64] = uninit;
-    var count: usize = stage_fread(&bytes[0usize], 1usize, sizeof([u8; 64]), file);
+    var count: usize = stage_fread(&bytes[0usize], 1usize, countof(bytes), file);
     var error: i32 = stage_ferror(file);
     if native_fclose(file) != 0i32 || error != 0i32 {
         return native_error(context, "cannot read generated C source");
@@ -134,7 +140,7 @@ fn stage_c_object(request: *StageObject) -> bool {
     if adapter == null(*u8) {
         return false;
     }
-    var args: [*u8; 9] = make [*u8; 9] {
+    var args: [*u8; _] = {
         "/usr/bin/gcc",
         "-E",
         "-P",

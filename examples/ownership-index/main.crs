@@ -32,7 +32,7 @@ if (*run).argc != 0i32 {
         backend.emit
     );
 };
-var arguments: [*u8; 3] = make [*u8; 3] {
+var arguments: [*u8; _] = {
     "-o",
     host_path(run, "../../build/ownership-index"),
     host_path(run, "program.crs")
@@ -40,7 +40,7 @@ var arguments: [*u8; 3] = make [*u8; 3] {
 return ownership_build(
     (*run).source,
     (*run).cursor,
-    3i32,
+    countof(arguments) as i32,
     &arguments[0usize],
     provider,
     1usize,

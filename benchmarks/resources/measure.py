@@ -347,8 +347,8 @@ def main():
                 f'host_import(run,host_open(run,"{relative("build/crust-c-library.so")}"),"{relative("stages/c/api.crs")}");',
                 f'host_import(run,host_open(run,"{relative(dso)}"),"{relative("stages/resources/api.crs")}");',
                 f'var target:*CrustSource=host_input(run,"{crust_path.name}",1u64);',
-                'var arguments:[*u8;1]=make [*u8;1]{"--prepare"};',
-                "return resource_build(target,0usize,1i32,&arguments[0usize], c_backend_build);",
+                'var arguments:[*u8;_]={"--prepare"};',
+                "return resource_build(target,0usize,countof(arguments) as i32,&arguments[0usize], c_backend_build);",
                 "",
             ]
         )

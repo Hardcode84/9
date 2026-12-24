@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-const X64_WIN_REG_COUNT: usize = 4usize;
 const X64_WIN_FRAME_HEADER_SIZE: u64 = 32u64;
 
 extern fn x64_errno() -> *i32 = "_errno";
 const X64_RODATA: *u8 = "\t.section .rdata,\"dr\"\n";
 const X64_FLOAT: bool = true;
-const X64_WIN_REGS: [*u8; 4] = make [*u8; 4] {
+const X64_WIN_REGS: [*u8; 4] = {
     "rcx",
     "rdx",
     "r8",
     "r9"
 };
+const X64_WIN_REG_COUNT: usize = countof(X64_WIN_REGS);
 
 fn x64_local_name(emitter: *CrustX64Emitter, kind: *u8, identity: u64) -> unit {
     x64_output_text(emitter, &emitter -> program -> label_prefix[0usize]);

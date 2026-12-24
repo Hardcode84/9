@@ -70,7 +70,7 @@ fn cs_bytes(context: *CrustContext, buffer: *CsText, bytes: *u8, size: usize) ->
 
 fn cs_number(context: *CrustContext, buffer: *CsText, value: u64) -> unit {
     var digits: [u8; 20] = uninit;
-    var index: usize = 20usize;
+    var index: usize = countof(digits);
     while true {
         index = index - 1usize;
         digits[index] = (value % 10u64) as u8 + ASCII_DIGIT_0;
@@ -79,7 +79,7 @@ fn cs_number(context: *CrustContext, buffer: *CsText, value: u64) -> unit {
             break;
         }
     }
-    cs_bytes(context, buffer, &digits[index], 20usize - index);
+    cs_bytes(context, buffer, &digits[index], countof(digits) - index);
     cs_bytes(context, buffer, "_", 1usize);
 }
 

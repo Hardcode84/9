@@ -48,7 +48,7 @@ fn x64_float_binary(emitter: *CrustX64Emitter, expression: *CrustExpr) -> unit {
         x64_float_compare(emitter, op, wide);
         return;
     }
-    var instructions: [*u8; 4] = make [*u8; 4] {
+    var instructions: [*u8; 4] = {
         "add",
         "sub",
         "mul",
@@ -64,7 +64,7 @@ fn x64_float_binary(emitter: *CrustX64Emitter, expression: *CrustExpr) -> unit {
     );
 }
 fn x64_float_compare(emitter: *CrustX64Emitter, op: u32, wide: bool) -> unit {
-    var conditions: [*u8; 6] = make [*u8; 6] {
+    var conditions: [*u8; 6] = {
         "e",
         "ne",
         "b",

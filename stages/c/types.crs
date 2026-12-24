@@ -5,7 +5,7 @@ const C_TYPE_VISITING: u32 = 1u32;
 const C_TYPE_EMITTED: u32 = 2u32;
 
 // Scalar type names follow the public CrustTypeKind order through POINTER.
-const C_NATIVE_TYPES: [*u8; 15] = make [*u8; 15] {
+const C_NATIVE_TYPES: [*u8; 15] = {
     "int8_t",
     "uint8_t",
     "int16_t",

@@ -118,9 +118,7 @@ if !host_bind(run,crust_run_open(run,second),"second_backend"){return 1i32;};
         capture = self.work / "captured output.txt"
         args = process_arguments(fixture)
         source = self.setup()
-        source += (
-            "var arguments:[*u8;9]=make [*u8;9]{" + ",".join(map(literal, args)) + ",null(*u8)};\n"
-        )
+        source += "var arguments:[*u8;_]={" + ",".join(map(literal, args)) + ",null(*u8)};\n"
         source += "var status:u32=1u32;\n"
         source += f"if !win_tool(run -> context,&arguments[0usize],{literal(native_path(capture))},&status)||status!=0u32{{return 1i32;}};\n"
         source += 'arguments[1usize]="fail";arguments[2usize]=null(*u8);\n'
@@ -223,10 +221,9 @@ var result:CacheArtifact=uninit;
         common = self.setup() + self.session(cache)
 
         def compile_case(name, arguments, expected):
-            count = len(arguments)
-            source = common + f"var arguments:[*u8;{count}]=make [*u8;{count}]{{"
+            source = common + "var arguments:[*u8;_]={"
             source += ",".join(map(literal, arguments)) + "};\n"
-            source += f"return c_build(run -> source,run -> cursor,{count}i32,&arguments[0usize],c_backend_build);\n"
+            source += "return c_build(run -> source,run -> cursor,countof(arguments) as i32,&arguments[0usize],c_backend_build);\n"
             source += "fn main(argc:i32,argv:**u8)->i32{return 0i32;}\n"
             return self.root(name, source, expected=expected)
 

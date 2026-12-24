@@ -6,7 +6,7 @@ fn ov_resource_read(stage: *OvStage, source: *CrustSource, begin: usize, end: us
     ov_reader_hooks(&source_hooks, null(*CrustReaderHooks));
     var resource_hooks: CrustReaderHooks = uninit;
     rs_reader_hooks(resources, &resource_hooks, null(*CrustReaderHooks));
-    var providers: [RcProvider; 2] = make [RcProvider; 2] {
+    var providers: [RcProvider; _] = {
         make RcProvider {
             name: "resources",
             matches: rs_matches,
@@ -21,7 +21,7 @@ fn ov_resource_read(stage: *OvStage, source: *CrustSource, begin: usize, end: us
     var reader: *CrustReaderHooks = rc_compose(
         stage -> context,
         &providers[0usize],
-        2usize,
+        countof(providers),
         null(fn(*RcInput, **RcProvider, usize) -> *RcProvider)
     );
     if reader == null(*CrustReaderHooks) || rr_read(

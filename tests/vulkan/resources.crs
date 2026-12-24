@@ -136,9 +136,9 @@ fn image_create(v: *Vulkan) -> bool {
 
 fn layout_create(v: *Vulkan) -> bool {
     var bindings: [VkDescriptorSetLayoutBinding; 3] = uninit;
-    zero(&bindings as *u8, sizeof([VkDescriptorSetLayoutBinding; 3]));
+    zero(&bindings as *u8, countof(bindings) * sizeof(VkDescriptorSetLayoutBinding));
     var index: usize = 0usize;
-    while index < 3usize {
+    while index < countof(bindings) {
         bindings[index].binding = index as u32;
         bindings[index].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         bindings[index].descriptorCount = 1u32;
@@ -149,7 +149,7 @@ fn layout_create(v: *Vulkan) -> bool {
     var info: VkDescriptorSetLayoutCreateInfo = uninit;
     zero(&info as *u8, sizeof(VkDescriptorSetLayoutCreateInfo));
     info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    info.bindingCount = 3u32;
+    info.bindingCount = countof(bindings) as u32;
     info.pBindings = &bindings[0usize];
     if !vk_ok(
         vkCreateDescriptorSetLayout(v -> device, &info, null(*u8), &v -> layout),
@@ -223,9 +223,9 @@ fn descriptor_update(v: *Vulkan) -> unit {
         imageLayout: VK_IMAGE_LAYOUT_GENERAL
     };
     var writes: [VkWriteDescriptorSet; 3] = uninit;
-    zero(&writes as *u8, sizeof([VkWriteDescriptorSet; 3]));
+    zero(&writes as *u8, countof(writes) * sizeof(VkWriteDescriptorSet));
     var index: usize = 0usize;
-    while index < 3usize {
+    while index < countof(writes) {
         writes[index].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writes[index].dstSet = v -> set;
         writes[index].dstBinding = index as u32;
@@ -237,11 +237,17 @@ fn descriptor_update(v: *Vulkan) -> unit {
     writes[1usize].pBufferInfo = &buffers[1usize];
     writes[2usize].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     writes[2usize].pImageInfo = &image;
-    vkUpdateDescriptorSets(v -> device, 3u32, &writes[0usize], 0u32, null(*u8));
+    vkUpdateDescriptorSets(
+        v -> device,
+        countof(writes) as u32,
+        &writes[0usize],
+        0u32,
+        null(*u8)
+    );
 }
 
 fn descriptors_create(v: *Vulkan) -> bool {
-    var sizes: [VkDescriptorPoolSize; 2] = make [VkDescriptorPoolSize; 2] {
+    var sizes: [VkDescriptorPoolSize; _] = {
         make VkDescriptorPoolSize {
             type: VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
             descriptorCount: 2u32
@@ -255,7 +261,7 @@ fn descriptors_create(v: *Vulkan) -> bool {
     zero(&pool as *u8, sizeof(VkDescriptorPoolCreateInfo));
     pool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     pool.maxSets = 1u32;
-    pool.poolSizeCount = 2u32;
+    pool.poolSizeCount = countof(sizes) as u32;
     pool.pPoolSizes = &sizes[0usize];
     if !vk_ok(
         vkCreateDescriptorPool(v -> device, &pool, null(*u8), &v -> pool),

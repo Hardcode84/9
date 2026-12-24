@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-const X64_SYSV_REG_COUNT: usize = 6usize;
-const X64_SYSV_REGS: [*u8; 6] = make [*u8; 6] {
+const X64_SYSV_REGS: [*u8; 6] = {
     "rdi",
     "rsi",
     "rdx",
@@ -9,6 +8,7 @@ const X64_SYSV_REGS: [*u8; 6] = make [*u8; 6] {
     "r8",
     "r9"
 };
+const X64_SYSV_REG_COUNT: usize = countof(X64_SYSV_REGS);
 
 extern fn x64_errno() -> *i32 = "__errno_location";
 const X64_RODATA: *u8 = "\t.section .rodata\n";
@@ -96,7 +96,7 @@ fn x64_default_function(emitter: *CrustX64Emitter, function: *CrustX64Function) 
     if (*emitter).failed {
         return;
     }
-    var narrow_registers: [[*u8; 6]; 3] = make [[*u8; 6]; 3] {
+    var narrow_registers: [[*u8; 6]; 3] = {
         make [*u8; 6] {
             "dil",
             "sil",

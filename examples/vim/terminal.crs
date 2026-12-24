@@ -36,8 +36,8 @@ fn emit(t: *Screen, s: *u8) -> unit {
 
 fn term_number(t: *Screen, n: usize) -> unit {
     var buf: [u8; 21] = uninit;
-    buf[20usize] = 0u8;
-    var i: usize = 20usize;
+    var i: usize = countof(buf) - 1usize;
+    buf[i] = 0u8;
     while true {
         i = i - 1usize;
         buf[i] = (48usize + n % 10usize) as u8;
@@ -235,7 +235,12 @@ fn read_terminal(temp: mut VimScratch, tty: read Terminal) -> bool {
         if !draw(&t, a) {
             return false;
         }
-        var ready: isize = sys(7usize, &fds as usize, 2usize, key_timeout(a, &d));
+        var ready: isize = sys(
+            7usize,
+            &fds as usize,
+            countof(fds),
+            key_timeout(a, &d)
+        );
         if ready == -4isize {
             continue;
         }
@@ -269,7 +274,7 @@ fn read_terminal(temp: mut VimScratch, tty: read Terminal) -> bool {
 
 fn read_keys(a: *VimSession, d: *Decoder, t: *Screen) -> bool {
     var input: [u8; 4096] = uninit;
-    var got: isize = sys(0usize, 0usize, &input as usize, 4096usize);
+    var got: isize = sys(0usize, 0usize, &input as usize, countof(input));
     if got <= 0isize {
         return false;
     }

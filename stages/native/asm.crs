@@ -13,7 +13,7 @@ fn native_asm_image(context: *CrustContext, session: *NativeSession, image: *Nat
     if !success {
         return false;
     }
-    var arguments: [*u8; 6] = make [*u8; 6] {
+    var arguments: [*u8; _] = {
         "as",
         "--64",
         (*image).assembly,

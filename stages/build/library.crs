@@ -30,7 +30,7 @@ fn stage_artifact(
     if !stage_compiler_load(session, package, &inputs, &build, &selected) {
         return false;
     }
-    var counts: [usize; 6] = make [usize; 6] {
+    var counts: [usize; 6] = {
         package -> inputs.count,
         package -> sources.count,
         session -> inputs.count,
@@ -41,13 +41,13 @@ fn stage_artifact(
     var recipe: CrustSource = make CrustSource {
         path: "crust-stage-build-v4",
         bytes: &counts[0usize] as *u8,
-        size: sizeof([usize; 6]),
+        size: countof(counts) * sizeof(usize),
         identity: 0u64
     };
     if !cache_add(context, &inputs, &recipe) {
         return false;
     }
-    var groups: [*CacheInputs; 5] = make [*CacheInputs; 5] {
+    var groups: [*CacheInputs; 5] = {
         &package -> inputs,
         &package -> sources,
         &session -> inputs,
@@ -55,7 +55,7 @@ fn stage_artifact(
         &build.toolchain -> inputs
     };
     var group: usize = 0usize;
-    while group < 5usize {
+    while group < countof(groups) {
         var index: usize = 0usize;
         while index < groups[group] -> count {
             if !cache_add(context, &inputs, groups[group] -> items[index]) {

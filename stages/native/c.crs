@@ -2,7 +2,7 @@
 
 // Compile checked declarations with assigned names. Keep borrowed facts live.
 fn native_c_image(context: *CrustContext, session: *NativeSession, image: *NativeImage) -> bool {
-    var flags: [*u8; 2] = make [*u8; 2] {
+    var flags: [*u8; _] = {
         "-fPIC",
         "-fno-semantic-interposition"
     };
@@ -11,7 +11,7 @@ fn native_c_image(context: *CrustContext, session: *NativeSession, image: *Nativ
         output: (*image).object,
         symbols: null(*u8),
         cflags: &flags[0usize],
-        cflag_count: 2usize,
+        cflag_count: countof(flags),
         ldflags: null(**u8),
         ldflag_count: 0usize
     };

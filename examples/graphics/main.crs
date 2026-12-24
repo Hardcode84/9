@@ -12,7 +12,7 @@ if stages == null(*StageSession) || !stage_import(stages, "stages/shader/package
 if run -> argc != 3i32 {
     return 2i32;
 };
-var inputs: [ShaderInterface; 3] = make [ShaderInterface; 3] {
+var inputs: [ShaderInterface; 3] = {
     make ShaderInterface {
         name: "position",
         kind: SHADER_BUFFER_F32,
@@ -45,7 +45,7 @@ var config: ShaderConfig = make ShaderConfig {
     resources: null(*ShaderResource),
     resource_count: 0usize,
     interfaces: &inputs[0usize],
-    interface_count: 3usize,
+    interface_count: countof(inputs),
     stage: SHADER_VERTEX,
     entry: "compute",
     llvm_directory: run -> argv[0usize],

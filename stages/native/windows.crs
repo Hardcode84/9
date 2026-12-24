@@ -183,7 +183,7 @@ fn win_status(context: *CrustContext, status: u32) -> bool {
 }
 fn win_number_error(context: *CrustContext, operation: *u8, separator: *u8, code: u32) -> bool {
     var digits: [u8; 11] = uninit;
-    var index: usize = 10usize;
+    var index: usize = countof(digits) - 1usize;
     digits[index] = 0u8;
     while true {
         index = index - 1usize;
@@ -427,27 +427,28 @@ fn win_unique(context: *CrustContext, prefix: *u8, directory: bool) -> *u8 {
         native_error(context, "temporary path is too long");
         return null(*u8);
     }
-    var path: *u8 = crust_try_alloc(context, length + 33usize, 1usize);
+    var random: [u8; 16] = uninit;
+    var end: usize = length + 2usize * countof(random);
+    var path: *u8 = crust_try_alloc(context, end + 1usize, 1usize);
     if path == null(*u8) {
         return path;
     }
     native_memcpy(path, prefix, length);
-    path[length + 32usize] = 0u8;
+    path[end] = 0u8;
     var digits: *u8 = "0123456789abcdef";
     var attempt: usize = 0usize;
     while attempt < 128usize {
-        var random: [u8; 16] = uninit;
         if win_random(
             null(*u8),
             &random[0usize],
-            16u32,
+            countof(random) as u32,
             WIN_BCRYPT_USE_SYSTEM_PREFERRED_RNG
         ) != 0i32 {
             native_error(context, "cannot obtain temporary randomness");
             return null(*u8);
         }
         var index: usize = 0usize;
-        while index < 16usize {
+        while index < countof(random) {
             path[length + index * 2usize] = digits[(random[index] >> 4u8) as usize];
             path[length + index * 2usize + 1usize] = digits[(random[index] & 15u8) as usize];
             index = index + 1usize;
@@ -606,41 +607,40 @@ fn win_env(context: *CrustContext, name: *u8) -> *u16 {
     return value;
 }
 fn win_tool_environment(context: *CrustContext) -> *u16 {
-    var names: [*u8; 4] = make [*u8; 4] {
+    // Keep the fixed assignment first. Expand each remaining name in its own slot.
+    var values: [*u8; _] = {
+        "LC_ALL=C",
         "PATH",
         "SystemRoot",
         "TEMP",
         "TMP"
     };
-    var values: [*u8; 5] = uninit;
-    var size: usize = 1usize;
-    var index: usize = 0usize;
-    while index < 4usize {
-        var wide: *u16 = win_env(context, names[index]);
+    var size: usize = native_strlen(values[0usize]) + 2usize;
+    var index: usize = 1usize;
+    while index < countof(values) {
+        var wide: *u16 = win_env(context, values[index]);
         if wide == null(*u16) {
             return null(*u16);
         }
         var value: *u8 = win_utf8(context, wide);
-        var key: *u8 = native_join(context, names[index], "=");
+        var key: *u8 = native_join(context, values[index], "=");
         if value == null(*u8) || key == null(*u8) {
             return null(*u16);
         }
-        values[index + 1usize] = native_join(context, key, value);
-        if values[index + 1usize] == null(*u8) {
+        values[index] = native_join(context, key, value);
+        if values[index] == null(*u8) {
             return null(*u16);
         }
-        size = size + native_strlen(values[index + 1usize]) + 1usize;
+        size = size + native_strlen(values[index]) + 1usize;
         index = index + 1usize;
     }
-    values[0usize] = "LC_ALL=C";
-    size = size + 9usize;
     var output: *u16 = crust_try_alloc(context, size * 2usize, 2usize) as *u16;
     if output == null(*u16) {
         return output;
     }
     var cursor: usize = 0usize;
     index = 0usize;
-    while index < 5usize {
+    while index < countof(values) {
         var value: *u16 = win_wide(context, values[index]);
         if value == null(*u16) {
             return null(*u16);
@@ -969,7 +969,7 @@ fn win_gcc_query(context: *CrustContext, compiler: *u8, query: *u8, directory: *
     if path == null(*u8) {
         return path;
     }
-    var arguments: [*u8; 3] = make [*u8; 3] {
+    var arguments: [*u8; _] = {
         compiler,
         query,
         null(*u8)
@@ -1226,7 +1226,7 @@ fn win_symbol_inline(
     output: *u8,
     directory: *u8
 ) -> bool {
-    var copy: [*u8; 4] = make [*u8; 4] {
+    var copy: [*u8; _] = {
         "objcopy",
         source,
         output,
@@ -1244,7 +1244,7 @@ fn win_symbol_inline(
         if mapping == null(*u8) || win_symbol_compare(option, "--redefine-sym") != 0i32 {
             return native_error(context, "invalid symbol response mapping");
         }
-        var arguments: [*u8; 5] = make [*u8; 5] {
+        var arguments: [*u8; _] = {
             "objcopy",
             option,
             mapping,
@@ -1291,7 +1291,7 @@ fn win_symbols(
         );
     } else {
         var option: *u8 = native_join(context, "@", win_basename(response));
-        var arguments: [*u8; 5] = make [*u8; 5] {
+        var arguments: [*u8; _] = {
             "objcopy",
             option,
             win_basename(source),

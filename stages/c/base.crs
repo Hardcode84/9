@@ -256,7 +256,7 @@ fn c_buffer_number(buffer: *CBuffer, value: u64) -> unit {
         return;
     }
     var digits: [u8; 20] = uninit;
-    var index: usize = 20usize;
+    var index: usize = countof(digits);
     while value >= 10u64 {
         index = index - 1usize;
         digits[index] = (value % 10u64) as u8 + ASCII_DIGIT_0;
@@ -264,7 +264,7 @@ fn c_buffer_number(buffer: *CBuffer, value: u64) -> unit {
     }
     index = index - 1usize;
     digits[index] = value as u8 + ASCII_DIGIT_0;
-    c_buffer_bytes(buffer, &digits[index], 20usize - index);
+    c_buffer_bytes(buffer, &digits[index], countof(digits) - index);
 }
 
 // Emit one C string literal for exactly count bytes, including embedded zeros.

@@ -54,15 +54,22 @@ fn build_client(
     source: *u8,
     output: *u8
 ) -> i32 {
-    var arguments: [*u8; 3] = make [*u8; 3] {
-        "-o",
-        host_path(root, output),
-        host_path(root, source)
-    };
-    if arguments[1usize] == null(*u8) || arguments[2usize] == null(*u8) {
+    var target: *u8 = host_path(root, output);
+    var input: *u8 = host_path(root, source);
+    if target == null(*u8) || input == null(*u8) {
         return 1i32;
     }
-    return conditional_import_build(library, 3i32, &arguments[0usize], backend -> emit);
+    var arguments: [*u8; _] = {
+        "-o",
+        target,
+        input
+    };
+    return conditional_import_build(
+        library,
+        countof(arguments) as i32,
+        &arguments[0usize],
+        backend -> emit
+    );
 }
 
 if run -> argc != 0i32 {

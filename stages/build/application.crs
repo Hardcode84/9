@@ -20,7 +20,7 @@ fn application(
     if path == null(*u8) {
         return 1i32;
     }
-    var arguments: [*u8; 2] = make [*u8; 2] {
+    var arguments: [*u8; _] = {
         "-o",
         path
     };
@@ -28,7 +28,7 @@ fn application(
     return c_build(
         root -> source,
         root -> cursor,
-        2i32,
+        countof(arguments) as i32,
         &arguments[0usize],
         backend.emit
     );

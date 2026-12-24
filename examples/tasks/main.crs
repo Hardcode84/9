@@ -28,9 +28,15 @@ if !application_load(stages, &backend, "stages/conditional/package.crs") || !app
 if run -> argc != 0i32 {
     return tasks_build(run, "../../lib/tasks", run -> argc, run -> argv, backend.emit);
 };
-var args: [*u8; 3] = make [*u8; 3] {
+var args: [*u8; _] = {
     "-o",
     host_path(run, "../../build/tasks-example"),
     host_path(run, "program.crs")
 };
-return tasks_build(run, "../../lib/tasks", 3i32, &args[0usize], backend.emit);
+return tasks_build(
+    run,
+    "../../lib/tasks",
+    countof(args) as i32,
+    &args[0usize],
+    backend.emit
+);

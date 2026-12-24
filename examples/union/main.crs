@@ -18,7 +18,7 @@ if !application_load(stages, &backend, "stages/union/package.crs") {
     return 1i32;
 };
 
-var arguments: [*u8; 3] = make [*u8; 3] {
+var arguments: [*u8; _] = {
     "-o",
     host_path(run, "../../build/union"),
     host_path(run, "program.crs")
@@ -26,7 +26,7 @@ var arguments: [*u8; 3] = make [*u8; 3] {
 return union_build(
     null(*CrustSource),
     0usize,
-    3i32,
+    countof(arguments) as i32,
     &arguments[0usize],
     backend.emit
 );

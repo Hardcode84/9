@@ -7,6 +7,18 @@ record BackendBuild {
     seed_count: usize;
 }
 
+fn backend_inputs(root: *CrustRun, inputs: *CacheInputs, paths: **u8, count: usize) -> bool {
+    var index: usize = 0usize;
+    while index < count {
+        var path: *u8 = host_path(root, paths[index]);
+        if path == null(*u8) || !cache_input(root -> context, inputs, path) {
+            return false;
+        }
+        index = index + 1usize;
+    }
+    return true;
+}
+
 fn backend_tools(
     context: *CrustContext,
     request: *CacheBuild,
@@ -14,7 +26,7 @@ fn backend_tools(
     object: *u8,
     output: *u8
 ) -> bool {
-    var assemble: [*u8; 6] = make [*u8; 6] {
+    var assemble: [*u8; _] = {
         "/usr/bin/as",
         "--64",
         assembly,
@@ -22,7 +34,7 @@ fn backend_tools(
         object,
         null(*u8)
     };
-    var link: [*u8; 14] = make [*u8; 14] {
+    var link: [*u8; _] = {
         "/usr/bin/ld",
         "-shared",
         "-Bsymbolic",
@@ -56,7 +68,7 @@ fn backend_build(context: *CrustContext, request: *CacheBuild, output: *u8) -> b
     }
     var target: CrustContext = uninit;
     crust_context_init(&target, null(*CrustAllocator));
-    var exports: [*u8; 5] = make [*u8; 5] {
+    var exports: [*u8; _] = {
         "native_start",
         "native_c_image",
         "native_asm_image",
@@ -69,7 +81,7 @@ fn backend_build(context: *CrustContext, request: *CacheBuild, output: *u8) -> b
         (*request).inputs,
         count,
         &exports[0usize],
-        5usize
+        countof(exports)
     );
     if success {
         var file: *u8 = native_fopen(assembly, "wb");
@@ -136,7 +148,7 @@ fn backend_emit(
         } else {
             var symbol: *CrustSymbol = crust_map_get(&seed.globals, interned as usize) as *CrustSymbol;
             var entry: *CrustDecl = null(*CrustDecl);
-            var arguments: [*u8; 3] = make [*u8; 3] {
+            var arguments: [*u8; 3] = {
                 &target as *u8,
                 &file as *u8,
                 &entry as *u8
@@ -146,7 +158,7 @@ fn backend_emit(
                 runner.eval,
                 (*symbol).decl,
                 &arguments[0usize],
-                3usize,
+                countof(arguments),
                 &emitted as *u8
             ) && emitted;
         }

@@ -18,9 +18,9 @@ if !load_example_stages(run, stages, &backend) {
 };
 host_source(run, "build.crs");
 
-var inputs: [*u8; 3] = make [*u8; 3] {
+var inputs: [*u8; _] = {
     "types.crs",
     "pair.crs",
     "program.crs"
 };
-return generic_build(run, &inputs[0usize], 3usize, backend.emit);
+return generic_build(run, &inputs[0usize], countof(inputs), backend.emit);

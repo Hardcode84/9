@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Arithmetic and comparison spellings follow the public CrustOp order.
-const C_BINARY_OPERATORS: [*u8; 16] = make [*u8; 16] {
+const C_BINARY_OPERATORS: [*u8; 16] = {
     "+",
     "-",
     "*",

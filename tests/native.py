@@ -5,6 +5,7 @@
 import argparse
 import os
 import re
+import runpy
 import shutil
 import subprocess
 from pathlib import Path
@@ -71,6 +72,26 @@ def check_output(suite):
     assert not result.stderr, result
     assert suite.command([copied / "build/native-hello"]).stdout.startswith(b"Hello from")
     assert not [p for p in (copied / "build").glob("crust-*") if p.is_dir()]
+
+
+def check_benchmark_roots(suite):
+    benchmark = runpy.run_path(str(ROOT / "benchmarks/native/measure.py"))
+    workload = {"name": "intrusive", "paths": {"crust": ROOT / "examples/intrusive/raw.crs"}}
+    results = []
+    for mode in ("prepared", "source"):
+        work = suite.work / mode
+        work.mkdir(exist_ok=True)
+        roots = benchmark["roots"](workload, work, suite.build, mode)
+        for route in ("installed", "interpreted", "native") if mode == "prepared" else ("native",):
+            output = work / (route + ".c")
+            symbols = output.with_suffix(".rsp")
+            result = suite.command(
+                [suite.build / "crust", roots[route], "--emit", "-o", output, "--symbols", symbols]
+            )
+            assert len(result.stderr) == (24 if route == "native" else 0), result
+            results.append((output.read_bytes(), symbols.read_bytes()))
+        assert not list(work.glob("crust-*")), "benchmark leaked temporary images"
+    assert all(result == results[0] for result in results), "benchmark routes disagree"
 
 
 def check_boundaries(suite):
@@ -302,6 +323,7 @@ def main():
     args = parser.parse_args()
     suite = NativeSuite(args.build)
     check_output(suite)
+    check_benchmark_roots(suite)
     check_boundaries(suite)
     check_failures(suite)
     check_allocations(suite)

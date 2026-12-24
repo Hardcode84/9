@@ -11,7 +11,7 @@ fn tasks_build(
     if native == null(*u8) {
         return 1i32;
     }
-    var paths: [*u8; 10] = make [*u8; 10] {
+    var paths: [*u8; _] = {
         "types.crs",
         "storage.crs",
         "queues.crs",
@@ -20,12 +20,18 @@ fn tasks_build(
         "event.crs",
         "wait.crs",
         "task.crs",
-        native,
-        "entry.crs"
+        native
     };
-    var providers: [CrustSource; 10] = uninit;
+    var providers: *CrustSource = crust_try_alloc(
+        root -> context,
+        countof(paths) * sizeof(CrustSource),
+        alignof(CrustSource)
+    ) as *CrustSource;
+    if providers == null(*CrustSource) {
+        return 1i32;
+    }
     var i: usize = 0usize;
-    while i < 10usize {
+    while i < countof(paths) {
         var path: *u8 = stage_path(root, base, paths[i]);
         if path == null(*u8) {
             return 1i32;
@@ -37,33 +43,47 @@ fn tasks_build(
         providers[i] = *source;
         i = i + 1usize;
     }
-    if argc < 0i32 || argc > 2147483642i32 {
+    var entry_path: *u8 = stage_path(root, base, "entry.crs");
+    if entry_path == null(*u8) {
+        return 1i32;
+    }
+    var entry: *CrustSource = host_input(root, entry_path, 100u64 + countof(paths) as u64);
+    if entry == null(*CrustSource) {
+        return 1i32;
+    }
+    var thread_library: *u8 = "-pthread";
+    if cache_strcmp(host_platform_name(), "windows") == 0i32 {
+        thread_library = "-lsynchronization";
+    }
+    var result: *u8 = stage_path(root, base, "../result.crs");
+    if result == null(*u8) {
+        return 1i32;
+    }
+    var flags: [*u8; _] = {
+        "--ldflag",
+        "-latomic",
+        "--ldflag",
+        thread_library,
+        result
+    };
+    if argc < 0i32 || argc > 2147483647i32 - countof(flags) as i32 {
         return 1i32;
     }
     var args: **u8 = crust_try_alloc(
         root -> context,
-        (argc as usize + 5usize) * sizeof(*u8),
+        (argc as usize + countof(flags)) * sizeof(*u8),
         alignof(*u8)
     ) as **u8;
     if args == null(**u8) {
         return 1i32;
     }
-    args[0usize] = "--ldflag";
-    args[1usize] = "-latomic";
-    args[2usize] = "--ldflag";
-    if cache_strcmp(host_platform_name(), "windows") == 0i32 {
-        args[3usize] = "-lsynchronization";
-    } else {
-        args[3usize] = "-pthread";
-    }
-    args[4usize] = stage_path(root, base, "../result.crs");
-    if args[4usize] == null(*u8) {
-        return 1i32;
-    }
-    i = 0usize;
-    while i < argc as usize {
-        args[5usize + i] = argv[i];
-        i = i + 1usize;
+    crust0_host_move_bytes(args as *u8, &flags as *u8, countof(flags) * sizeof(*u8));
+    if argc > 0i32 {
+        crust0_host_move_bytes(
+            &args[countof(flags)] as *u8,
+            argv as *u8,
+            argc as usize * sizeof(*u8)
+        );
     }
     var context: CrustContext = uninit;
     crust_context_init(&context, null(*CrustAllocator));
@@ -71,14 +91,14 @@ fn tasks_build(
         context: &context,
         source: null(*CrustSource),
         target_begin: 0usize,
-        argc: argc + 5i32,
+        argc: argc + countof(flags) as i32,
         argv: args
     };
     var rc: i32 = conditional_trusted_program(
         &request,
-        &providers[0usize],
-        9usize,
-        &providers[9usize],
+        providers,
+        countof(paths),
+        entry,
         ul_read_layout,
         emit
     );

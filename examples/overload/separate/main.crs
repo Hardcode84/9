@@ -20,7 +20,7 @@ if !application_load(stages, &backend, "stages/overload/package.crs") {
 var provider: *CrustSource = host_input(run, "provider.crs", 1u64);
 var object: *u8 = host_path(run, "../../../build/overload-format.o");
 var interface: *u8 = host_path(run, "interface.crs");
-var provider_arguments: [*u8; 5] = make [*u8; 5] {
+var provider_arguments: [*u8; _] = {
     "--library",
     "--object",
     "-o",
@@ -30,7 +30,7 @@ var provider_arguments: [*u8; 5] = make [*u8; 5] {
 var status: i32 = overload_build(
     provider,
     0usize,
-    5i32,
+    countof(provider_arguments) as i32,
     &provider_arguments[0usize],
     backend.emit
 );
@@ -38,7 +38,7 @@ if status != 0i32 {
     return status;
 };
 
-var arguments: [*u8; 5] = make [*u8; 5] {
+var arguments: [*u8; _] = {
     "-o",
     host_path(run, "../../../build/overload-separate"),
     interface,
@@ -48,7 +48,7 @@ var arguments: [*u8; 5] = make [*u8; 5] {
 return overload_build(
     (*run).source,
     (*run).cursor,
-    5i32,
+    countof(arguments) as i32,
     &arguments[0usize],
     backend.emit
 );

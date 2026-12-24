@@ -86,7 +86,7 @@ fn device_open(v: *Vulkan) -> bool {
         return error("no Vulkan physical device");
     }
     var families: [VkQueueFamilyProperties; 64] = uninit;
-    count = 64u32;
+    count = countof(families) as u32;
     vkGetPhysicalDeviceQueueFamilyProperties(v -> physical, &count, &families[0usize]);
     v -> family = 0u32;
     while v -> family < count {

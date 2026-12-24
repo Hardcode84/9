@@ -28,7 +28,7 @@ opaque scoped;
 fn su_fresh(builder: read SuBuilder) -> SuName access(edit, CompilerArena) {
     var stage: *SuStage = builder.stage;
     var bytes: [u8; 32] = uninit;
-    var cursor: usize = 32usize;
+    var cursor: usize = countof(bytes);
     var number: usize = stage -> serial;
     stage -> serial = stage -> serial + 1usize;
     while true {
@@ -42,7 +42,11 @@ fn su_fresh(builder: read SuBuilder) -> SuName access(edit, CompilerArena) {
     cursor = cursor - 1usize;
     bytes[cursor] = ASCII_DOLLAR;
     return make SuName {
-        pointer: crust_try_intern(stage -> context, &bytes[cursor], 32usize - cursor)
+        pointer: crust_try_intern(
+            stage -> context,
+            &bytes[cursor],
+            countof(bytes) - cursor
+        )
     };
 }
 

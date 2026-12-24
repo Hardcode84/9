@@ -73,7 +73,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
     if argc != 4i32 {
         return 2i32;
     }
-    var resources: [ShaderResource; 3] = make [ShaderResource; 3] {
+    var resources: [ShaderResource; _] = {
         make ShaderResource {
             name: "values",
             kind: SHADER_BUFFER_F32,
@@ -110,7 +110,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
         entry: "compute",
         llvm_directory: argv[1usize],
         validator: argv[2usize],
-        resource_count: 3usize,
+        resource_count: countof(resources),
         execution: SHADER_CHECKED,
         invocations: 4u32,
         local_size: 4u32,

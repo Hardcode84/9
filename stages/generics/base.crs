@@ -24,7 +24,7 @@ fn gs_name(context: *CrustContext, name: *CrustName) -> *CrustName {
 
 fn gs_digits(buffer: *u8, value: u64) -> usize {
     var digits: [u8; 20] = uninit;
-    var index: usize = 20usize;
+    var index: usize = countof(digits);
     while true {
         index = index - 1usize;
         digits[index] = (value % 10u64) as u8 + ASCII_DIGIT_0;
@@ -33,7 +33,7 @@ fn gs_digits(buffer: *u8, value: u64) -> usize {
             break;
         }
     }
-    var count: usize = 20usize - index;
+    var count: usize = countof(digits) - index;
     var out: usize = 0usize;
     while out < count {
         buffer[out] = digits[index + out];

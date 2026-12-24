@@ -32,7 +32,7 @@ fn ccn_text(output: *CcnText, text: *u8, size: usize) -> unit {
 
 fn ccn_number(output: *CcnText, value: usize) -> unit {
     var digits: [u8; 20] = uninit;
-    var index: usize = 20usize;
+    var index: usize = countof(digits);
     while true {
         index = index - 1usize;
         digits[index] = ASCII_DIGIT_0 + (value % 10usize) as u8;
@@ -41,7 +41,7 @@ fn ccn_number(output: *CcnText, value: usize) -> unit {
             break;
         }
     }
-    ccn_text(output, &digits[index], 20usize - index);
+    ccn_text(output, &digits[index], countof(digits) - index);
 }
 
 fn ccn_row(output: *CcnText, row: *CcnRow, limit: usize) -> unit {

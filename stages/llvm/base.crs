@@ -91,7 +91,7 @@ fn ll_aggregate_type(type: *CrustType) -> bool {
 fn ll_pointer(type: *CrustType) -> bool {
     return type -> kind == CRUST_T_POINTER || type -> kind == CRUST_T_FUNCTION;
 }
-const LL_SCALARS: [*u8; 14] = make [*u8; 14] {
+const LL_SCALARS: [*u8; 14] = {
     "i8",
     "i8",
     "i16",

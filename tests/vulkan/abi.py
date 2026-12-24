@@ -63,11 +63,11 @@ def check_abi(
         'extern fn write(bytes:*u8,size:usize,count:usize,file:*u8)->usize="fwrite";\n'
         "fn main(argc:i32,argv:**u8)->i32{\n"
         "if argc!=2i32{return 2i32;}\n"
-        f"var values:[usize;{len(names)}]=make [usize;{len(names)}]{{\n"
+        "var values:[usize;_]={\n"
         + ",\n".join(crust_values)
         + '\n};\nvar file:*u8=file_open(argv[1usize],"wb");\n'
         "if file==null(*u8){return 2i32;}\n"
-        f"var good:bool=write(&values as *u8,sizeof([usize;{len(names)}]),1usize,file)==1usize;\n"
+        "var good:bool=write(&values as *u8,countof(values)*sizeof(usize),1usize,file)==1usize;\n"
         "if close(file)!=0i32{return 2i32;}\nif !good{return 1i32;}return 0i32;\n}\n"
     )
     manifest = work / "abi-package.crs"

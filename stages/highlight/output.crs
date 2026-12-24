@@ -60,7 +60,7 @@ fn hl_text(result: *HlResult, text: *HlText, value: *u8) -> unit {
 
 fn hl_number(result: *HlResult, text: *HlText, value: usize) -> unit {
     var digits: [u8; 20] = uninit;
-    var begin: usize = 20usize;
+    var begin: usize = countof(digits);
     while true {
         begin = begin - 1usize;
         digits[begin] = ASCII_DIGIT_0 + (value % 10usize) as u8;
@@ -69,7 +69,7 @@ fn hl_number(result: *HlResult, text: *HlText, value: usize) -> unit {
             break;
         }
     }
-    hl_bytes(result, text, &digits[begin], 20usize - begin);
+    hl_bytes(result, text, &digits[begin], countof(digits) - begin);
 }
 
 // Append protocol version 1 JSON. The source and result must remain live.
@@ -125,13 +125,13 @@ fn hl_html_bytes(result: *HlResult, text: *HlText, begin: usize, end: usize) -> 
                 } else {
                     if size == 0usize || (byte < ASCII_SPACE && !rr_space(byte)) || byte == ASCII_DEL {
                         var hex: *u8 = "0123456789abcdef";
-                        var escaped: [u8; 4] = make [u8; 4] {
+                        var escaped: [u8; 4] = {
                             ASCII_BACKSLASH,
                             ASCII_LOWER_X,
                             hex[(byte >> 4u8) as usize],
                             hex[(byte & 15u8) as usize]
                         };
-                        hl_bytes(result, text, &escaped[0usize], 4usize);
+                        hl_bytes(result, text, &escaped[0usize], countof(escaped));
                     } else {
                         hl_bytes(result, text, bytes + begin as isize, size);
                     }

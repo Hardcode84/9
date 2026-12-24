@@ -174,7 +174,7 @@ fn ll_cast(function: *LlFunction, input: *CrustExpr) -> *u8 {
     }
     return ll_convert(function, op, from, value, to);
 }
-const LL_BINARY: [*u8; 16] = make [*u8; 16] {
+const LL_BINARY: [*u8; 16] = {
     "add",
     "sub",
     "mul",
@@ -192,7 +192,7 @@ const LL_BINARY: [*u8; 16] = make [*u8; 16] {
     "icmp ugt",
     "icmp uge"
 };
-const LL_SIGNED: [*u8; 16] = make [*u8; 16] {
+const LL_SIGNED: [*u8; 16] = {
     "add",
     "sub",
     "mul",

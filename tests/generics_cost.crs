@@ -266,7 +266,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
     var sources: [CrustSource; 4] = uninit;
     var captured: usize = 0usize;
     var start: u64 = cost_clock_ns();
-    while captured < 4usize {
+    while captured < countof(sources) {
         if !cost_capture(
             &sources[captured],
             argv[captured + 1usize],
@@ -277,7 +277,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
         captured = captured + 1usize;
     }
     stats.input_io_ns = cost_clock_ns() - start;
-    var success: bool = captured == 4usize;
+    var success: bool = captured == countof(sources);
     if success {
         success = cost_measure(&sources[0usize], rounds, &stats);
     }

@@ -177,12 +177,12 @@ fn c_test_quote(stage: *CStage) -> i32 {
     (*stage).body.size = 0usize;
     var bytes: [u8; 256] = uninit;
     var index: usize = 0usize;
-    while index < 256usize {
+    while index < countof(bytes) {
         bytes[index] = index as u8;
         index = index + 1usize;
     }
     c_text(stage, "static const unsigned char bytes[] = ");
-    c_quote(stage, &bytes[0usize], 256usize);
+    c_quote(stage, &bytes[0usize], countof(bytes));
     c_text(
         stage,
         ";\nint main(void){unsigned i;if(sizeof bytes!=257)return 1;for(i=0;i<256;++i)if(bytes[i]!=i)return 2;return bytes[256];}\n"

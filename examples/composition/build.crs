@@ -61,7 +61,7 @@ fn composition_build(
     ov_reader_hooks(&interfaces, null(*CrustReaderHooks));
     var reader: CrustReaderHooks = uninit;
     os_reader_hooks(&ownership, &reader, null(*CrustReaderHooks));
-    var providers: [RcProvider; 2] = make [RcProvider; 2] {
+    var providers: [RcProvider; _] = {
         make RcProvider {
             name: "ownership",
             matches: os_matches,
@@ -76,7 +76,7 @@ fn composition_build(
     var composed: *CrustReaderHooks = rc_compose(
         context,
         &providers[0usize],
-        2usize,
+        countof(providers),
         null(fn(*RcInput, **RcProvider, usize) -> *RcProvider)
     );
     if composed == null(*CrustReaderHooks) || rr_read(

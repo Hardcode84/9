@@ -8,8 +8,7 @@ record SpAtomic {
     llvm: *u8;
     wgsl: *u8;
 }
-const SP_ATOMIC_COUNT: usize = 5usize;
-const SP_ATOMICS: [SpAtomic; 5] = make [SpAtomic; 5] {
+const SP_ATOMICS: [SpAtomic; _] = {
     make SpAtomic {
         suffix: "_atomic_add",
         llvm: "add",
@@ -36,6 +35,7 @@ const SP_ATOMICS: [SpAtomic; 5] = make [SpAtomic; 5] {
         wgsl: "atomicOr"
     }
 };
+const SP_ATOMIC_COUNT: usize = countof(SP_ATOMICS);
 fn sp_atomic_prelude(out: *CBuffer, r: *ShaderResource) -> unit {
     if !sp_atomic_kind(r) {
         return;

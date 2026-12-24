@@ -17,7 +17,7 @@ if run -> argc != 3i32 && run -> argc != 4i32 && run -> argc != 5i32 {
     );
     return 1i32;
 };
-var resources: [ShaderResource; 3] = make [ShaderResource; 3] {
+var resources: [ShaderResource; 3] = {
     make ShaderResource {
         name: "values",
         kind: SHADER_BUFFER_F32,
@@ -69,7 +69,7 @@ var config: ShaderConfig = make ShaderConfig {
     entry: "compute",
     llvm_directory: run -> argv[0usize],
     validator: run -> argv[1usize],
-    resource_count: 3usize,
+    resource_count: countof(resources),
     execution: SHADER_CHECKED,
     invocations: 4u32,
     local_size: 4u32,

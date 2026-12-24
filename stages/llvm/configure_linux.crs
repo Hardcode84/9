@@ -19,7 +19,7 @@ var work: CacheWork = make CacheWork {
 if !cache_work(context, "/tmp", &work) {
     return 1i32;
 };
-var arguments: [*u8; 6] = make [*u8; 6] {
+var arguments: [*u8; _] = {
     "/usr/bin/python3",
     script,
     "release",

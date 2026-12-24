@@ -38,7 +38,7 @@ var state: BuildState = make BuildState {
     first: null(fn(*CrustRun, *u8) -> i32),
     output: host_path(run, "../../build/native-hello")
 };
-var libraries: [*u8; 2] = make [*u8; 2] {
+var libraries: [*u8; _] = {
     assembly,
     stages -> backend
 };
@@ -48,9 +48,9 @@ var session: NativeSession = make NativeSession {
     user: &state as *u8,
     temporary: host_path(run, "../../build"),
     libraries: &libraries[0usize],
-    library_count: 2usize
+    library_count: countof(libraries)
 };
-var sources: [*u8; 23] = make [*u8; 23] {
+var sources: [*u8; _] = {
     "../../api/crust0.crs",
     "../../api/crust0_host.crs",
     "../../api/crust0_eval.crs",
@@ -75,7 +75,7 @@ var sources: [*u8; 23] = make [*u8; 23] {
     "../../stages/native/execute.crs",
     "../../stages/native/c.crs"
 };
-var exports: [*u8; 4] = make [*u8; 4] {
+var exports: [*u8; _] = {
     "native_start",
     "native_c_image",
     "c_program",
@@ -89,9 +89,9 @@ var exports: [*u8; 4] = make [*u8; 4] {
         run,
         &session,
         &sources[0usize],
-        23usize,
+        countof(sources),
         &exports[0usize],
-        4usize
+        countof(exports)
     );
     if status == 0i32 && (
         counter != 3usize || state.counter != &counter || state.callback != increment
@@ -121,7 +121,7 @@ fn build_target(root: *CrustRun, user: *u8) -> i32 {
     }
     var context: CrustContext = uninit;
     crust_context_init(&context, null(*CrustAllocator));
-    var arguments: [*u8; 2] = make [*u8; 2] {
+    var arguments: [*u8; _] = {
         "-o",
         (*state).output
     };
@@ -129,7 +129,7 @@ fn build_target(root: *CrustRun, user: *u8) -> i32 {
         context: &context,
         source: (*root).source,
         target_begin: (*root).cursor,
-        argc: 2i32,
+        argc: countof(arguments) as i32,
         argv: &arguments[0usize]
     };
     if (*root).argc != 0i32 {

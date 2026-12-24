@@ -57,10 +57,30 @@ fn inputs(start: read ExternalPair, count: usize) -> Dependencies {
     }
     return move deps;
 }
+fn check_overflow(ctx: read Context, start: read ExternalPair, allocation: usize) -> unit {
+    // The first three overflow allocations occur at inputs 9, 17 and 25.
+    fail_allocation(allocation);
+    var deps: Dependencies = inputs(read start, allocation * 8usize);
+    if deps_add(mut deps, external_event(read start)) != TASK_CAPACITY {
+        trap;
+    }
+    if deps_add(mut deps, external_event(read start)) != TASK_CAPACITY {
+        trap;
+    }
+    let error(r) = spawn!(usize)(read ctx, 41usize, wait_step, move deps) else value(t) {
+        trap;
+    }
+    if r.error != TASK_CAPACITY || r.state != 41usize {
+        trap;
+    }
+}
 fn check_edges(ctx: read Context) -> Task!(usize) {
     let value(start) = external_begin(read ctx) else error(code) {
         trap;
     }
+    check_overflow(read ctx, read start, 1usize);
+    check_overflow(read ctx, read start, 2usize);
+    check_overflow(read ctx, read start, 3usize);
     // Reserve 121 edges to leave seven slots in the first small slab.
     let value(first) = spawn!(usize)(
         read ctx,

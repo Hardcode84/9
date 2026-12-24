@@ -162,7 +162,8 @@ scope and all references to the finish event.
 Each pending input uses one 64-byte slot for its dependency edge. A
 task with an inline payload and eight pending inputs uses 768 bytes of
 slot storage. A dependency list stores its first eight event references
-inline. Each additional reference requires a separate allocation.
+inline. For each additional group of up to eight references, the list
+allocates one block. The list releases these blocks when you drop it.
 
 Workers reuse local slots directly. A worker can return up to 16 slots to
 one remote free list with one lock acquisition. It sends a partial batch

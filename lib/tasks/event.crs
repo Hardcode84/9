@@ -144,21 +144,24 @@ fn deps_add(d: mut Dependencies, event: Event) -> usize {
     if d.fault != 0usize {
         return d.fault;
     }
-    if d.count != 0usize && event.state -> pool != d.items[0usize] -> pool {
+    if d.count != 0usize && event.state -> pool != d.first.items[0usize] -> pool {
         d.fault = TASK_FOREIGN_POOL;
         return d.fault;
     }
-    if d.count < 8usize {
-        d.items[d.count] = event.state;
+    if d.count < TS_DEPS_PER_BLOCK {
+        d.first.items[d.count] = event.state;
     } else {
-        var extra: *TsExtra = ts_alloc(1usize, sizeof(TsExtra)) as *TsExtra;
-        if extra == null(*TsExtra) {
-            d.fault = TASK_CAPACITY;
-            return d.fault;
+        var index: usize = d.count % TS_DEPS_PER_BLOCK;
+        if index == 0usize {
+            var block: *TsDepBlock = ts_alloc(1usize, sizeof(TsDepBlock)) as *TsDepBlock;
+            if block == null(*TsDepBlock) {
+                d.fault = TASK_CAPACITY;
+                return d.fault;
+            }
+            block -> next = d.first.next;
+            d.first.next = block;
         }
-        extra -> event = event.state;
-        extra -> next = d.extra;
-        d.extra = extra;
+        d.first.next -> items[index] = event.state;
     }
     event.state = null(*TsEvent);
     d.count = d.count + 1usize;
@@ -168,22 +171,27 @@ fn ts_dep_error(d: read Dependencies, p: *TsPool) -> usize {
     if d.fault != 0usize {
         return d.fault;
     }
-    if d.count != 0usize && d.items[0usize] -> pool != p {
+    if d.count != 0usize && d.first.items[0usize] -> pool != p {
         return TASK_FOREIGN_POOL;
     }
     return TASK_OK;
 }
 fn deps_drop(d: mut Dependencies) -> unit {
     var i: usize = 0usize;
-    while i < d.count && i < 8usize {
-        ts_event_release(d.items[i], null(*TsWorker));
+    while i < d.count && i < TS_DEPS_PER_BLOCK {
+        ts_event_release(d.first.items[i], null(*TsWorker));
         i = i + 1usize;
     }
-    while d.extra != null(*TsExtra) {
-        var item: *TsExtra = d.extra;
-        d.extra = item -> next;
-        ts_event_release(item -> event, null(*TsWorker));
-        ts_free(item as *u8);
+    while d.first.next != null(*TsDepBlock) {
+        var block: *TsDepBlock = d.first.next;
+        d.first.next = block -> next;
+        var used: usize = (d.count - 1usize) % TS_DEPS_PER_BLOCK + 1usize;
+        d.count = d.count - used;
+        while used != 0usize {
+            used = used - 1usize;
+            ts_event_release(block -> items[used], null(*TsWorker));
+        }
+        ts_free(block as *u8);
     }
 }
 fn step_drop(next_step: mut Step) -> unit {}

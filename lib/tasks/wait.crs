@@ -100,14 +100,18 @@ fn ts_reserve_edge(n: *TsNode, e: *TsEvent, a: *TsArena) -> bool {
 }
 fn ts_prepare_wait(n: *TsNode, d: read Dependencies, a: *TsArena) -> usize {
     var i: usize = 0usize;
-    var extra: *TsExtra = d.extra;
+    var extra: *TsDepBlock = d.first.next;
     while i < d.count {
         var e: *TsEvent = uninit;
-        if i < 8usize {
-            e = d.items[i];
+        if i < TS_DEPS_PER_BLOCK {
+            e = d.first.items[i];
         } else {
-            e = extra -> event;
-            extra = extra -> next;
+            // Observe overflow inputs newest first, including the partial block.
+            var index: usize = (d.count - i - 1usize) % TS_DEPS_PER_BLOCK;
+            e = extra -> items[index];
+            if index == 0usize {
+                extra = extra -> next;
+            }
         }
         var status: usize = ts_status(e);
         if status == TASK_PENDING {

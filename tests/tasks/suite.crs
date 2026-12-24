@@ -183,21 +183,31 @@ fn fan_in(host: read TaskHost, pool: read Pool, mode: usize) -> unit {
         trap;
     }
 }
-fn failed_input(host: read TaskHost, pool: read Pool) -> unit {
-    var scope: Scope = open_scope(read pool);
-    var pending: ExternalPair = gate(read scope);
-    var failed: ExternalPair = gate(read scope);
-    var deps: Dependencies = deps_new();
+fn add_copies(deps: mut Dependencies, event: Event, count: usize) -> unit {
     var i: usize = 0usize;
-    while i < 8usize {
-        if deps_add(mut deps, external_event(read pending)) != TASK_OK {
+    while i < count {
+        if deps_add(mut deps, event_clone(read event)) != TASK_OK {
             trap;
         }
         i = i + 1usize;
     }
+}
+fn failed_input(host: read TaskHost, pool: read Pool, padding: usize) -> unit {
+    var scope: Scope = open_scope(read pool);
+    var pending: ExternalPair = gate(read scope);
+    var failed: ExternalPair = gate(read scope);
+    var deps: Dependencies = deps_new();
+    add_copies(mut deps, external_event(read pending), 8usize);
+    // The newest overflow failure must take precedence over earlier failures.
+    if padding != 0usize {
+        var other: Scope = open_scope(read pool);
+        scope_cancel(read other);
+        add_copies(mut deps, scope_finish(mut other), padding);
+    }
     if deps_add(mut deps, external_event(read failed)) != TASK_OK {
         trap;
     }
+    add_copies(mut deps, external_event(read pending), padding);
     complete(external_completion(move failed), TASK_CAPACITY);
     // A failed input must preserve the task handle even if the status matches an allocation error.
     var task: Task!(usize) = wait_for(read scope, move deps);
@@ -323,7 +333,8 @@ fn exercise(host: read TaskHost, width: u32) -> unit {
     chain(read host, read pool, TASK_OK);
     chain(read host, read pool, 42usize);
     inline_completion(read host, read pool);
-    failed_input(read host, read pool);
+    failed_input(read host, read pool, 0usize);
+    failed_input(read host, read pool, 9usize);
     overflow(read host, read pool);
     cancelled_external(read host, read pool);
     reject_and_retain(read host, read pool);
@@ -342,6 +353,9 @@ fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
         trap;
     }
     if sizeof(TsScope) + sizeof(TsBlock) > sizeof(TsSlot) {
+        trap;
+    }
+    if offsetof(TsDepBlock, next) != TS_DEPS_PER_BLOCK * sizeof(*TsEvent) {
         trap;
     }
     pump_steps(read host);

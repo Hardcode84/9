@@ -135,9 +135,10 @@ record TsNode {
     payload: *u8;
 }
 opaque;
-record TsExtra {
-    next: *TsExtra;
-    event: *TsEvent;
+const TS_DEPS_PER_BLOCK: usize = 8usize;
+record TsDepBlock {
+    items: [*TsEvent; 8];
+    next: *TsDepBlock;
 }
 opaque;
 
@@ -173,8 +174,7 @@ resource ExternalPair {
 }
 opaque send drop external_pair_drop;
 resource Dependencies {
-    items: [*TsEvent; 8];
-    extra: *TsExtra;
+    first: TsDepBlock;
     count: usize;
     fault: usize;
 }

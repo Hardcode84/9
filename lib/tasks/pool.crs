@@ -97,7 +97,7 @@ fn pool_shutdown(host: read TaskHost, pool: mut Pool) -> unit {
     }
     ts_lock(&p -> lock);
     while p -> scopes != null(*TsScope) {
-        var finish: Event = ts_handle(p -> scopes -> finish);
+        var finish: Event = ts_handle(&p -> scopes -> finish);
         ts_unlock(&p -> lock);
         event_join(read host, read finish);
         ts_lock(&p -> lock);

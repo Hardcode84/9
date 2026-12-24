@@ -64,7 +64,7 @@ fn ts_new_node(
     bytes: usize,
     fault: *usize
 ) -> *TsNode {
-    var p: *TsPool = ctx.scope.pool;
+    var p: *TsPool = ctx.scope.finish.pool;
     *fault = ts_dep_error(read prerequisites, p);
     if *fault != TASK_OK {
         return null(*TsNode);
@@ -99,7 +99,7 @@ fn ts_new_node(
         ts_recycle(n as *u8, w, false);
         return null(*TsNode);
     }
-    ts_event_init(&n -> event, p);
+    ts_event_init(&n -> event, p, 1usize);
     n -> owners = 2usize;
     return n;
 }

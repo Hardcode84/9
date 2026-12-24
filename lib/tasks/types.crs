@@ -91,11 +91,10 @@ record TsShard {
 }
 opaque;
 record TsScope {
-    pool: *TsPool;
+    // The event must start at the slot address, as in TsNode.
+    finish: TsEvent;
     next: *TsScope;
     prev: *TsScope;
-    finish: *TsEvent;
-    refs: usize;
     outstanding: usize;
     closed: usize;
     cancel: usize;

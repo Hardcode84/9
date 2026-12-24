@@ -155,11 +155,14 @@ slot. This includes 104 bytes for the callback, the result flag, padding,
 and state. If the payload exceeds 104 bytes, the scheduler allocates it
 separately.
 
-Each pending input uses one 64-byte slot for its dependency edge. The
-scope finish event also uses one 64-byte slot. A task with an inline
-payload and eight pending inputs uses 768 bytes of slot storage. A
-dependency list stores its first eight event references inline. Each
-additional reference requires a separate allocation.
+Each scope and its finish event share one 256-byte slot in the host
+arena. The slot stays in use until the work ends and you release the
+scope and all references to the finish event.
+
+Each pending input uses one 64-byte slot for its dependency edge. A
+task with an inline payload and eight pending inputs uses 768 bytes of
+slot storage. A dependency list stores its first eight event references
+inline. Each additional reference requires a separate allocation.
 
 Workers reuse local slots directly. A worker can return up to 16 slots to
 one remote free list with one lock acquisition. It sends a partial batch

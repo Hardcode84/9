@@ -5,18 +5,12 @@ fn scope_open(pool: read Pool) -> Result!(Scope, usize) {
     if ts_read(&p -> closed) != 0usize {
         return err!(Scope, usize)(TASK_CLOSED);
     }
-    var s: *TsScope = ts_alloc(1usize, sizeof(TsScope)) as *TsScope;
+    var s: *TsScope = ts_slot(&p -> workers[0usize].arena, sizeof(TsScope)) as *TsScope;
     if s == null(*TsScope) {
         return err!(Scope, usize)(TASK_CAPACITY);
     }
-    s -> finish = ts_slot(&p -> workers[0usize].arena, sizeof(TsEvent)) as *TsEvent;
-    if s -> finish == null(*TsEvent) {
-        ts_free(s as *u8);
-        return err!(Scope, usize)(TASK_CAPACITY);
-    }
-    ts_event_init(s -> finish, p);
-    s -> pool = p;
-    s -> refs = 2usize;
+    // The scope handle and the outstanding work each hold one reference.
+    ts_event_init(&s -> finish, p, 2usize);
     s -> outstanding = 1usize;
     s -> outcome = TASK_OK;
     ts_lock(&p -> lock);
@@ -32,35 +26,29 @@ fn scope_open(pool: read Pool) -> Result!(Scope, usize) {
         }
     );
 }
-fn ts_scope_release(s: *TsScope) -> unit {
-    if ts_last(&s -> refs) {
-        ts_event_release(s -> finish, null(*TsWorker));
-        ts_free(s as *u8);
-    }
-}
 fn ts_detach(s: *TsScope) -> unit {
     if s -> prev != null(*TsScope) {
         s -> prev -> next = s -> next;
     } else {
-        s -> pool -> scopes = s -> next;
+        s -> finish.pool -> scopes = s -> next;
     }
     if s -> next != null(*TsScope) {
         s -> next -> prev = s -> prev;
     }
 }
 fn ts_scope_publish(s: *TsScope, w: *TsWorker) -> unit {
-    ts_publish(s -> finish, ts_read(&s -> outcome));
-    ts_notify(s -> finish, w);
-    ts_scope_release(s);
+    ts_publish(&s -> finish, ts_read(&s -> outcome));
+    ts_notify(&s -> finish, w);
+    ts_event_release(&s -> finish, w);
 }
 fn ts_retire(s: *TsScope, outcome: usize, w: *TsWorker) -> unit {
     if outcome != TASK_OK {
         ts_cas(&s -> outcome, TASK_OK, outcome);
     }
     if ts_last(&s -> outstanding) {
-        ts_lock(&s -> pool -> lock);
+        ts_lock(&s -> finish.pool -> lock);
         ts_detach(s);
-        ts_unlock(&s -> pool -> lock);
+        ts_unlock(&s -> finish.pool -> lock);
         ts_scope_publish(s, w);
     }
 }
@@ -71,7 +59,7 @@ fn ts_close_scope(s: *TsScope) -> unit {
 }
 fn scope_finish(scope: mut Scope) -> Event {
     ts_close_scope(scope.state);
-    return ts_handle(scope.state -> finish);
+    return ts_handle(&scope.state -> finish);
 }
 fn scope_cancel(scope: read Scope) -> unit {
     var s: *TsScope = scope.state;
@@ -89,7 +77,7 @@ fn scope_drop(scope: mut Scope) -> unit {
     if ts_read(&scope.state -> closed) == 0usize {
         trap;
     }
-    ts_scope_release(scope.state);
+    ts_event_release(&scope.state -> finish, null(*TsWorker));
 }
 fn scope_context(scope: read Scope) -> Context from scope {
     return make Context {

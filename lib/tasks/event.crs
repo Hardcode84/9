@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn ts_event_init(e: *TsEvent, p: *TsPool) -> unit {
+fn ts_event_init(e: *TsEvent, p: *TsPool, refs: usize) -> unit {
     ts_retain(&p -> refs);
     e -> pool = p;
-    e -> refs = 1usize;
+    e -> refs = refs;
 }
 fn ts_event_release(e: *TsEvent, w: *TsWorker) -> unit {
     if ts_last(&e -> refs) {
@@ -81,7 +81,7 @@ fn ts_publish(e: *TsEvent, status: usize) -> unit {
     }
 }
 fn external_begin(ctx: read Context) -> Result!(ExternalPair, usize) {
-    var p: *TsPool = ctx.scope.pool;
+    var p: *TsPool = ctx.scope.finish.pool;
     var w: *TsWorker = ts_participant(&ctx);
     var n: *TsNode = ts_slot(&w -> arena, sizeof(TsNode)) as *TsNode;
     if n == null(*TsNode) {
@@ -93,7 +93,7 @@ fn external_begin(ctx: read Context) -> Result!(ExternalPair, usize) {
         return err!(ExternalPair, usize)(fault);
     }
     n -> scope = &ctx.scope;
-    ts_event_init(&n -> event, p);
+    ts_event_init(&n -> event, p, 1usize);
     return ok!(ExternalPair, usize)(
         make ExternalPair {
             event: ts_handle(&n -> event),

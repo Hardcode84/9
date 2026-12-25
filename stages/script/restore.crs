@@ -23,21 +23,37 @@ fn sj_word(r: *ScriptReader) -> usize {
     return word;
 }
 
-fn sj_restore_pages(r: *ScriptReader, v: *ScriptView) -> bool {
-    var end: usize = v -> module -> size + SJ_PADDING;
+fn sj_valid_pages(source: *ScriptReader, end: usize) -> bool {
+    var r: ScriptReader = *source;
     var next: usize = 0usize;
-    while r -> left != 0usize {
-        var off: usize = sj_word(r);
+    while r.left != 0usize {
+        var off: usize = sj_word(&r);
         if off < next || off >= end || off % SJ_PAGE != 0usize {
             return false;
         }
         var n: usize = sj_page_bytes(end, off);
-        if !sj_take(r, &v -> data[off], n) {
+        if n > r.left {
             return false;
         }
+        r.data = r.data + n as isize;
+        r.left = r.left - n;
         next = off + n;
     }
     return true;
+}
+
+// The caller keeps the checked page records stable until restore returns.
+fn sj_restore_pages(source: *ScriptReader, v: *ScriptView) -> unit {
+    var r: ScriptReader = *source;
+    var end: usize = v -> module -> size + SJ_PADDING;
+    while r.left != 0usize {
+        var off: usize = uninit;
+        sj_move(&off as *u8, r.data, sizeof(usize));
+        var n: usize = sj_page_bytes(end, off);
+        sj_move(&v -> data[off], &r.data[sizeof(usize)], n);
+        r.data = r.data + (sizeof(usize) + n) as isize;
+        r.left = r.left - (sizeof(usize) + n);
+    }
 }
 
 fn sj_restore_rows(r: *ScriptReader, s: *ScriptInstance, h: *ScriptImage) -> bool {
@@ -161,21 +177,23 @@ fn sj_restore(
         sj_error(error, 0usize, "invalid snapshot state");
         return null(*ScriptInstance);
     }
-    var s: *ScriptInstance = sj_create(m, limit, depth, bindings, count, error);
+    var s: *ScriptInstance = sj_prepare(m, limit, depth, bindings, count, error);
     if s == null(*ScriptInstance) {
         return s;
     }
-    if !sj_restore_stack(&r, s, h.frames) || !sj_restore_rows(&r, s, &h) || !sj_restore_pages(
+    if !sj_restore_stack(&r, s, h.frames) || !sj_restore_rows(&r, s, &h) || !sj_valid_pages(
         &r,
-        &s -> view
+        m -> size + SJ_PADDING
     ) {
-        // The caller still owns a module reference.
-        if !sj_destroy(s) {
-            trap;
-        }
+        sj_free_instance(s);
         sj_error(error, 0usize, "invalid snapshot frames or pages");
         return null(*ScriptInstance);
     }
+    s = sj_finish_instance(s, error);
+    if s == null(*ScriptInstance) {
+        return s;
+    }
+    sj_restore_pages(&r, &s -> view);
     s -> state = h.state;
     sj_store_release(&s -> interrupt, h.interrupt);
     return s;

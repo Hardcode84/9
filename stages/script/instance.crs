@@ -85,7 +85,6 @@ fn sj_bind(s: *ScriptInstance, bindings: *CrustScriptBinding) -> bool {
 fn sj_free_instance(s: *ScriptInstance) -> unit {
     sj_free(s -> bindings as *u8);
     sj_free(s -> slots as *u8);
-    sj_free(s -> view.data);
     sj_free(s as *u8);
 }
 
@@ -98,25 +97,21 @@ fn sj_storage(m: *ScriptModule, depth: usize) -> *ScriptInstance {
     s -> stride = (m -> slots + 3usize) * sizeof(u64);
     script_services(s);
     s -> view.module = m;
-    s -> view.data = sj_calloc(m -> size + SJ_PADDING, 1usize);
     s -> slots = sj_calloc(depth, s -> stride) as *u64;
     if m -> imports != 0usize {
         s -> bindings = sj_calloc(m -> imports, sizeof(CrustScriptBinding)) as *CrustScriptBinding;
     }
-    if s -> view.data == null(*u8) || s -> slots == null(*u64) || (
+    if s -> slots == null(*u64) || (
         m -> imports != 0usize && s -> bindings == null(*CrustScriptBinding)
     ) {
         sj_free_instance(s);
         return null(*ScriptInstance);
     }
     s -> last = &s -> slots[(depth - 1usize) * (m -> slots + 3usize) + 3usize];
-    if m -> initial != null(*u8) {
-        sj_move(s -> view.data, m -> initial, m -> input_start);
-    }
     return s;
 }
 
-fn sj_create(
+fn sj_prepare(
     m: *ScriptModule,
     data_end: usize,
     depth: usize,
@@ -150,8 +145,38 @@ fn sj_create(
         sj_free_instance(s);
         return null(*ScriptInstance);
     }
+    return s;
+}
+
+// Allocate the data last, after all fallible validation of the instance.
+fn sj_finish_instance(s: *ScriptInstance, error: *CrustScriptError) -> *ScriptInstance {
+    var m: *ScriptModule = s -> view.module;
+    s -> view.data = script_allocate_data(s, m -> size + SJ_PADDING);
+    if s -> view.data == null(*u8) {
+        sj_error(error, 0usize, "cannot allocate script data");
+        sj_free_instance(s);
+        return null(*ScriptInstance);
+    }
+    if m -> initial != null(*u8) {
+        sj_move(s -> view.data, m -> initial, m -> input_start);
+    }
     sj_retain(&m -> refs);
     return s;
+}
+
+fn sj_create(
+    m: *ScriptModule,
+    data_end: usize,
+    depth: usize,
+    bindings: *CrustScriptBinding,
+    count: usize,
+    error: *CrustScriptError
+) -> *ScriptInstance {
+    var s: *ScriptInstance = sj_prepare(m, data_end, depth, bindings, count, error);
+    if s == null(*ScriptInstance) {
+        return s;
+    }
+    return sj_finish_instance(s, error);
 }
 
 fn sj_view_read(v: *ScriptView, off: usize, data: *u8, n: usize) -> bool {
@@ -188,7 +213,14 @@ fn sj_copy_in(v: *ScriptView, off: usize, data: *u8, n: usize) -> bool {
 }
 
 fn sj_acquire(s: *ScriptInstance) -> bool {
-    return s != null(*ScriptInstance) && sj_swap_acquire(&s -> busy, 1u32) == 0u32;
+    if s == null(*ScriptInstance) || sj_swap_acquire(&s -> busy, 1u32) != 0u32 {
+        return false;
+    }
+    if s -> view.module == null(*ScriptModule) {
+        sj_unlock(s);
+        return false;
+    }
+    return true;
 }
 
 fn sj_unlock(s: *ScriptInstance) -> unit {
@@ -199,13 +231,19 @@ fn sj_destroy(s: *ScriptInstance) -> bool {
     if s == null(*ScriptInstance) {
         return true;
     }
-    if !sj_acquire(s) {
+    if sj_swap_acquire(&s -> busy, 1u32) != 0u32 {
         return false;
     }
     if !sj_release(s -> view.module) {
         if s -> view.module -> code_size == 0usize {
             s -> state = CRUST_SCRIPT_TRAPPED;
         }
+        sj_unlock(s);
+        return false;
+    }
+    // After the module is gone only destruction can retry the data release.
+    s -> view.module = null(*ScriptModule);
+    if !script_release_data(s) {
         sj_unlock(s);
         return false;
     }

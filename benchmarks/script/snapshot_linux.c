@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #define _GNU_SOURCE
-#include "integration.h"
+#include "snapshot.h"
+#include <errno.h>
 #include <fcntl.h>
 #include <linux/fs.h>
 #include <linux/userfaultfd.h>
@@ -13,12 +14,37 @@
 #include <unistd.h>
 
 /* Each worker owns a single instance. Close it before testing a restore. */
-enum { PAGE = 4096, MIB = 1024 * 1024 };
 static enum { STOCK, SCAN, UFFD, BITMAP, BYTES } mode;
 static int uffd = -1;
-static bool reference;
 static size_t length;
 static uint8_t *arena;
+
+/* Observe only the data mapping in the optional stock paging checks. */
+static size_t observed_length;
+void *__real_mmap(void *, size_t, int, int, int, off_t);
+void *__wrap_mmap(void *, size_t, int, int, int, off_t);
+
+void *__wrap_mmap(void *addr, size_t n, int prot, int flags, int fd, off_t offset)
+{
+    void *result = __real_mmap(addr, n, prot, flags, fd, offset);
+    if (mode == STOCK && n == observed_length && result != MAP_FAILED)
+        arena = result;
+    return result;
+}
+
+int __real_open(const char *, int, ...);
+int __wrap_open(const char *, int, ...);
+
+/* Force the production writer to compare every page for the reference image. */
+int __wrap_open(const char *path, int flags, ...)
+{
+    CHECK(!strcmp(path, "/proc/self/pagemap") && !(flags & O_CREAT));
+    if (reference) {
+        errno = EACCES;
+        return -1;
+    }
+    return __real_open(path, flags);
+}
 
 typedef bool (*Visit)(void *, size_t, size_t);
 void *bench_alloc(size_t n);
@@ -213,160 +239,35 @@ static long faults(void)
     return usage.ru_minflt;
 }
 
-static void verify(CrustScript *s, uint8_t *image, size_t n)
+static void huge_test(void)
 {
-    uint8_t *copy = malloc(n);
-    CHECK(copy);
-    reference = true;
-    CHECK(crust_script_snapshot_size(s) == n);
-    CHECK(crust_script_snapshot(s, copy, n, NULL) == n && !memcmp(copy, image, n));
-    reference = false;
-    free(copy);
-}
-
-static void roundtrip(CrustScriptModule *m, CrustScript *s, size_t limit, size_t depth)
-{
-    size_t n = crust_script_snapshot_size(s);
-    uint8_t *image = malloc(n);
-    CHECK(n && image);
-    CHECK(!crust_script_snapshot(s, image, n - 1, NULL));
-    CHECK(crust_script_snapshot(s, image, n, NULL) == n);
-    verify(s, image, n);
-    CHECK(crust_script_destroy(s));
-    s = crust_script_restore(m, limit, depth, image, n, NULL, 0, NULL);
-    CHECK(s && crust_script_snapshot_size(s) == n);
-    verify(s, image, n);
-    CHECK(crust_script_snapshot(s, image, n, NULL) == n);
-    verify(s, image, n);
-    CHECK(crust_script_destroy(s));
-    free(image);
-}
-
-static void checkpoints(CrustScript *s, uint64_t *args, size_t runs)
-{
-    size_t i, j, n;
-    uint64_t start;
-    uint8_t *image;
-    CHECK(crust_script_start(s, "integrate", args, 4, NULL) == CRUST_SCRIPT_DONE);
-    n = crust_script_snapshot_size(s);
-    image = malloc(n);
-    CHECK(n && image && crust_script_snapshot(s, image, n, NULL) == n);
-    start = now();
-    for (i = 0; i < 12; ++i) {
-        for (j = 0; j < runs; ++j)
-            CHECK(crust_script_start(s, "integrate", args, 4, NULL) == CRUST_SCRIPT_DONE);
-        CHECK(crust_script_snapshot_size(s) == n);
-        CHECK(crust_script_snapshot(s, image, n, NULL) == n);
-    }
-    printf("us/%zu+save %.2f\n", runs, (now() - start) / 12e3);
-    verify(s, image, n);
-    free(image);
-}
-
-static void integrate(void)
-{
-    char source[4096];
-    double p[COUNT], v[COUNT];
-    uint64_t args[] = {P, V, COUNT, UINT64_C(0x3fe0000000000000)};
-    size_t i, iterations = RUNS * 4;
-    uint64_t start, elapsed;
-    CrustScriptModule *m =
-        crust_script_compile(source, read_source(source, sizeof(source)), SIZE, NULL, NULL);
+    const char source[] = "fn f()->unit{}";
+    const size_t huge = 2 * MIB;
+    CrustScriptModule *m = crust_script_compile(source, sizeof(source) - 1, 4 * MIB, NULL, NULL);
     CrustScript *s;
-    CHECK(m);
-    for (i = 0; i < COUNT; i++) {
-        p[i] = (double)i;
-        v[i] = (double)i - 1024;
-    }
-    s = instance(m, p, v, COUNT);
-    start = now();
-    for (i = 0; i < iterations; ++i)
-        CHECK(crust_script_start(s, "integrate", args, 4, NULL) == CRUST_SCRIPT_DONE);
-    elapsed = now() - start;
-    CHECK(crust_script_read(s, P, p, sizeof(p)));
-    for (i = 0; i < COUNT; ++i)
-        CHECK(p[i] == (double)i + iterations * 0.5 * v[i]);
-    printf("ns/update %.4f\n", elapsed / (double)(COUNT * iterations));
-    roundtrip(m, s, END, 2);
-    CHECK(crust_script_release(m));
-    m = crust_script_compile(source, read_source(source, sizeof(source)), 64 * MIB, NULL, NULL);
-    CHECK(m);
-    s = instance(m, p, v, COUNT);
-    checkpoints(s, args, 1);
-    /* The reference scan populated page tables. Start the next interval cold. */
-    CHECK(crust_script_destroy(s));
-    s = instance(m, p, v, COUNT);
-    checkpoints(s, args, 64);
-    roundtrip(m, s, END, 2);
-    CHECK(crust_script_release(m));
-}
-
-static void measure(CrustScript *s, size_t reps)
-{
-    long before = faults();
-    uint64_t start = now();
-    size_t i, n = crust_script_snapshot_size(s);
-    uint64_t cold = now() - start;
-    long delta = faults() - before;
-    uint8_t *image = malloc(n);
-    uint64_t query, copy;
-    CHECK(n && image && crust_script_snapshot(s, image, n, NULL) == n);
-    start = now();
-    for (i = 0; i < reps; ++i)
-        CHECK(crust_script_snapshot_size(s) == n);
-    query = now() - start;
-    start = now();
-    for (i = 0; i < reps; ++i)
-        CHECK(crust_script_snapshot(s, image, n, NULL) == n);
-    copy = now() - start;
-    printf(" %.2f %ld %.2f %.2f %.2f %zu\n", cold / 1e3, delta, query / 1e3 / reps,
-           copy / 1e3 / reps, (query + copy) / 1e3 / reps, n);
-    verify(s, image, n);
-    free(image);
-}
-
-enum Pattern { SPARSE, READ, REVERT, STRIDE, DENSE };
-
-static void populate(CrustScript *s, size_t size, enum Pattern pattern)
-{
-    size_t off;
-    uint8_t value = 99, zero = 0;
-    for (off = PAGE; off < size; off += pattern == STRIDE ? PAGE * 4 : PAGE) {
-        if (pattern == READ) {
-            uint8_t byte;
-            CHECK(crust_script_read(s, off, &byte, 1) && byte == 0);
-        } else {
-            CHECK(crust_script_write(s, off, &value, 1));
-            if (pattern == REVERT)
-                CHECK(crust_script_write(s, off, &zero, 1));
-        }
-        if (pattern == SPARSE)
-            break;
-    }
-}
-
-static void workload(const char *name, size_t size, enum Pattern pattern, size_t reps)
-{
-    const char source[] = "const seed:u64=19u64; fn store(p:*u64,x:u64)->unit{*p=x;}";
-    uint64_t args[] = {size - 1, UINT64_C(0xdeadbeefcafebabe)};
-    CrustScriptModule *m = crust_script_compile(source, sizeof(source) - 1, size, NULL, NULL);
-    uint64_t start = now();
-    CrustScript *s = crust_script_create(m, 128, 8, NULL, 0, NULL);
-    uint64_t setup = now() - start, fill;
-    CHECK(m && s);
-    start = now();
-    populate(s, size, pattern);
-    fill = now() - start;
-    CHECK(crust_script_start(s, "store", args, 2, NULL) == CRUST_SCRIPT_DONE);
-    printf("%s %.2f %.2f", name, setup / 1e3, fill / 1e3);
-    measure(s, reps);
-    args[0] = (size > 64 * PAGE ? 64 : 16) * PAGE - 1;
-    CHECK(crust_script_start(s, "store", args, 2, NULL) == CRUST_SCRIPT_DONE);
-    args[0] = 8;
-    args[1] = 0;
-    CHECK(crust_script_start(s, "store", args, 2, NULL) == CRUST_SCRIPT_DONE);
+    struct page_region region;
+    struct pm_scan_arg q = {.size = sizeof(q),
+                            .vec = (uintptr_t)&region,
+                            .vec_len = 1,
+                            .category_mask = PAGE_IS_HUGE,
+                            .return_mask = PAGE_IS_HUGE};
+    uint8_t value = 77;
+    int fd;
+    observed_length = 4 * MIB + PAGE;
+    s = crust_script_create(m, 128, 8, NULL, 0, NULL);
+    CHECK(m && s && arena);
+    q.start = ((uintptr_t)arena + huge - 1) & ~(huge - 1);
+    q.end = q.start + huge;
+    checked(madvise((void *)(uintptr_t)q.start, huge, MADV_HUGEPAGE), "MADV_HUGEPAGE");
+    CHECK(crust_script_write(s, q.end - (uintptr_t)arena - 1, &value, 1));
+    fd = checked(open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC), "pagemap");
+    CHECK(checked(ioctl(fd, PAGEMAP_SCAN, &q), "huge page query") == 1);
+    CHECK(region.start == q.start && region.end == q.end);
+    checked(close(fd), "close pagemap");
+    CHECK(crust_script_snapshot_size(s) == 72 + 8 + PAGE);
     roundtrip(m, s, 128, 8);
     CHECK(crust_script_release(m));
+    puts("2 MiB transparent huge page passed");
 }
 
 static void swap_test(void)
@@ -379,7 +280,9 @@ static void swap_test(void)
     uintptr_t base;
     int fd;
     CrustScriptModule *m = crust_script_compile(source, sizeof(source) - 1, MIB, NULL, NULL);
-    CrustScript *s = crust_script_create(m, 128, 8, NULL, 0, NULL);
+    CrustScript *s;
+    observed_length = MIB + PAGE;
+    s = crust_script_create(m, 128, 8, NULL, 0, NULL);
     CHECK(m && s && arena);
     base = ((uintptr_t)arena + 2 * PAGE - 1) & ~(uintptr_t)(PAGE - 1);
     memset(bytes, 77, sizeof(bytes));
@@ -392,6 +295,8 @@ static void swap_test(void)
         swapped += (entries[i] >> 62) & 1;
     printf("swapped_pages %zu\n", swapped);
     CHECK(swapped > 0);
+    if (mode == STOCK)
+        CHECK(crust_script_snapshot_size(s) == 72 + PAGES * (8 + PAGE));
     roundtrip(m, s, 128, 8);
     CHECK(crust_script_release(m));
 }
@@ -411,18 +316,13 @@ int main(int argc, char **argv)
     else
         CHECK(!strcmp(argv[1], "stock"));
     if (argc == 3) {
-        CHECK(!strcmp(argv[2], "swap") && (mode == SCAN || mode == UFFD));
-        swap_test();
+        if (mode == STOCK && !strcmp(argv[2], "huge")) {
+            huge_test();
+        } else {
+            CHECK(!strcmp(argv[2], "swap") && (mode == STOCK || mode == SCAN || mode == UFFD));
+            swap_test();
+        }
         return 0;
     }
-    integrate();
-    workload("sparse128K", SIZE, SPARSE, 300);
-    workload("sparse512K", MIB / 2, SPARSE, 300);
-    workload("sparse1M", MIB, SPARSE, 200);
-    workload("sparse64M", 64 * MIB, SPARSE, 30);
-    workload("read64M", 64 * MIB, READ, 15);
-    workload("revert64M", 64 * MIB, REVERT, 8);
-    workload("stride8M", 8 * MIB, STRIDE, 4);
-    workload("dense8M", 8 * MIB, DENSE, 3);
-    return 0;
+    return run_workloads();
 }

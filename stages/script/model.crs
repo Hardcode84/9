@@ -108,4 +108,5 @@ record ScriptInstance {
     interrupt: u32;
     busy: u32;
     state: u32;
+    mapping_bytes: u32;
 }

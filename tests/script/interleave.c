@@ -88,7 +88,7 @@ int main(void)
     char source[4096];
     CrustScriptError error;
     size_t n = read_source(source, sizeof(source));
-    CrustScriptModule *m = crust_script_compile(source, n, SIZE, NULL, &error);
+    CrustScriptModule *m = crust_script_compile(source, n, INTEGRATION_BYTES, NULL, &error);
     if (!m)
         fprintf(stderr, "%zu: %s\n", error.offset, error.message);
     CHECK(m);

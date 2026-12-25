@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn sj_page_size() -> i32 = "getpagesize";
+extern fn sj_open(path: *u8, flags: i32) -> i32 = "crust_sj_open";
+extern fn sj_close(fd: i32) -> i32 = "close";
+extern fn sj_errno() -> *i32 = "__errno_location";
+extern fn sj_ioctl(fd: i32, request: usize, arg: *ScriptPageQuery) -> i32 = "crust_sj_ioctl";
+
+const SJ_O_CLOEXEC: i32 = 0x80000i32;
+const SJ_EINTR: i32 = 4i32;
+const SJ_PAGEMAP_SCAN: usize = 0xc0606610usize;
+const SJ_PRESENT: usize = 8usize;
+const SJ_SWAPPED: usize = 16usize;
+const SJ_ZERO_PAGE: usize = 32usize;
+
+record ScriptPageRegion {
+    first: usize;
+    end: usize;
+    categories: usize;
+}
+
+// Linux x86-64 struct pm_scan_arg from linux/fs.h.
+record ScriptPageQuery {
+    size: usize;
+    flags: usize;
+    start: usize;
+    end: usize;
+    walk_end: usize;
+    regions: *ScriptPageRegion;
+    capacity: usize;
+    max_pages: usize;
+    inverted: usize;
+    required: usize;
+    any_of: usize;
+    reported: usize;
+}
+
+fn script_track_pages(size: usize) -> bool {
+    return size >= 1048576usize && sj_page_size() == SJ_PAGE as i32;
+}
+
+fn script_map_data(length: usize) -> *u8 {
+    return script_map(length);
+}
+
+fn script_unmap_data(data: *u8, length: usize) -> bool {
+    return sj_unmap(data, length) == 0i32;
+}
+
+fn sj_query_failure(scan: *ScriptPageScan, first: usize, end: usize, code: i32) -> u32 {
+    // EPERM, ENOENT, EACCES, ENOTTY and ENOSYS mean the interface is unavailable.
+    if code != 1i32 && code != 2i32 && code != 13i32 && code != 25i32 && code != 38i32 {
+        return SJ_PAGES_ERROR;
+    }
+    if !sj_save_range(scan, first, end) {
+        return SJ_PAGES_SHORT;
+    }
+    return SJ_PAGES_OK;
+}
+
+fn sj_linux_regions(scan: *ScriptPageScan, q: *ScriptPageQuery, count: usize) -> u32 {
+    var base: usize = scan -> instance -> view.data as usize;
+    if count > q -> capacity || q -> walk_end <= q -> start || q -> walk_end > q -> end || q -> walk_end % SJ_PAGE != 0usize {
+        return SJ_PAGES_ERROR;
+    }
+    var next: usize = q -> start;
+    var i: usize = 0usize;
+    while i < count {
+        var r: *ScriptPageRegion = &q -> regions[i];
+        if r -> first < next || r -> end <= r -> first || r -> end > q -> walk_end || (
+            r -> first | r -> end
+        ) % SJ_PAGE != 0usize {
+            return SJ_PAGES_ERROR;
+        }
+        if !sj_save_range(scan, r -> first - base, r -> end - base) {
+            return SJ_PAGES_SHORT;
+        }
+        next = r -> end;
+        i = i + 1usize;
+    }
+    return SJ_PAGES_OK;
+}
+
+fn sj_linux_walk(scan: *ScriptPageScan, first: usize, end: usize, fd: i32) -> u32 {
+    var base: usize = scan -> instance -> view.data as usize;
+    var regions: [ScriptPageRegion; 128] = uninit;
+    var q: ScriptPageQuery = make ScriptPageQuery {
+        size: sizeof(ScriptPageQuery),
+        flags: 0usize,
+        start: base + first,
+        end: base + end,
+        walk_end: 0usize,
+        regions: &regions[0usize],
+        capacity: countof(regions),
+        max_pages: 0usize,
+        inverted: SJ_ZERO_PAGE,
+        required: SJ_ZERO_PAGE,
+        any_of: SJ_PRESENT | SJ_SWAPPED,
+        reported: SJ_PRESENT | SJ_SWAPPED
+    };
+    while q.start < q.end {
+        var count: i32 = sj_ioctl(fd, SJ_PAGEMAP_SCAN, &q);
+        if count < 0i32 {
+            var code: i32 = *sj_errno();
+            if code == SJ_EINTR {
+                continue;
+            }
+            return sj_query_failure(scan, q.start - base, end, code);
+        }
+        var status: u32 = sj_linux_regions(scan, &q, count as usize);
+        if status != SJ_PAGES_OK {
+            return status;
+        }
+        q.start = q.walk_end;
+    }
+    return SJ_PAGES_OK;
+}
+
+fn script_query_pages(scan: *ScriptPageScan, first: usize, end: usize) -> u32 {
+    var fd: i32 = sj_open("/proc/self/pagemap", SJ_O_CLOEXEC);
+    while fd < 0i32 && *sj_errno() == SJ_EINTR {
+        fd = sj_open("/proc/self/pagemap", SJ_O_CLOEXEC);
+    }
+    if fd < 0i32 {
+        return sj_query_failure(scan, first, end, *sj_errno());
+    }
+    var status: u32 = sj_linux_walk(scan, first, end, fd);
+    if sj_close(fd) != 0i32 {
+        return SJ_PAGES_ERROR;
+    }
+    return status;
+}

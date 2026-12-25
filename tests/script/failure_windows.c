@@ -23,6 +23,14 @@ BOOL __wrap_VirtualFree(void *, SIZE_T, DWORD);
 
 void *__wrap_VirtualAlloc(void *address, SIZE_T size, DWORD type, DWORD prot)
 {
+    if (type & MEM_WRITE_WATCH) {
+        CHECK(!arena && !address && size == MAPPED_BYTES && prot == PAGE_READWRITE);
+        CHECK(type == (MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH));
+        if (failure == DATA_MAP)
+            return NULL;
+        arena = __real_VirtualAlloc(address, size, type, prot);
+        return arena;
+    }
     CHECK(!mapping && !address && type == (MEM_COMMIT | MEM_RESERVE) && prot == PAGE_READWRITE);
     if (failure == MAP)
         return NULL;
@@ -75,6 +83,14 @@ BOOLEAN __wrap_RtlDeleteFunctionTable(PRUNTIME_FUNCTION table)
 
 BOOL __wrap_VirtualFree(void *address, SIZE_T size, DWORD type)
 {
+    if (address == arena) {
+        CHECK(!size && type == MEM_RELEASE);
+        if (failure == DATA_UNMAP)
+            return FALSE;
+        CHECK(__real_VirtualFree(address, size, type));
+        arena = NULL;
+        return TRUE;
+    }
     CHECK(address == mapping && !registered && !size && type == MEM_RELEASE);
     if (failure == UNMAP || failure == RETIRE)
         return FALSE;
@@ -108,4 +124,51 @@ void check_script_stack(void)
         guest = entry == registered;
     }
     CHECK(false);
+}
+
+UINT __real_GetWriteWatch(DWORD, void *, SIZE_T, void **, ULONG_PTR *, DWORD *);
+UINT __wrap_GetWriteWatch(DWORD, void *, SIZE_T, void **, ULONG_PTR *, DWORD *);
+
+static bool full_window, last_page;
+
+UINT __wrap_GetWriteWatch(DWORD flags, void *base, SIZE_T length, void **pages, ULONG_PTR *count,
+                          DWORD *step)
+{
+    size_t i;
+    ++queries;
+    CHECK(!flags && *count == length / PAGE_BYTES && length <= 256 * PAGE_BYTES);
+    CHECK((uintptr_t)base - (uintptr_t)arena <= MAPPED_BYTES - length);
+    if (failure == QUERY)
+        return ERROR_INVALID_PARAMETER;
+    if (failure == BAD_REPLY) {
+        *step = PAGE_BYTES;
+        pages[0] = (unsigned char *)base + length;
+        *count = 1;
+        return 0;
+    }
+    if (failure == ALL_PAGES) {
+        *step = PAGE_BYTES;
+        for (i = 0; i < *count; ++i)
+            pages[i] = (unsigned char *)base + i * PAGE_BYTES;
+        return 0;
+    }
+    CHECK(!__real_GetWriteWatch(flags, base, length, pages, count, step));
+    if (*count == 256)
+        full_window = true;
+    if (base == arena + LARGE_ARENA && *count == 1)
+        last_page = true;
+    for (i = 0; i < *count / 2; ++i) {
+        void *tmp = pages[i];
+        pages[i] = pages[*count - 1 - i];
+        pages[*count - 1 - i] = tmp;
+    }
+    return 0;
+}
+
+void check_platform_pages(CrustScript *s, unsigned char *image, size_t n)
+{
+    (void)s;
+    (void)image;
+    (void)n;
+    CHECK(full_window && last_page);
 }

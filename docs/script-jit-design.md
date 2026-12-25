@@ -103,7 +103,8 @@ WebAssembly runtime, proof tools or child process.
    Release the initial module reference with `crust_script_release`
    after you create the instances. Check both return values. If the
    system cannot release a published mapping, the caller retains the
-   reference or instance and can try again.
+   reference or instance. Retry release or destruction. If the module
+   release succeeded and data release failed, only destruction can proceed.
 
 ## Script programs
 
@@ -596,12 +597,14 @@ The saved interrupt bit is the value at the atomic load during the copy.
 Later requests apply to the original instance. Stop interrupt senders
 before the copy if you need to transfer all requests to the new instance.
 
-The [writer](../stages/script/snapshot.crs) compares each 4096-byte page
-with the initial module data and zeros. Each snapshot is independent.
+The [writer](../stages/script/snapshot.crs) compares candidate 4096-byte
+pages with the initial module data and zeros. Each snapshot is independent.
 The check includes the low eight bytes, constants and the padding page.
 Only changed pages need space in the output. Each full page adds 4104 bytes.
-The size query and the copy each scan the padded arena and all temporary
-rows. Normal script stores require no tracking.
+The size query and the copy each inspect all temporary rows. On hosts
+with 4096-byte pages, arenas of 1 MiB or more use Linux page maps or
+Windows write tracking to select candidate pages. The portable path
+compares every page. Guest instructions stay the same.
 
 Version 1 uses little-endian x86-64 values. The 72-byte header contains
 the checksum, format identifier, module fingerprint, arena size, host
@@ -630,7 +633,7 @@ a noncryptographic 64-bit hash. Authenticate externally supplied images
 in the host before restore. Protect snapshot contents as private data.
 They can include bytes from earlier calls.
 See the [round-trip and rejection tests](../tests/script/snapshot.crs).
-See [portable page selection and proposed OS queries](script-snapshot-pages.md).
+See [portable page selection and OS queries](script-snapshot-pages.md).
 
 ## Host operations
 

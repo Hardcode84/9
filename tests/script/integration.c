@@ -216,7 +216,7 @@ int main(void)
     uint64_t start;
     start = now();
     for (i = 0; i < 100; i++) {
-        m = crust_script_compile(source, n, SIZE, NULL, &error);
+        m = crust_script_compile(source, n, INTEGRATION_BYTES, NULL, &error);
         if (!m)
             fprintf(stderr, "%zu: %s\n", error.offset, error.message);
         CHECK(m);

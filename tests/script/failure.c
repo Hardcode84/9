@@ -3,7 +3,8 @@
 #include <string.h>
 
 static size_t calls, fail_at, live;
-size_t maps;
+size_t maps, queries;
+unsigned char *arena;
 enum Failure failure;
 
 void *__real_malloc(size_t);
@@ -141,6 +142,96 @@ static void module_release(enum Failure mode)
     CHECK(crust_script_release(m) && !maps);
 }
 
+void check_query_failure(CrustScript *s, enum Failure mode, unsigned char *image, size_t n)
+{
+    CrustScriptError error = {0};
+    failure = mode;
+    CHECK(!crust_script_snapshot_size(s));
+    CHECK(!crust_script_snapshot(s, image, n, &error));
+    CHECK(strstr(error.message, "page query failed"));
+    failure = NONE;
+    CHECK(crust_script_snapshot(s, image, n, &error) == n);
+}
+
+static void fill_arena(CrustScript *s)
+{
+    unsigned char value = 42;
+    size_t i;
+    /* One full window, then more separate ranges than one Linux batch. */
+    for (i = 0; i < 256; ++i)
+        CHECK(crust_script_write(s, i * PAGE_BYTES + 64, &value, 1));
+    for (i = 258; i < 768; i += 2)
+        CHECK(crust_script_write(s, i * PAGE_BYTES, &value, 1));
+    CHECK(crust_script_start(s, "store", NULL, 0, NULL) == CRUST_SCRIPT_DONE);
+}
+
+static void release_arena(CrustScript *s)
+{
+    size_t before = live;
+    unsigned char value;
+    failure = DATA_UNMAP;
+    CHECK(!crust_script_destroy(s) && !maps && arena && live < before);
+    CHECK(!crust_script_destroy(s) && arena);
+    CHECK(crust_script_start(s, "store", NULL, 0, NULL) == CRUST_SCRIPT_INVALID);
+    CHECK(!crust_script_read(s, 64, &value, 1));
+    CHECK(!crust_script_write(s, 64, &value, 1));
+    CHECK(!crust_script_snapshot_size(s));
+    failure = NONE;
+    CHECK(crust_script_destroy(s) && !arena);
+}
+
+static void check_large_snapshot(CrustScript *s, unsigned char *image, unsigned char *copy,
+                                 size_t n)
+{
+    CrustScriptError error = {0};
+    size_t before = calls;
+    CHECK(!crust_script_snapshot(s, image, n - 1, &error) && strstr(error.message, "too small"));
+    CHECK(crust_script_snapshot(s, image, n, &error) == n && calls == before);
+    failure = ALL_PAGES;
+    CHECK(crust_script_snapshot(s, copy, n, &error) == n && !memcmp(copy, image, n));
+    failure = NONE;
+    check_query_failure(s, QUERY, copy, n);
+    check_query_failure(s, BAD_REPLY, copy, n);
+    check_platform_pages(s, image, n);
+}
+
+static void mapped_pages(void)
+{
+    static const char source[] = "fn store()->unit{*(4194303usize as *u64)=0x1234u64;}";
+    size_t baseline = live;
+    CrustScriptError error = {0};
+    CrustScriptModule *m =
+        crust_script_compile(source, sizeof(source) - 1, LARGE_ARENA, NULL, &error);
+    CrustScript *s;
+    size_t n, before;
+    unsigned char *image, *copy;
+    CHECK(m);
+    failure = DATA_MAP;
+    CHECK(!crust_script_create(m, 128, 1, NULL, 0, &error) && !arena && error.message[0]);
+    failure = NONE;
+    s = crust_script_create(m, 128, 1, NULL, 0, &error);
+    CHECK(s && arena && crust_script_snapshot_size(s) == 72);
+    fill_arena(s);
+    before = calls;
+    n = crust_script_snapshot_size(s);
+    CHECK(n > 512 * PAGE_BYTES && calls == before);
+    image = __real_malloc(n);
+    copy = __real_malloc(n);
+    CHECK(image && copy);
+    check_large_snapshot(s, image, copy, n);
+    CHECK(crust_script_destroy(s) && !arena);
+    failure = DATA_MAP;
+    CHECK(!crust_script_restore(m, 128, 1, image, n, NULL, 0, &error) && !arena);
+    failure = NONE;
+    s = crust_script_restore(m, 128, 1, image, n, NULL, 0, &error);
+    CHECK(s && arena && crust_script_release(m));
+    CHECK(crust_script_snapshot(s, copy, n, &error) == n && !memcmp(copy, image, n));
+    release_arena(s);
+    __real_free(copy);
+    __real_free(image);
+    CHECK(live == baseline && queries);
+}
+
 int main(void)
 {
     size_t i, n;
@@ -156,6 +247,7 @@ int main(void)
     }
     for (i = 0; release_failures[i] != NONE; ++i)
         module_release(release_failures[i]);
+    mapped_pages();
     printf("script: %zu allocation plus publication and unmap failures passed\n", n);
     return 0;
 }

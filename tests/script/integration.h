@@ -15,7 +15,14 @@
         }                                                                                          \
     } while (0)
 
-enum { COUNT = 4096, RUNS = 256, P = 64, V = P + 8 * COUNT, END = V + 8 * COUNT, SIZE = 131072 };
+enum {
+    COUNT = 4096,
+    RUNS = 256,
+    P = 64,
+    V = P + 8 * COUNT,
+    END = V + 8 * COUNT,
+    INTEGRATION_BYTES = 131072
+};
 
 static CrustScript *instance(CrustScriptModule *m, double *positions, double *velocities,
                              size_t count)

@@ -108,6 +108,7 @@ class Targets:
                 "-pedantic-errors",
                 "tests/script/runner.c",
                 mapped,
+                self.build / "script-abi.o",
                 self.build / "libcrust0.a",
                 "-lgcov",
                 "-latomic",

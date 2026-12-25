@@ -2,15 +2,19 @@
 
 # Portable snapshot page selection
 
-The [script package](../stages/script/package.crs) selects the
-[portable provider](../stages/script/pages_all.crs) on both Linux and
-Windows. The OS accelerators below are proposals. All providers use the
-same [writer](../stages/script/snapshot.crs), public API, guest instructions,
-instance lock and [version 1 format](script-jit-design.md#sparse-instance-snapshots).
+The [script package](../stages/script/package.crs) selects
+[Linux page maps](../stages/script/pages_linux.crs) or
+[Windows write tracking](../stages/script/pages_windows.crs) at build time.
+Both providers use the [same writer](../stages/script/snapshot.crs) and
+[version 1 format](script-jit-design.md#sparse-instance-snapshots).
+The runtime uses an OS mapping for logical arenas of at least 1 MiB
+on hosts with 4096-byte pages. It scans smaller arenas directly.
 
 ## Hosts without page queries
 
-Select `pages_all.crs` when the host cannot identify unchanged pages.
+Use [pages_all.crs](../stages/script/pages_all.crs) in place of
+`pages_mapped.crs` and the OS page provider when the host cannot
+identify unchanged pages.
 This provider needs only the padded byte length and access to the arena.
 It submits one range from offset zero to the padded end. It needs no
 OS calls, page map, write history or extra allocation. A future web
@@ -38,9 +42,12 @@ history across size queries, successful copies and short buffers. Each
 image must restore from the original module alone. In particular, a page
 written before the previous save can still differ from the module.
 
-Select one source for `script_scan_pages(scan, end)` at build time.
-The provider calls `sj_save_range(scan, first, end)` directly. Both
-functions return false for short output. The [benchmark provider](../benchmarks/script/pages.crs)
+The provider supplies three functions. `script_allocate_data` returns
+zeroed storage or null. `script_release_data` returns false if the host
+must retry destruction. `script_scan_pages(scan, end)` returns
+`SJ_PAGES_OK`, `SJ_PAGES_SHORT` or `SJ_PAGES_ERROR`. It calls
+`sj_save_range(scan, first, end)` for each candidate range. That function
+returns false for short output. The [benchmark provider](../benchmarks/script/pages.crs)
 uses this interface to test several candidate sets with the same writer.
 
 Keep the view, output cursor and zero page in a local scan context.
@@ -55,13 +62,13 @@ can also put page 7 in the OS result. If only pages 0 and 1 differ,
 all providers must produce records for offsets 0 and 4096 in that
 order. A second save with no writes must produce the same records.
 
-## Proposed OS accelerators
+## Mapped arenas
 
-Keep system calls and platform types in the [Linux](../stages/script/platform_linux.crs)
-and [Windows](../stages/script/platform_windows.crs) providers. Use
-`script_allocate_data(s, length)` and `script_release_data(s)` for the
-padded data allocation. Distinguish OS errors from short output when
-adding a fallible query. Keep the portable scan for small arenas.
+The [mapped provider](../stages/script/pages_mapped.crs) delegates the
+page size check, mapping, release and OS query to the target. It keeps
+the heap path for other host page sizes. All storage includes
+`SJ_PADDING`. No guest store instructions or software write flags are
+necessary.
 
 Compare the initial data prefix through `input_start`, rounded up to
 a logical page, when the module has initial bytes. Start OS queries
@@ -74,9 +81,10 @@ rows and continuation IDs as before.
 
 Use a private anonymous read/write mapping for large arenas. This gives
 the runtime a page-aligned base and a known zero source for absent pages.
-The [Linux experiment](../benchmarks/script/README.md#snapshot-experiment)
-used `calloc`. Repeat it with the dedicated mapping before selection.
-Start the comparison at a logical arena size of 1 MiB.
+The [Linux benchmark](../benchmarks/script/README.md#snapshot-experiment)
+compares the dedicated mapping with a heap allocation and a full scan.
+The [ABI adapter](../stages/script/abi_linux.s) sets the vector argument
+count for the variadic libc calls.
 
 1. Open `/proc/self/pagemap` with `O_RDONLY | O_CLOEXEC` once per pass.
 2. Use [PAGEMAP_SCAN](https://man7.org/linux/man-pages/man2/PAGEMAP_SCAN.2const.html)
@@ -117,9 +125,11 @@ Use the normal release call with the original base, zero size and
 
 The address array requires 2048 bytes. The 32-byte mask exists only
 during the query. A 64 MiB arena plus padding needs at most 65 calls
-per pass with this window size. Measure larger windows on native Windows
-before choosing the threshold and batch size. Include stack use in the
-measurement. The Linux timing cannot select the Windows policy.
+per pass with this window size. The threshold and batch size are initial
+settings. Use the [snapshot benchmark](../benchmarks/script/README.md#snapshot-experiment)
+on native Windows to compare first writes and complete saves. Measure
+stack use when you change the window size. Linux and Wine timings cannot
+establish the native Windows threshold.
 
 ### Ownership and errors
 
@@ -132,10 +142,9 @@ It fits the x64 tail padding. The field lets the instance release its
 mapping after the module is gone.
 
 - Allocate slots and bindings and check the bindings first. For restore,
-  check the stack, rows and page records before mapping the data. Use
-  the same page reader in check and copy modes on the stable input.
-  Allocate the mapping last. Then copy the initial prefix and apply the
-  checked page records. This leaves no fallible input check after mapping.
+  check the stack, rows and page records before mapping the data. Keep
+  the input stable through the copy. Allocate the mapping last. Then
+  copy the initial prefix and apply the checked page records.
 - Keep the [module release](../stages/script/instance.crs) first in
   `sj_destroy`. If it fails, keep the current retry and execution rules.
   On success clear `view.module`. If data release fails, return false
@@ -157,11 +166,11 @@ a split store into padding and a save after restore.
 Exercise empty, full and fragmented batches. Force partial Linux walks,
 a denied query, a swapped page and a transparent huge page. On Windows,
 check a full window followed by one padding page and inject unordered
-addresses. Extend the [release tests](../tests/script/failure.c) to
-separate code and arena failures. Check a failed data release twice and
-then a successful retry after the last module reference is gone.
+addresses. The [release tests](../tests/script/failure.c) separate code
+and arena failures. They check two failed data releases and a successful
+retry after the last module reference is gone.
 
 Measure creation, first writes, execution without saves, first and repeated
 saves, restore and destruction on each native OS. Compare sparse, read-only,
-reverted and dense arenas. Enable an accelerated path only where the
-complete workload improves and all image comparisons pass.
+reverted and dense arenas. Check the exact image bytes.
+Use the complete workload to select the threshold on each native OS.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Run the Linux x86-64 script snapshot experiment on one CPU."""
+"""Compare script snapshot providers on Linux or Windows x86-64."""
 
 import hashlib
 import os
@@ -12,6 +12,11 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+WINDOWS = os.name == "nt"
+BUILD = Path(os.environ.get("BUILD", "build"))
+EXE = ".exe" if WINDOWS else ""
+WORKER = HERE / ("snapshot_windows.c" if WINDOWS else "snapshot_linux.c")
+VARIANTS = ["full"] if WINDOWS else ["full", "probe"]
 
 
 def replace(path, old, new):
@@ -21,16 +26,9 @@ def replace(path, old, new):
     path.write_text(source.replace(old, new))
 
 
-def instrument(root):
-    stage = root / "stages/script"
-    shutil.copytree("stages/script", stage)
-    (root / "api").symlink_to(Path("api").resolve())
+def instrument(stage):
     shutil.copyfile(HERE / "pages.crs", stage / "pages_all.crs")
     instance = stage / "instance.crs"
-    replace(
-        instance, "sj_calloc(m -> size + SJ_PADDING, 1usize)", "bench_alloc(m -> size + SJ_PADDING)"
-    )
-    replace(instance, "sj_free(s -> view.data)", "bench_free(s -> view.data)")
     replace(
         instance,
         "sj_move(&v -> data[off], data, n);",
@@ -42,7 +40,9 @@ def instrument(root):
         "bench_mark(s -> view.data, top, callee -> bytes); s -> row = &s -> slots[3usize];",
     )
     replace(
-        stage / "restore.crs", "next = off + n;", "bench_mark(v -> data, off, n); next = off + n;"
+        stage / "restore.crs",
+        "r.left = r.left - (sizeof(usize) + n);",
+        "bench_mark(v -> data, off, n); r.left = r.left - (sizeof(usize) + n);",
     )
     replace(
         stage / "x64.crs",
@@ -62,82 +62,102 @@ def instrument(root):
             line + "\n    if bench_bitmap() { "
             'script_reject(p, 0usize, "bitmap experiment requires scalar leaf functions"); return; }',
         )
-    return stage / "package.crs"
 
 
 def build(root):
-    package = instrument(root)
+    stage = root / "stages/script"
+    shutil.copytree("stages/script", stage)
+    shutil.copytree("api", root / "api")
+    package = stage / "package.crs"
+    replace(
+        package, 'stage_source(stage, "pages_mapped.crs");', 'stage_source(stage, "pages_all.crs");'
+    )
+    replace(package, 'stage_source(stage, stage_provider(stage -> root, "pages_", ".crs"));', "")
     with (root / "commands").open("w") as log:
 
         def run(*cmd):
             print(*cmd, file=log, flush=True)
             subprocess.run(cmd, check=True)
 
-        run("build/crust", "stages/build/emit.crs", package, root / "stage.c", root / "symbols")
-        run(
-            "cc",
-            "-O2",
-            "-std=c99",
-            "-pedantic-errors",
-            "-fPIC",
-            "-c",
-            root / "stage.c",
-            "-o",
-            root / "input.o",
-        )
-        run("objcopy", "@" + str(root / "symbols"), root / "input.o", root / "stage.o")
+        for name in VARIANTS:
+            if name == "probe":
+                instrument(stage)
+            source = root / f"{name}.c"
+            run(BUILD / f"crust{EXE}", "stages/build/emit.crs", package, source, root / "symbols")
+            run(
+                "cc",
+                "-O2",
+                "-std=c99",
+                "-pedantic-errors",
+                "-fPIC",
+                "-c",
+                source,
+                "-o",
+                root / "input.o",
+            )
+            run("objcopy", "@" + str(root / "symbols"), root / "input.o", root / f"{name}.o")
         flags = (
             "-O2 -std=c99 -pedantic-errors -Wall -Wextra -Werror -Wstrict-prototypes "
             "-Wmissing-prototypes -Wshadow -Wvla -Istages/script -Itests/script"
         )
-        for name, lib in [("stock", "build/libcrust_script.a"), ("probe", root / "stage.o")]:
+        for name in ["stock", *VARIANTS]:
+            libs = [BUILD / "libcrust_script.a"] if name == "stock" else [root / f"{name}.o"]
+            if WINDOWS:
+                if name != "stock":
+                    libs.append(BUILD / "script-abi.o")
+                link = ["-Wl,--wrap=GetWriteWatch", "-lpsapi"]
+            else:
+                link = ["-Wl,--wrap=mmap,--wrap=open", "-latomic", "-lm"]
             run(
                 "cc",
                 *flags.split(),
-                HERE / "snapshot_linux.c",
-                lib,
-                "build/libcrust0.a",
-                "-latomic",
-                "-lm",
+                WORKER,
+                *libs,
+                BUILD / "libcrust0.a",
+                *link,
                 "-o",
-                root / name,
+                root / (name + EXE),
             )
 
 
 def main():
-    if len(os.sched_getaffinity(0)) != 1:
+    if not WINDOWS and len(os.sched_getaffinity(0)) != 1:
         raise SystemExit("Pin the process to one CPU with taskset -c CPU.")
     root = Path(tempfile.mkdtemp(dir="build", prefix="snapshots-")).resolve()
     print(root, flush=True)
     build(root)
     with (root / "inputs").open("w") as log:
-        print(platform.platform(), os.sched_getaffinity(0), file=log, flush=True)
+        print(platform.platform(), file=log, flush=True)
+        if not WINDOWS:
+            print(os.sched_getaffinity(0), file=log, flush=True)
         for cmd in [["cc", "--version"], ["git", "rev-parse", "HEAD"]]:
             subprocess.run(cmd, check=True, stdout=log)
         for path in [
             Path(__file__),
-            HERE / "snapshot_linux.c",
+            WORKER,
+            HERE / "snapshot.h",
             HERE / "pages.crs",
             Path("tests/script/integrate.crs"),
-            root / "stage.c",
-            root / "stock",
-            root / "probe",
+            *(root / f"{name}.c" for name in VARIANTS),
+            *(root / (name + EXE) for name in ["stock", *VARIANTS]),
         ]:
             print(hashlib.sha256(path.read_bytes()).hexdigest(), path, file=log)
     samples = {}
-    modes = ["stock", "scan", "uffd", "bitmap", "bytes"]
+    modes = ["full", "stock"]
+    if not WINDOWS:
+        modes.extend(["scan", "uffd", "bitmap", "bytes"])
     for i in range(10):
         for mode in modes if i % 2 == 0 else modes[::-1]:
-            exe = root / ("stock" if mode == "stock" else "probe")
+            exe = root / ((mode if mode in ("stock", "full") else "probe") + EXE)
             path = root / f"{mode}-{i}"
             with path.open("w") as log:
-                subprocess.run([exe, mode], stdout=log, check=True)
+                subprocess.run([exe, "stock" if mode == "full" else mode], stdout=log, check=True)
             if i:
                 for line in path.read_text().splitlines():
                     case, *values = line.split()
                     samples.setdefault((case, mode), []).append(list(map(float, values)))
     print(
-        "case            mode         create       fill      first     minflt       size       save       pair      bytes"
+        "case            mode         create       fill      first     faults       size       save       pair      bytes    destroy    restore"
     )
     for (case, mode), rows in samples.items():
         print(

@@ -501,17 +501,20 @@ $(BUILD)/script-stage.o: $(BUILD)/crust$(EXE) FORCE
 ifeq ($(PROFILE),linux_x64)
 SCRIPT_OS = linux
 SCRIPT_OBJECTS = $(BUILD)/script-library.o
-SCRIPT_FAILURE = --wrap=mmap,--wrap=mprotect,--wrap=munmap
+SCRIPT_FAILURE = --wrap=mmap,--wrap=mprotect,--wrap=munmap,--wrap=open,--wrap=ioctl,--wrap=close
 SCRIPT_TIMING = --wrap=personality,--wrap=mprotect
 
-$(BUILD)/script-library.o: $(BUILD)/script-stage.o
-	$(CC) -r -nostdlib $< -Wl,-Bstatic -latomic -o $(BUILD)/script-linked.o
+$(BUILD)/script-abi.o: stages/script/abi_linux.s | $(BUILD)
+	$(AS) $(ASFLAGS) -o $@ $<
+
+$(BUILD)/script-library.o: $(BUILD)/script-stage.o $(BUILD)/script-abi.o
+	$(CC) -r -nostdlib $^ -Wl,-Bstatic -latomic -o $(BUILD)/script-linked.o
 	objcopy -w -G 'crust_script_*' $(BUILD)/script-linked.o $@
 else
 SCRIPT_OS = windows
 # Preserve COFF unwind relocations until the final link.
 SCRIPT_OBJECTS = $(BUILD)/script-stage.o $(BUILD)/script-abi.o
-SCRIPT_FAILURE = --wrap=VirtualAlloc,--wrap=VirtualProtect,--wrap=VirtualFree,--wrap=FlushInstructionCache,--wrap=RtlAddFunctionTable,--wrap=RtlDeleteFunctionTable
+SCRIPT_FAILURE = --wrap=GetWriteWatch,--wrap=VirtualAlloc,--wrap=VirtualProtect,--wrap=VirtualFree,--wrap=FlushInstructionCache,--wrap=RtlAddFunctionTable,--wrap=RtlDeleteFunctionTable
 SCRIPT_TIMING = --wrap=VirtualAlloc,--wrap=RtlAddFunctionTable
 
 $(BUILD)/script-abi.o: stages/script/abi_windows.s | $(BUILD)

@@ -14,7 +14,23 @@ extern fn bench_ranges(
     visit: fn(*ScriptPageScan, usize, usize) -> bool
 ) -> bool = "bench_ranges";
 
-fn script_scan_pages(scan: *ScriptPageScan, end: usize) -> bool {
+fn script_allocate_data(s: *ScriptInstance, length: usize) -> *u8 {
+    return bench_alloc(length);
+}
+
+fn script_release_data(s: *ScriptInstance) -> bool {
+    bench_free(s -> view.data);
+    return true;
+}
+
+fn script_scan_pages(scan: *ScriptPageScan, end: usize) -> u32 {
+    if bench_pages(scan, end) {
+        return SJ_PAGES_OK;
+    }
+    return SJ_PAGES_SHORT;
+}
+
+fn bench_pages(scan: *ScriptPageScan, end: usize) -> bool {
     if bench_full() {
         return sj_save_range(scan, 0usize, end);
     }
@@ -23,10 +39,10 @@ fn script_scan_pages(scan: *ScriptPageScan, end: usize) -> bool {
         visit = bench_flag;
     }
     return bench_ranges(
-        scan -> view -> data,
+        scan -> instance -> view.data,
         end,
         scan,
-        scan -> view -> module -> input_start,
+        scan -> instance -> view.module -> input_start,
         visit
     );
 }
@@ -53,7 +69,7 @@ fn bench_store(p: *ScriptBuilder) -> unit {
 
 fn bench_flag(scan: *ScriptPageScan, off: usize, end: usize) -> bool {
     var out: *ScriptOutput = scan -> out;
-    var v: *ScriptView = scan -> view;
+    var v: *ScriptView = &scan -> instance -> view;
     var before: usize = out -> used;
     if !sj_save_range(scan, off, end) {
         return false;

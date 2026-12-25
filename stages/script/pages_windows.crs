@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const SJ_WRITE_WATCH: u32 = 0x200000u32;
+
+record ScriptSystemInfo {
+    architecture: u32;
+    page_size: u32;
+    minimum: usize;
+    maximum: usize;
+    active: usize;
+    processors: u32;
+    processor_type: u32;
+    granularity: u32;
+    level: u16;
+    revision: u16;
+}
+
+extern fn sj_system_info(info: *ScriptSystemInfo) -> unit = "GetSystemInfo";
+extern fn sj_write_watch(
+    flags: u32,
+    base: *u8,
+    size: usize,
+    addresses: **u8,
+    count: *usize,
+    granularity: *u32
+) -> u32 = "GetWriteWatch";
+
+fn script_track_pages(size: usize) -> bool {
+    if size < 1048576usize {
+        return false;
+    }
+    var info: ScriptSystemInfo = uninit;
+    sj_system_info(&info);
+    return info.page_size as usize == SJ_PAGE;
+}
+
+fn script_map_data(length: usize) -> *u8 {
+    return sj_allocate(
+        null(*u8),
+        length,
+        SJ_COMMIT_RESERVE | SJ_WRITE_WATCH,
+        SJ_PAGE_READWRITE
+    );
+}
+
+fn script_unmap_data(data: *u8, length: usize) -> bool {
+    return sj_free_region(data, 0usize, SJ_RELEASE_REGION) != 0i32;
+}
+
+fn sj_watched(mask: *u64, index: usize) -> bool {
+    return (mask[index / 64usize] & (1u64 << ((index % 64usize) as u64))) != 0u64;
+}
+
+fn sj_watch_ranges(scan: *ScriptPageScan, mask: *u64, first: usize, pages: usize) -> u32 {
+    var i: usize = 0usize;
+    while i < pages {
+        if !sj_watched(mask, i) {
+            i = i + 1usize;
+            continue;
+        }
+        var start: usize = i;
+        i = i + 1usize;
+        while i < pages && sj_watched(mask, i) {
+            i = i + 1usize;
+        }
+        if !sj_save_range(scan, first + start * SJ_PAGE, first + i * SJ_PAGE) {
+            return SJ_PAGES_SHORT;
+        }
+    }
+    return SJ_PAGES_OK;
+}
+
+fn sj_watch_window(scan: *ScriptPageScan, first: usize, length: usize, addresses: **u8) -> u32 {
+    var base: *u8 = &scan -> instance -> view.data[first];
+    var pages: usize = length / SJ_PAGE;
+    var count: usize = pages;
+    var step: u32 = 0u32;
+    // Keep write history across size queries, copies and retries.
+    if sj_write_watch(0u32, base, length, addresses, &count, &step) != 0u32 || count > pages || (
+        step as usize
+    ) != SJ_PAGE {
+        return SJ_PAGES_ERROR;
+    }
+    if count == 0usize {
+        return SJ_PAGES_OK;
+    }
+    var mask: [u64; 4] = {
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    };
+    var i: usize = 0usize;
+    while i < count {
+        var offset: usize = (addresses[i] as usize) - (base as usize);
+        if offset >= length || offset % SJ_PAGE != 0usize {
+            return SJ_PAGES_ERROR;
+        }
+        var page: usize = offset / SJ_PAGE;
+        var bit: u64 = 1u64 << ((page % 64usize) as u64);
+        var word: *u64 = &mask[page / 64usize];
+        if (*word & bit) != 0u64 {
+            return SJ_PAGES_ERROR;
+        }
+        * word = *word | bit;
+        i = i + 1usize;
+    }
+    return sj_watch_ranges(scan, &mask[0usize], first, pages);
+}
+
+fn script_query_pages(scan: *ScriptPageScan, first: usize, end: usize) -> u32 {
+    var addresses: [*u8; 256] = uninit;
+    while first < end {
+        var length: usize = end - first;
+        if length > countof(addresses) * SJ_PAGE {
+            length = countof(addresses) * SJ_PAGE;
+        }
+        var status: u32 = sj_watch_window(scan, first, length, &addresses[0usize]);
+        if status != SJ_PAGES_OK {
+            return status;
+        }
+        first = first + length;
+    }
+    return SJ_PAGES_OK;
+}

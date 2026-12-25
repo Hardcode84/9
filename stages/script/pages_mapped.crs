@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn script_allocate_data(s: *ScriptInstance, length: usize) -> *u8 {
+    if !script_track_pages(s -> view.module -> size) {
+        return sj_calloc(length, 1usize);
+    }
+    s -> mapping_bytes = length as u32;
+    return script_map_data(length);
+}
+
+fn script_release_data(s: *ScriptInstance) -> bool {
+    if s -> mapping_bytes == 0u32 {
+        sj_free(s -> view.data);
+        return true;
+    }
+    return script_unmap_data(s -> view.data, s -> mapping_bytes as usize);
+}
+
+fn script_scan_pages(scan: *ScriptPageScan, end: usize) -> u32 {
+    var s: *ScriptInstance = scan -> instance;
+    var m: *ScriptModule = s -> view.module;
+    var first: usize = 0usize;
+    if s -> mapping_bytes == 0u32 {
+        first = end;
+    } else if m -> initial != null(*u8) {
+        // A zero page can replace nonzero initial bytes.
+        first = (m -> input_start + SJ_PAGE - 1usize) & ~(SJ_PAGE - 1usize);
+    }
+    if !sj_save_range(scan, 0usize, first) {
+        return SJ_PAGES_SHORT;
+    }
+    if first == end {
+        return SJ_PAGES_OK;
+    }
+    return script_query_pages(scan, first, end);
+}

@@ -63,23 +63,27 @@ fn sj_changed(m: *ScriptModule, data: *u8, off: usize, n: usize, zero: *u8) -> b
 
 record ScriptPageScan {
     out: *ScriptOutput;
-    view: *ScriptView;
+    instance: *ScriptInstance;
     zero: *u8;
 }
 
-fn sj_save_pages(out: *ScriptOutput, v: *ScriptView) -> bool {
+const SJ_PAGES_OK: u32 = 0u32;
+const SJ_PAGES_SHORT: u32 = 1u32;
+const SJ_PAGES_ERROR: u32 = 2u32;
+
+fn sj_save_pages(out: *ScriptOutput, s: *ScriptInstance) -> u32 {
     var zeros: [u8; 4096] = uninit;
     var scan: ScriptPageScan = make ScriptPageScan {
         out: out,
-        view: v,
+        instance: s,
         zero: sj_clear(&zeros[0usize], 0i32, SJ_PAGE)
     };
-    return script_scan_pages(&scan, v -> module -> size + SJ_PADDING);
+    return script_scan_pages(&scan, s -> view.module -> size + SJ_PADDING);
 }
 
 // Supply ordered, disjoint page ranges. Only the padded arena end can be unaligned.
 fn sj_save_range(scan: *ScriptPageScan, off: usize, end: usize) -> bool {
-    var v: *ScriptView = scan -> view;
+    var v: *ScriptView = &scan -> instance -> view;
     var out: *ScriptOutput = scan -> out;
     while off < end {
         var n: usize = sj_page_bytes(end, off);
@@ -137,8 +141,13 @@ fn sj_checksum(data: *u8, n: usize) -> u64 {
     return sj_fingerprint(14695981039346656037u64, &data[8usize], n - 8usize);
 }
 
-fn sj_save(s: *ScriptInstance, data: *u8, capacity: usize) -> usize {
-    if capacity < sizeof(ScriptImage) || s -> state == CRUST_SCRIPT_TRAPPED {
+fn sj_save(s: *ScriptInstance, data: *u8, capacity: usize, error: *CrustScriptError) -> usize {
+    if s -> state == CRUST_SCRIPT_TRAPPED {
+        sj_error(error, 0usize, "cannot save a trapped instance");
+        return 0usize;
+    }
+    if capacity < sizeof(ScriptImage) {
+        sj_error(error, 0usize, "snapshot buffer too small");
         return 0usize;
     }
     var m: *ScriptModule = s -> view.module;
@@ -163,7 +172,16 @@ fn sj_save(s: *ScriptInstance, data: *u8, capacity: usize) -> usize {
         capacity: capacity,
         used: sizeof(ScriptImage)
     };
-    if !sj_save_stack(&out, s, &h) || !sj_save_pages(&out, &s -> view) {
+    var status: u32 = SJ_PAGES_SHORT;
+    if sj_save_stack(&out, s, &h) {
+        status = sj_save_pages(&out, s);
+    }
+    if status != SJ_PAGES_OK {
+        if status == SJ_PAGES_ERROR {
+            sj_error(error, 0usize, "snapshot page query failed");
+        } else {
+            sj_error(error, 0usize, "snapshot buffer too small");
+        }
         return 0usize;
     }
     if data != null(*u8) {
@@ -178,7 +196,7 @@ fn sj_snapshot_size(s: *ScriptInstance) -> usize {
     if !sj_acquire(s) {
         return 0usize;
     }
-    var size: usize = sj_save(s, null(*u8), ~0usize);
+    var size: usize = sj_save(s, null(*u8), ~0usize, null(*CrustScriptError));
     sj_unlock(s);
     return size;
 }
@@ -188,14 +206,7 @@ fn sj_snapshot(s: *ScriptInstance, data: *u8, capacity: usize, error: *CrustScri
         sj_error(error, 0usize, "invalid snapshot buffer or busy instance");
         return 0usize;
     }
-    var size: usize = sj_save(s, data, capacity);
-    if size == 0usize {
-        if s -> state == CRUST_SCRIPT_TRAPPED {
-            sj_error(error, 0usize, "cannot save a trapped instance");
-        } else {
-            sj_error(error, 0usize, "snapshot buffer too small");
-        }
-    }
+    var size: usize = sj_save(s, data, capacity, error);
     sj_unlock(s);
     return size;
 }

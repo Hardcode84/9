@@ -1,6 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
+fn script_allocate_data(s: *ScriptInstance, length: usize) -> *u8 {
+    return sj_calloc(length, 1usize);
+}
+
+fn script_release_data(s: *ScriptInstance) -> bool {
+    sj_free(s -> view.data);
+    return true;
+}
+
 // Include every page when the host cannot identify unchanged pages.
-fn script_scan_pages(scan: *ScriptPageScan, end: usize) -> bool {
-    return sj_save_range(scan, 0usize, end);
+fn script_scan_pages(scan: *ScriptPageScan, end: usize) -> u32 {
+    if !sj_save_range(scan, 0usize, end) {
+        return SJ_PAGES_SHORT;
+    }
+    return SJ_PAGES_OK;
 }

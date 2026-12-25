@@ -3,7 +3,7 @@
 
 import os
 
-from script_templates import forms
+from script_templates import continuation, forms
 
 NAMED_IMPORT = "native_import_windows" if os.name == "nt" else "native_import_linux"
 
@@ -202,6 +202,9 @@ def check_capture(work, capture, data, span_file):
     ]
     vocabulary = sorted(native + list(scalar_forms(data)), key=lambda form: -len(form[1]))
     records = [list(map(int, line.split())) for line in capture.read_text().splitlines()]
+    records.pop(0)  # Lean checks the continuation table.
+    for record in records[1:]:
+        del record[6 : 7 + 2 * record[2]]
     require(len(records) >= 2 and records[-1][1] == 0, "missing initializer")
     count, *header = records.pop(0)
     require(len(header) == 2 * count, "malformed import table")
@@ -234,3 +237,88 @@ def check_capture(work, capture, data, span_file):
     missing = {name for name, _, _ in native} - covered
     require(not missing, f"uncovered native templates: {sorted(missing)}")
     print(f"Checked {len(entries)} functions, one initializer and {len(native)} native templates")
+
+
+def write_patterns(work):
+    """Supply the target ABI assembly vocabulary independently of the capture."""
+    patterns = []
+    for name, code, fields in forms(work):
+        if name.startswith("native_import_") and name != NAMED_IMPORT:
+            continue
+        resume = (
+            continuation(name, code)
+            if name in ("native_poll", "native_direct", "native_invoke")
+            else 0
+        )
+        template = bytearray(code)
+        patches = []
+        for offset, field in fields.items():
+            if field.startswith(("inst_", "func_", "bind_", "view_")):
+                template[offset : offset + 4] = LAYOUT[field].to_bytes(4, "little")
+            else:
+                patches.append(f'({offset}, "{field}")')
+        patterns.append(f'  ("{name}", {resume}, {list(template)}, [{", ".join(patches)}])')
+    (work / "Patterns.lean").write_text(
+        "-- SPDX-License-Identifier: Apache-2.0\n"
+        "def Script.nativeForms : List (String × Nat × List Nat × List (Nat × String)) := [\n"
+        + ",\n".join(patterns)
+        + "]\n"
+    )
+
+
+def corrupt_captures(work, capture, data):
+    """Exercise the Lean validator directly on modified final code and metadata."""
+    rows = [list(map(int, line.split())) for line in capture.read_text().splitlines()]
+    native = list(forms(work))
+    vocabulary = sorted(native + list(scalar_forms(data)), key=lambda form: -len(form[1]))
+    fields = {name: {key: pos for pos, key in patches.items()} for name, _, patches in native}
+    positions = {}
+    for i, row in enumerate(rows[2:], 2):
+        start = 7 + row[2] * 2
+        code = bytes(row[start:])
+        pc = 0
+        while pc < len(code):
+            name, _, end = decode(code, pc, vocabulary)
+            if name == "scalar":
+                if code[pc:end].startswith(b"\x48\x21\xc8"):
+                    positions.setdefault("mask", (i, start + pc))
+                if code[pc:end].startswith(b"\x48\x89\x87"):
+                    positions.setdefault("slot", (i, start + pc + 3))
+            else:
+                positions.setdefault(name, (i, start + pc))
+            pc = end
+
+    def patch(name, field, value):
+        row, start = positions[name]
+        offset = start + (fields[name][field] if field else 0)
+        return row, offset, list(value.to_bytes(4, "little"))
+
+    cases = {
+        "entry": (2, 6, [9]),
+        "host-parameter": (2, 7, [rows[2][3]]),
+        "continuation": (0, 3, [rows[0][3] + 1]),
+        "owner": (0, 4, [0]),
+        "poll-slot": (0, 6, [0]),
+        "mask": (*positions["mask"], [0x90] * 3),
+        "slot": patch("slot", None, 0xFFFFFFF8),
+        "register": patch("native_poll", "inst_callback", 0),
+        "branch-middle": patch("native_false", "destination", 1),
+        "unpolled-backedge": patch("native_false", "destination", 0xFFFFFFF7),
+        "direct": patch("native_direct", "destination", 0),
+        "indirect": patch("native_invoke", "count", 0),
+        "signature": patch("native_invoke", "signature", 0x7FFFFFFF),
+        "binding": patch(NAMED_IMPORT, "binding", rows[1][0]),
+        "argument": patch(NAMED_IMPORT, "slot", rows[2][0] * 8),
+        "copy": patch("native_copy", "source", 0xFFFFFFFF),
+        "limit": patch("native_write_large", "limit", 0),
+        "frame": patch("native_enter", "frame", 0xFFFFFFFF),
+        "parameter": patch("native_param8", "field", 0xFFFFFFFF),
+    }
+    for name, (row, offset, replacement) in cases.items():
+        old = rows[row][offset : offset + len(replacement)]
+        require(len(old) == len(replacement) and old != replacement, f"invalid mutation {name}")
+        rows[row][offset : offset + len(replacement)] = replacement
+        path = work / f"reject-{name}.txt"
+        path.write_text("".join(" ".join(map(str, r)) + "\n" for r in rows))
+        rows[row][offset : offset + len(replacement)] = old
+        yield f"reject:{path}"

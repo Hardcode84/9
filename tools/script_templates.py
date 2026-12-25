@@ -64,6 +64,16 @@ def forms(work):
         }
 
 
+def continuation(name, code):
+    # Derive the continuation from the RIP-relative LEA in each template.
+    lea = bytes.fromhex("4c8d15" if name == "native_poll" else "4c8d0d")
+    after = code.index(lea) + 7
+    target = after + int.from_bytes(code[after - 4 : after], "little", signed=True)
+    if code[target : target + 4] != bytes.fromhex("f30f1efa"):
+        raise ValueError(f"{name} continuation must start with endbr64")
+    return target
+
+
 def generate(work):
     lines = [
         "// SPDX-License-Identifier: Apache-2.0",
@@ -72,12 +82,7 @@ def generate(work):
     ]
     for name, code, fields in forms(work):
         if name in ("native_poll", "native_direct", "native_invoke"):
-            # Derive the continuation from the RIP-relative LEA in each template.
-            lea = bytes.fromhex("4c8d15" if name == "native_poll" else "4c8d0d")
-            after = code.index(lea) + 7
-            target = after + int.from_bytes(code[after - 4 : after], "little", signed=True)
-            if code[target : target + 4] != bytes.fromhex("f30f1efa"):
-                raise ValueError(f"{name} continuation must start with endbr64")
+            target = continuation(name, code)
             lines.extend(["", f"const SJ_{name.upper()}_PC: usize = {target}usize;"])
         args = ["p: *ScriptBuilder"]
         for field in dict.fromkeys(fields.values()):

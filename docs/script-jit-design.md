@@ -721,15 +721,39 @@ files byte for byte. It checks that only generated templates call
 `script_append` and examines the proof dependencies for extra axioms.
 It compares the scalar forms with an independent
 [assembly source](../tests/script/templates.s).
-The [capture check](../tools/script_capture.py) reads complete
-[functions and an initializer](../tests/script/trace_guest.crs) from the
-[compiled library](../tests/script/trace.crs). It checks the fixed bytes,
-field offsets, jump destinations, call entries, poll sites and transfer
-bounds. For named imports, it checks the binding index, argument count,
-result and argument space, and the source location of the next poll.
-It excludes the initializer from the call table.
-It sends the scalar spans to the Lean checker.
-Require each native template for the target ABI to occur in the capture.
+The optional [capture check](../tools/script_capture.py) reads the final
+code, function table, parameter layouts and continuation points from
+the [compiled library](../tests/script/trace.crs). The standard
+[fixture](../tests/script/trace_guest.crs) must exercise all native
+templates for the target ABI. The check compares the scalar spans with
+the Lean model. It also supplies damaged captures to the validator.
+The validator must reject each damaged capture.
+
+The [Lean decoder](../proofs/script/Decode.lean) reads all function
+bytes and the optional initializer. The reference assembly fixes the
+registers and protected field offsets. The
+[validator](../proofs/script/Validator.lean) checks the patched fields,
+branch targets, entry points, poll sites and transfer bounds. It checks
+call rows against function signatures and import bindings. It compares
+the saved continuation table with the call sites and polls in the code.
+The initializer cannot be a call target.
+
+[Validated](../proofs/script/Validated.lean) proves that the modeled
+guest data operations in an accepted capture preserve each byte outside
+the padded arena and all live temporary rows. The proof permits these
+operations in any order. It assumes the specified effects of native
+templates on registers, frame links and other runtime storage.
+
+To check another script, build the test library and capture tool first.
+Repeat `--guest` for more scripts. Use `--interface FILE` to supply a
+shared interface. These extra captures use a 65536-byte arena. The tool
+compiles the scripts without executing them. Normal JIT builds require
+no validator or Lean installation.
+
+```sh
+make build/script-test-trace
+python3 tools/check_script_proof.py --lean lean --guest tests/script/integrate.crs
+```
 
 The proof uses a restricted x86 model. It assumes correct effects for
 register instructions, normal user mode, stable mappings, disjoint

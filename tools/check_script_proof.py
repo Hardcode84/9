@@ -9,14 +9,14 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from script_capture import check_capture
+from script_capture import check_capture, corrupt_captures, write_patterns
 from script_templates import assemble, generate
 
 PROOFS = Path("proofs/script")
 STAGE = Path("stages/script")
 
 
-def check(lean, build, work, regenerate):
+def check(lean, build, work, regenerate, guests, interface):
     def run(*args, **kwargs):
         return subprocess.run(
             [lean, "-DwarningAsError=true", *args],
@@ -25,6 +25,8 @@ def check(lean, build, work, regenerate):
             **kwargs,
         )
 
+    write_patterns(work)
+    run(f"--root={work}", "-o", work / "Patterns.olean", work / "Patterns.lean")
     for module in (
         "Memory",
         "Blocks",
@@ -34,6 +36,9 @@ def check(lean, build, work, regenerate):
         "Transfers",
         "Native",
         "Snapshot",
+        "Decode",
+        "Validator",
+        "Validated",
     ):
         run(
             f"--root={PROOFS}",
@@ -70,7 +75,28 @@ def check(lean, build, work, regenerate):
     _, data, _ = assemble(work, Path("tests/script/templates.s"))
     spans = work / "spans.txt"
     check_capture(work, capture, data, spans)
-    run("--run", PROOFS / "Check.lean", spans, data)
+    captures = [capture]
+    api = []
+    if interface:
+        text = interface.read_bytes()
+        if b"\0" in text:
+            raise ValueError("interface contains NUL")
+        path = work / "interface"
+        path.write_bytes(text + b"\0")
+        api = [path]
+    for i, guest in enumerate(guests):
+        path = work / f"guest-{i}.txt"
+        with path.open("wb") as target:
+            subprocess.run([build / "script-test-trace", guest, *api], stdout=target, check=True)
+        captures.append(path)
+    run(
+        "--run",
+        PROOFS / "Check.lean",
+        spans,
+        data,
+        *captures,
+        *corrupt_captures(work, capture, data),
+    )
     print("Script proofs and generated Crust emitter match")
 
 
@@ -81,10 +107,18 @@ def main():
     parser.add_argument(
         "--regenerate", action="store_true", help="write the generated emitter and exit"
     )
+    parser.add_argument(
+        "--guest", action="append", type=Path, default=[], help="Also validate this script"
+    )
+    parser.add_argument("--interface", type=Path, help="Interface for additional scripts")
     args = parser.parse_args()
+    if args.interface and not args.guest:
+        parser.error("--interface requires --guest")
+    if args.regenerate and args.guest:
+        parser.error("regeneration does not run the validator")
     args.build.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.build) as work:
-        check(args.lean, args.build, Path(work), args.regenerate)
+        check(args.lean, args.build, Path(work), args.regenerate, args.guest, args.interface)
 
 
 if __name__ == "__main__":

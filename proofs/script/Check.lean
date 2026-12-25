@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 import Lean
-import Isolation
+import Validated
 import Native
 import Snapshot
 import Transfers
@@ -32,6 +32,7 @@ run_cmd do
 #check Script.Memory.access_span
 #check Script.Transfers.arenaSpan
 #check Script.Emission.emitted_safe
+#check Script.Validator.isolation
 #check Script.Isolation.progress
 #check Script.Isolation.preserved
 #check Script.Control.multiplexing
@@ -57,7 +58,25 @@ def checkAssembly (file : String) : IO Unit := do
   unless offset == actual.size do throw (IO.userError "unexpected assembly suffix")
   IO.println s!"Checked {forms.length} encodings against GNU as"
 
+def checkModule (path : String) (reject : Bool) : IO Unit := do
+  let lines ← IO.FS.lines path
+  let some rows := lines.toList.mapM fun l => (l.trim.splitOn " ").mapM String.toNat?
+    | throw (IO.userError s!"malformed capture {path}")
+  match Script.Validator.validateCapture rows with
+  | .error msg =>
+    unless reject do throw (IO.userError s!"{path}: {msg}")
+  | .ok (m, es) =>
+    if reject then throw (IO.userError s!"accepted invalid capture {path}")
+    IO.println s!"Validated {m.functions.size} bodies, {es.size} operations and {m.points.length/5} continuations"
+
 def main (args : List String) : IO Unit := do
-  let [path, asmFile] := args | throw (IO.userError "expected a block capture and an assembly file")
+  let path :: asmFile :: captures := args | throw (IO.userError "missing captures")
   checkAssembly asmFile
   Script.Blocks.checkFile path
+  if captures.isEmpty then throw (IO.userError "missing module")
+  let mut rejected := 0
+  for capture in captures do
+    let reject := capture.startsWith "reject:"
+    checkModule (if reject then capture.drop 7 else capture) reject
+    if reject then rejected := rejected + 1
+  IO.println s!"Rejected {rejected} corrupted captures"

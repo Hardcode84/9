@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn empty_step(state: mut usize, ctx: read Context) -> Step {
+    return done();
+}
+fn launch_burst(scope: read Scope, count: usize) -> unit {
+    var ctx: Context = scope_context(read scope);
+    var i: usize = 0usize;
+    while i < count {
+        let value(task) = spawn!(usize)(read ctx, i, empty_step, deps_new()) else error(e) {
+            trap;
+        }
+        drop task;
+        i = i + 1usize;
+    }
+}
+fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
+    if argc < 1i32 || argc > 32i32 {
+        return 1i32;
+    }
+    var counts: [usize; _] = {
+        0usize,
+        1usize,
+        8usize,
+        128usize
+    };
+    var count: usize = counts[(argc - 1i32) as usize % countof(counts)];
+    var width: u32 = 1u32 + (argc - 1i32) as u32 / countof(counts) as u32;
+    let value(pool) = pool_open(read host, width) else error(code) {
+        trap;
+    }
+    var remaining: usize = 131072usize;
+    if count > 0usize {
+        remaining = remaining / count;
+    }
+    while remaining > 0usize {
+        let value(scope) = scope_open(read pool) else error(code) {
+            trap;
+        }
+        launch_burst(read scope, count);
+        var finish: Event = scope_finish(mut scope);
+        if event_join(read host, read finish) != TASK_OK {
+            trap;
+        }
+        remaining = remaining - 1usize;
+    }
+    pool_shutdown(read host, mut pool);
+    return 0i32;
+}

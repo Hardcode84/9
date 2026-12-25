@@ -31,6 +31,74 @@ Divide elapsed time by one million to obtain time per step. The interval
 includes process startup, pool startup, ten scopes, and shutdown. It
 excludes compilation. Use the same CPU set and toolchain for comparisons.
 
+## Scheduler profile on Linux x64
+
+Select eight physical cores that share one L3 cache. The CPU numbers below
+are examples. Use an even trial count for paired comparisons.
+
+```sh
+make all
+taskset -c 16-23 python3 benchmarks/tasks/profile.py --trials 10 --perf --inline
+```
+
+[The profile driver](profile.py) records the CPU set, build commands,
+input and executable hashes, and each process sample in `samples.json`.
+It rotates the cases and reverses the order of the variants on each trial.
+It reports median elapsed time and total CPU time per unit. It also reports
+the median number of voluntary context switches per process. Each sample
+includes process startup and shutdown. The CPU set limits all threads.
+The operating system assigns a CPU to each thread.
+
+| Case | Unit | Work per process |
+| --- | --- | --- |
+| yield, wait8 | One callback return | 1,000,000 returns, plus ten final calls |
+| join | One task with a result and a join | 10,000 tasks |
+| steal | One compute child | 32 parents with 512 children each |
+| fanin | One task with eight pending inputs | Five batches of 8,192 tasks |
+| burst0 | One empty scope | 131,072 scopes |
+| burst1, burst8, burst128 | One scope with the specified task count | 131,072 tasks |
+
+The [burst client](burst.crs) submits tasks from the host, drops each
+result handle, closes the scope, and joins its finish event. Each callback
+returns success immediately. The number of extra arguments is
+`4 * (width - 1) + mode`. Modes 0 through 3 select 0, 1, 8 and 128 tasks.
+Divide the scope time by the number of tasks to include the share of the
+scope cost for each task. The steal case includes the compute loop. Use it
+to check parallel progress.
+
+With `--perf`, the driver runs each case again under `perf stat`. The CSV
+files contain user cycles, instructions, branches, branch misses and
+context switches. Divide the counts by `units` in the report. Keep these
+runs separate from the timing samples.
+
+With `--inline`, the driver compiles the emitted C twice with GCC at
+`-O2`. The second build uses GCC atomic operations in place of the six
+external word operations. Both builds use the same symbol map and syscall
+adapter. Each operation receives the original memory order. Check the
+generated instructions before you interpret the results. A faster load
+can shorten the time that a worker polls before sleep.
+
+### Compare oneTBB
+
+Supply an installation with `include/oneapi/tbb` and `lib/libtbb.so`.
+The [C++ client](group.cpp) uses one arena and a new task group for each
+burst. It submits empty functions and waits for the group. Both clients
+use the same concurrency limit and task count. The Crust tasks also
+support individual results, events and suspension. The comparison measures
+the cost of each public interface for this use case.
+
+```sh
+git clone https://github.com/uxlfoundation/oneTBB.git build/onetbb
+git -C build/onetbb checkout ad6a3a59dc385370a9a648b5e78fbb47c759e26c
+cmake -S build/onetbb -B build/onetbb-build -DCMAKE_BUILD_TYPE=Release \
+  -DTBB_TEST=OFF -DTBBMALLOC_BUILD=OFF -DCMAKE_INSTALL_LIBDIR=lib \
+  -DCMAKE_INSTALL_PREFIX="$PWD/build/onetbb-install"
+cmake --build build/onetbb-build --parallel 8
+cmake --install build/onetbb-build
+taskset -c 16-23 python3 benchmarks/tasks/profile.py --trials 10 \
+  --inline --perf --tbb build/onetbb-install
+```
+
 ## Host joins on Linux
 
 The [join test](join.crs) submits 10,000 single-step tasks in one scope.
@@ -53,7 +121,7 @@ startup and shutdown.
 ## Flight replay on Linux
 
 The [flight driver](flight.py) uses the separate Apsides game benchmark
-at revision `57d5514`. Use Python 3.10 or later. In the game checkout,
+at revision `d8bf10f`. Use Python 3.10 or later. In the game checkout,
 build `build/scheduling-bench` with each scheduler. Keep the same compiler,
 controller, game sources and build options. Force a rebuild after you
 change the task sources. Save both executables in the game build directory.
@@ -69,7 +137,7 @@ taskset -c 8-15 python3 "$DRIVER" build/before build/after
 The driver assigns the host to the first CPU and each worker to a
 different CPU during startup. It runs both builds in order and then
 in reverse order. Each replay discards one flight and measures five
-flights of 7,500 ticks. Compare the medians for one script, seven
+flights of 18,000 ticks. Compare the medians for one script, seven
 additional counters and seven additional compute tasks. Check the
 orbit tests and the update times at maximum warp. The CPU times and
 context switches include all cases, startup and shutdown.
@@ -79,6 +147,38 @@ can change the wake latency. For counts, run only the eight-script
 counter case. Count worker notifications, returns to idle without a
 task, kernel wake calls for workers and the parking lock, and inbox lock
 acquisitions. Divide totals by six to include the warm-up flight.
+
+### Separate host waits from worker polling
+
+Use separate builds for these two experiments. Keep the queue scan,
+waiter registration, final status check and final queue check in place.
+
+1. In [ts_wait_host](../../lib/tasks/event.crs), after `ts_flush_worker`,
+   call `ts_status(e)` up to 128, 1,024 or 4,096 times. Return
+   `null(*TsNode)` if the status changes from `TASK_PENDING`. Compare each
+   build with the original. Check the [external wake test](../../tests/tasks/suite.crs)
+   as well. A host that polls only the status can delay new work in an inbox.
+2. In [ts_park](../../lib/tasks/queues.crs), compare worker poll limits
+   of 0, 1,024 and 12,288. Keep the same host wait policy. Check the
+   compute case after each change. An increase in sleep frequency can
+   delay the next batch.
+
+For a cross-pool control, copy [the task suite](../../tests/tasks/suite.crs)
+to `build/`. Make `task_main` call only `external_wake(read host)` and
+return zero. Increase the loop count in `external_wake` to 4,000. Keep
+both join paths. For a second case, put the [compute loop](steal.crs)
+before `complete` in `deliver`. Start the seed at one, run 32,768 iterations
+and trap if the result is zero. Compile both clients with the example
+root. Select two cores and alternate the builds over eight trials.
+Compare elapsed time, total CPU time and voluntary switches per operation.
+
+For a separate CPU profile, run the replay under
+`perf record -e cycles:u -F 399 --call-graph dwarf,256`. Use the caller
+of `__atomic_load_8` to distinguish the private wait word from other
+atomic loads. If stack decoding fails on x64, check the return address at
+the top of the sampled stack against the call in the worker loop. Check
+the disassembly of the load function first. The return address is at the
+top only if the function has kept the entry stack pointer.
 
 ## Lock contention on Linux
 

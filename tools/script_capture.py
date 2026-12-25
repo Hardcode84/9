@@ -262,7 +262,8 @@ def write_patterns(work):
         "-- SPDX-License-Identifier: Apache-2.0\n"
         "def Script.nativeForms : List (String × Nat × List Nat × List (Nat × String)) := [\n"
         + ",\n".join(patterns)
-        + "]\n"
+        + "]\n",
+        encoding="utf-8",
     )
 
 

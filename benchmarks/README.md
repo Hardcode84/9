@@ -24,6 +24,7 @@ removed during cleanup also has an unchanged local copy under
 | Complete C and assembly builds | [Build-time comparison](build-time/README.md) |
 | Root execution and native handoff | [Source-order measurements](source-order/README.md) |
 | Independent module jobs and dependency chains | [Parallel measurements](parallel/README.md) |
+| Script JIT compilation and execution | [Integration comparison](script/README.md) |
 | Owned tasks, stealing, and completed waits | [Task measurements](tasks/README.md) |
 | Backend preparation and artifact reuse | [Cache measurements](backend-cache/README.md) |
 | Ownership and cleanup | [Resource measurements](resources/README.md) |

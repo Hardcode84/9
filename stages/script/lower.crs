@@ -11,30 +11,19 @@ fn sj_global(p: *ScriptBuilder, symbol: *CrustSymbol) -> bool {
     return crust_map_get(&p -> ctx -> globals, symbol -> name as usize) == symbol as *u8;
 }
 
-fn sj_object(p: *ScriptBuilder, dst: usize, symbol: *CrustSymbol) -> unit {
-    if sj_global(p, symbol) {
-        sj_constant(p, dst, script_offset(p, symbol) as u64);
-    } else {
-        sj_address(p, dst, symbol);
+fn sj_object(p: *ScriptBuilder, symbol: *CrustSymbol, offset: u64, global: bool) -> unit {
+    sj_immediate(p, (script_offset(p, symbol) as u64) + offset);
+    if !global {
+        sj_add_frame(p);
     }
 }
 
-fn sj_place(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
-    if !e -> place {
-        script_reject(p, e -> loc.offset, "expected an addressable object");
-    }
-    if e -> kind == CRUST_E_NAME {
-        sj_object(p, dst, e -> symbol);
-    } else if e -> kind == CRUST_E_GROUP {
-        sj_place(p, dst, e -> left);
-    } else if e -> kind == CRUST_E_UNARY {
+fn sj_dynamic_place(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
+    if e -> kind == CRUST_E_UNARY {
         sj_value(p, dst, e -> left);
-    } else if e -> kind == CRUST_E_FIELD {
-        sj_place(p, dst, e -> left);
-        sj_add_offset(p, dst, e -> field -> offset);
     } else if e -> kind == CRUST_E_INDEX {
         if e -> left -> type -> kind == CRUST_T_ARRAY {
-            sj_place(p, dst, e -> left);
+            sj_place(p, dst, e -> left, false);
         } else {
             sj_value(p, dst, e -> left);
         }
@@ -42,6 +31,40 @@ fn sj_place(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
         sj_index(p, dst, e -> type -> size);
     } else {
         script_reject(p, e -> loc.offset, "unsupported place");
+    }
+}
+
+fn sj_place(p: *ScriptBuilder, dst: usize, e: *CrustExpr, load: bool) -> unit {
+    if !e -> place {
+        script_reject(p, e -> loc.offset, "expected an addressable object");
+        return;
+    }
+    var base: *CrustExpr = e;
+    var offset: u64 = 0u64;
+    while base -> kind == CRUST_E_FIELD || base -> kind == CRUST_E_GROUP {
+        if base -> kind == CRUST_E_FIELD {
+            offset = offset + base -> field -> offset;
+        }
+        base = base -> left;
+    }
+    if base -> kind == CRUST_E_NAME {
+        sj_object(p, base -> symbol, offset, sj_global(p, base -> symbol));
+    } else {
+        sj_dynamic_place(p, dst, base);
+        if offset != 0u64 {
+            sj_immediate(p, offset);
+            sj_add_slot(p, dst);
+        } else if load {
+            sj_get(p, dst);
+        } else {
+            return;
+        }
+    }
+    // A load consumes the address immediately. A later store must survive its RHS.
+    if load {
+        sj_load(p, dst, e -> type, e -> loc.offset);
+    } else {
+        sj_put(p, dst);
     }
 }
 
@@ -141,8 +164,7 @@ fn sj_literal(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
 
 fn sj_value(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
     if e -> place {
-        sj_place(p, dst, e);
-        sj_access(p, dst, e -> type, e -> loc.offset, false);
+        sj_place(p, dst, e, true);
     } else if e -> kind == CRUST_E_GROUP {
         sj_value(p, dst, e -> left);
     } else if e -> kind == CRUST_E_ARRAY || e -> kind == CRUST_E_RECORD {
@@ -158,7 +180,7 @@ fn sj_value(p: *ScriptBuilder, dst: usize, e: *CrustExpr) -> unit {
         sj_cast(p, dst, e);
     } else if e -> kind == CRUST_E_UNARY {
         if e -> op == CRUST_OP_ADDRESS {
-            sj_place(p, dst, e -> left);
+            sj_place(p, dst, e -> left, false);
         } else {
             sj_value(p, dst, e -> left);
             sj_unary(p, dst, e);
@@ -181,18 +203,20 @@ fn sj_statement(
             child = child -> next;
         }
     } else if s -> kind == CRUST_S_VAR {
-        if !sj_global(p, s -> symbol) {
+        var global: bool = sj_global(p, s -> symbol);
+        if !global {
             script_local(p, s -> symbol);
         }
         if !s -> uninitialized {
-            sj_object(p, 0usize, s -> symbol);
+            sj_object(p, s -> symbol, 0u64, global);
+            sj_put(p, 0usize);
             sj_value(p, 1usize, s -> value);
-            sj_access(p, 0usize, s -> symbol -> type, s -> loc.offset, true);
+            sj_store(p, 0usize, s -> symbol -> type, s -> loc.offset);
         }
     } else if s -> kind == CRUST_S_ASSIGN {
-        sj_place(p, 0usize, s -> expr);
+        sj_place(p, 0usize, s -> expr, false);
         sj_value(p, 1usize, s -> value);
-        sj_access(p, 0usize, s -> expr -> type, s -> loc.offset, true);
+        sj_store(p, 0usize, s -> expr -> type, s -> loc.offset);
     } else if s -> kind == CRUST_S_EXPR {
         sj_value(p, 0usize, s -> expr);
     } else if s -> kind == CRUST_S_IF || s -> kind == CRUST_S_WHILE {
@@ -277,12 +301,16 @@ fn sj_body(p: *ScriptBuilder, s: *CrustStmt) -> usize {
     sj_landing(p);
     var entry: usize = p -> used;
     sj_poll(p, f -> offset);
+    var returned: bool = false;
     while s != null(*CrustStmt) && p -> ctx -> error_count == 0usize {
         sj_statement(p, s, null(*ScriptLabel), null(*ScriptLabel));
+        returned = s -> kind == CRUST_S_RETURN;
         s = s -> next;
     }
-    sj_constant(p, 0usize, 0u64);
-    native_return(p);
+    if !returned {
+        sj_constant(p, 0usize, 0u64);
+        native_return(p);
+    }
     f -> bytes = (f -> bytes + 7usize) & ~7usize;
     return entry;
 }
@@ -291,7 +319,7 @@ fn script_lower(p: *ScriptBuilder, d: *CrustDecl) -> unit {
     var f: *ScriptFunction = p -> function;
     var entry: ScriptLabel = make ScriptLabel {
         pending: null(*ScriptFixup),
-        code: sj_body(p, d -> body)
+        code: sj_body(p, d -> body -> body)
     };
     sj_mark(p, script_label(p, d -> symbol as usize));
     f -> invoke = p -> used;

@@ -75,7 +75,12 @@ def check(lean, build, work, regenerate, guests, interface):
     _, data, _ = assemble(work, Path("tests/script/templates.s"))
     spans = work / "spans.txt"
     check_capture(work, capture, data, spans)
-    captures = [capture]
+    places = work / "places.txt"
+    with places.open("wb") as target:
+        subprocess.run(
+            [build / "script-test-trace", "tests/script/places.crs"], stdout=target, check=True
+        )
+    captures = [capture, places]
     api = []
     if interface:
         text = interface.read_bytes()

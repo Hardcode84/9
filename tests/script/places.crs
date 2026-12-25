@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record Inner {
+    tag: u8;
+    value: u64;
+}
+record Outer {
+    index: u64;
+    inner: Inner;
+}
+const sample: Outer = make Outer {
+    index: 3u64,
+    inner: make Inner {
+        tag: 4u8,
+        value: 5u64
+    }
+};
+
+fn select(items: *Outer, cursor: *usize) -> *Outer {
+    var i: usize = *cursor;
+    *cursor = i + 1usize;
+    return &items[i];
+}
+fn read_value(p: *Outer) -> u64 {
+    return p -> inner.value;
+}
+fn replace(p: *Outer, change: bool) -> unit {
+    if !change {
+        return;
+    }
+    p -> inner = sample.inner;
+}
+fn main(argc: i32, argv: **u8) -> i32 {
+    var data: [Outer; _] = {
+        sample,
+        sample
+    };
+    data[1usize].inner.value = 11u64;
+    var cursor: usize = 0usize;
+    select(&data[0usize], &cursor) -> inner.value = read_value(
+        select(&data[0usize], &cursor)
+    );
+    if cursor != 2usize || data[0usize].inner.value != 11u64 {
+        return 1i32;
+    }
+    var local: Outer = data[0usize];
+    var address: *u64 = &(local.inner).value;
+    *address = sample.inner.value + local.index;
+    if (local.inner).value != 8u64 || local.inner.tag != 4u8 {
+        return 2i32;
+    }
+    replace(&local, false);
+    if local.inner.value != 8u64 {
+        return 3i32;
+    }
+    replace(&local, true);
+    if local.inner.value != 5u64 || local.index != 3u64 {
+        return 4i32;
+    }
+    return 0i32;
+}

@@ -20,6 +20,10 @@ def execute(source):
 def main():
     for test in sys.argv[2:]:
         subprocess.run([test], check=True, timeout=30)
+    status = execute(Path("tests/script/places.crs").read_text())
+    if status:
+        raise SystemExit(f"nested place evaluation returned {status}")
+    print("script: nested addresses, assignment order and final returns passed")
     total = 0
     for kind, layout in TYPES.items():
         cases = integer_cases(kind, *layout)

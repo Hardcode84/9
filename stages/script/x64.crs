@@ -5,59 +5,48 @@ fn sj_constant(p: *ScriptBuilder, dst: usize, value: u64) -> unit {
     sj_put(p, dst);
 }
 
-fn sj_address(p: *ScriptBuilder, dst: usize, symbol: *CrustSymbol) -> unit {
-    sj_immediate(p, script_offset(p, symbol) as u64);
-    sj_add_frame(p);
-    sj_put(p, dst);
-}
-
-fn sj_add_offset(p: *ScriptBuilder, dst: usize, offset: u64) -> unit {
-    sj_immediate(p, offset);
-    sj_add_slot(p, dst);
-    sj_put(p, dst);
-}
-
 fn sj_scaled_operands(p: *ScriptBuilder, dst: usize, width: u64) -> unit {
     sj_immediate(p, width);
     sj_rhs(p, dst);
     sj_scale(p);
     sj_get(p, dst);
 }
-fn sj_access(p: *ScriptBuilder, dst: usize, t: *CrustType, offset: usize, store: bool) -> unit {
+
+fn sj_store(p: *ScriptBuilder, dst: usize, t: *CrustType, offset: usize) -> unit {
     if !crust_type_scalar(t) {
-        var op: u32 = SJ_LOAD;
-        if store {
-            op = SJ_STORE;
-        }
-        sj_transfer(p, dst, op, t -> size, 0u64, t, offset);
+        sj_transfer(p, dst, SJ_STORE, t -> size, 0u64, t, offset);
         return;
     }
     sj_get(p, dst);
-    if store {
-        if t -> size == 1u64 {
-            sj_store1(p, dst);
-        } else if t -> size == 2u64 {
-            sj_store2(p, dst);
-        } else if t -> size == 4u64 {
-            sj_store4(p, dst);
-        } else {
-            sj_store8(p, dst);
-        }
+    if t -> size == 1u64 {
+        sj_store1(p, dst);
+    } else if t -> size == 2u64 {
+        sj_store2(p, dst);
+    } else if t -> size == 4u64 {
+        sj_store4(p, dst);
     } else {
-        if t -> size == 1u64 {
-            sj_load1(p);
-        } else if t -> size == 2u64 {
-            sj_load2(p);
-        } else if t -> size == 4u64 {
-            sj_load4(p);
-        } else {
-            sj_load8(p);
-        }
-        if t -> kind == CRUST_T_BOOL {
-            sj_bool(p);
-        }
-        sj_put(p, dst);
+        sj_store8(p, dst);
     }
+}
+
+fn sj_load(p: *ScriptBuilder, dst: usize, t: *CrustType, offset: usize) -> unit {
+    if !crust_type_scalar(t) {
+        sj_transfer(p, dst, SJ_LOAD, t -> size, 0u64, t, offset);
+        return;
+    }
+    if t -> size == 1u64 {
+        sj_load1(p);
+    } else if t -> size == 2u64 {
+        sj_load2(p);
+    } else if t -> size == 4u64 {
+        sj_load4(p);
+    } else {
+        sj_load8(p);
+    }
+    if t -> kind == CRUST_T_BOOL {
+        sj_bool(p);
+    }
+    sj_put(p, dst);
 }
 
 fn sj_truncate(p: *ScriptBuilder, size: u64) -> unit {

@@ -42,7 +42,6 @@ fn sj_transfer(
     script_displacement(p, end - 1usize);
     var width: u32 = part -> size as u32;
     if op == SJ_LOAD {
-        sj_get(p, dst);
         sj_arena_copy(p, false, slot, width);
     } else if op == SJ_STORE {
         script_displacement(p, end);

@@ -43,17 +43,16 @@ fn script_append(p: *ScriptBuilder, data: *u8, count: usize) -> unit {
         if cap < p -> used + count {
             cap = p -> used + count;
         }
-        p -> bytes = crust_try_grow_array(
-            p -> ctx,
-            p -> bytes,
-            p -> used,
-            cap,
-            1usize,
-            1usize
-        );
-        if p -> bytes == null(*u8) {
+        // Only the emitted prefix is copied or published. Appends initialize every byte.
+        var bytes: *u8 = crust_arena_alloc(&p -> ctx -> arena, cap, 1usize);
+        if bytes == null(*u8) {
+            script_reject(p, 0usize, "native code allocation failed");
             return;
         }
+        if p -> used != 0usize {
+            sj_move(bytes, p -> bytes, p -> used);
+        }
+        p -> bytes = bytes;
         p -> capacity = cap;
     }
     sj_move(&p -> bytes[p -> used], data, count);
@@ -134,8 +133,13 @@ fn sj_mark(p: *ScriptBuilder, block: *ScriptLabel) -> unit {
 fn sj_signature(p: *ScriptBuilder, t: *CrustType) -> usize {
     var i: usize = 0usize;
     while i < p -> signatures {
+        var candidate: *CrustType = p -> types[i];
+        if candidate -> param_count != t -> param_count || candidate -> base -> kind != t -> base -> kind {
+            i = i + 1usize;
+            continue;
+        }
         var equal: bool = uninit;
-        if !crust_try_type_equal(p -> ctx, p -> types[i], t, &equal) {
+        if !crust_try_type_equal(p -> ctx, candidate, t, &equal) {
             return 0usize;
         }
         if equal {

@@ -31,6 +31,7 @@ class Choices:
         self.replay = replay
         self.values = {}
         self.features = set()
+        self.nodes = {}
 
     def draw(self, key, limit):
         if self.replay is None:
@@ -100,6 +101,7 @@ class Expr:
 
 def expression(c, path, kind, depth, scope):
     names = tuple(name for name, t in scope.items() if t == kind)
+    c.nodes[path] = [kind, list(scope.values()), list(scope), depth]
     ops = ("name", "literal") if names else ("literal",)
     if depth:
         ops += (*BINARY, "/", "%", "as", "~", "neg")
@@ -118,7 +120,13 @@ def expression(c, path, kind, depth, scope):
         right = Expr(kind, "literal", (c.draw(path + ".shift", TYPES[kind][0]),))
     elif op in ("/", "%"):
         # A nonzero positive divisor also excludes signed minimum divided by -1.
-        right = Expr(kind, "literal", (1 + c.draw(path + ".div", 31),))
+        if names and c.draw(path + ".runtime", 2):
+            c.features.add("divisor:variable")
+            x = Expr(kind, "name", (c.pick(path + ".div", names),))
+            low = Expr(kind, "&", (x, Expr(kind, "literal", (31,))))
+            right = Expr(kind, "+", (low, Expr(kind, "literal", (1,))))
+        else:
+            right = Expr(kind, "literal", (1 + c.draw(path + ".div", 31),))
     else:
         right = expression(c, path + ".r", kind, depth - 1, scope)
     return Expr(kind, op, (left, right))
@@ -175,6 +183,124 @@ def local(c, name, kind, scope):
     return Local(name, init, update, condition, iterations)
 
 
+@dataclass(frozen=True)
+class Statement:
+    op: str
+    name: str
+    expr: Expr
+    body: tuple = ()
+    count: int = 0
+
+    def execute(self, env, visited):
+        value = self.expr.evaluate(env)
+        visited.add(f"{self.name}/{self.op}")
+        if self.op == "set":
+            env["acc"] = value
+        elif self.op == "loop":
+            for i in range(self.count):
+                local = {**env, self.name: i + 1}
+                signal = execute_block(self.body, local, visited)
+                env["acc"] = local["acc"]
+                if signal == "break":
+                    break
+                if signal == "return":
+                    return signal
+        else:
+            visited.add(f"{self.name}/{self.op}:{value}")
+            if value:
+                if self.op == "if":
+                    return execute_block(self.body, env, visited)
+                return self.op
+        return None
+
+    def source(self):
+        if self.op == "set":
+            return f"acc={self.expr.source()};"
+        body = "".join(stmt.source() for stmt in self.body)
+        if self.op == "loop":
+            name = self.name
+            return (
+                f"var {name}:u32=0u32;while {name}<{self.count}u32{{" f"{name}={name}+1u32;{body}}}"
+            )
+        if self.op != "if":
+            body = "return acc;" if self.op == "return" else self.op + ";"
+        return f"if {self.expr.source()}{{{body}}}"
+
+
+def execute_block(body, env, visited):
+    for stmt in body:
+        signal = stmt.execute(env, visited)
+        if signal:
+            return signal
+    return None
+
+
+def block(c, path, kind, scope, depth, in_loop):
+    # Every child has a smaller depth budget. A loop increments before any continue.
+    statements = []
+    for i in range(c.draw(path + ".length", 4)):
+        key = f"{path}_{i}"
+        options = ["set", "return"]
+        if depth:
+            options += ["loop", "if", "set"]
+        if in_loop:
+            options += ["break", "continue"]
+        op = c.pick(key, options)
+        c.features.add(f"statement:{depth}/{op}")
+        body = ()
+        count = 0
+        if op == "loop":
+            count = 1 + c.draw(key + ".limit", 3)
+            expr = Expr("u32", "literal", (count,))
+            body = block(c, key, kind, {**scope, key: "u32"}, depth - 1, True)
+        elif op == "set":
+            expr = expression(c, key + ".rhs", kind, 2, scope)
+        else:
+            expr = predicate(c, key + ".condition", kind, scope)
+            if op == "if":
+                body = block(c, key, kind, scope, depth - 1, in_loop)
+        statements.append(Statement(op, key, expr, body, count))
+    return tuple(statements)
+
+
+@dataclass(frozen=True)
+class Flow:
+    body: tuple
+    arity: int
+    depth: int
+
+    def evaluate(self, a, b, t, visited):
+        env = {"a": a, "b": b, "acc": a}
+        execute_block(self.body, env, visited)
+        value = env["acc"]
+        if self.arity:
+            value = wrapped(
+                value + self.depth + sum(b if i % 2 else a for i in range(self.arity)), *TYPES[t]
+            )
+        return value
+
+    def source(self, t):
+        parts = []
+        if self.arity:
+            names = [f"x{i}" for i in range(self.arity)]
+            params = ",".join(f"{n}:{t}" for n in names)
+            parts.append(
+                f"fn relay(n:usize,z:{t},{params})->{t}{{"
+                f"if n==0usize{{return z+{'+'.join(names)};}}"
+                f"return relay(n-1usize,z+1{t},{','.join(names)});}}"
+            )
+        parts.append(f"fn flow(a:{t},b:{t})->{t}{{var acc:{t}=a;")
+        parts.extend(stmt.source() for stmt in self.body)
+        parts.append("return acc;}")
+        return "\n".join(parts)
+
+    def call(self):
+        if not self.arity:
+            return "flow(a,b)"
+        args = ",".join("b" if i % 2 else "a" for i in range(self.arity))
+        return f"relay({self.depth}usize,flow(a,b),{args})"
+
+
 @dataclass
 class Program:
     kind: str
@@ -188,31 +314,79 @@ class Program:
     indirect: bool
     nested: bool
     zero_offset: bool
+    flow: Flow | None
 
-    def expected(self, a, b):
+    def trace(self, a, b, visited=None):
+        if visited is None:
+            visited = set()
         cells = [a, b]
+        results = []
+        outcomes = set()
         for i in range(self.steps):
             index = i % 2
             env = {"a": cells[index], "b": cells[1 - index]}
             for binding in self.locals:
                 binding.execute(env)
-            branch = self.yes if self.test.evaluate(env) else self.no
-            cells[index] = branch.evaluate(env)
-        return cells
+            taken = self.test.evaluate(env)
+            outcomes.add(taken)
+            visited.add(f"mix:{taken}")
+            cells[index] = (self.yes if taken else self.no).evaluate(env)
+            if self.flow:
+                extra = self.flow.evaluate(env["a"], env["b"], self.kind, visited)
+                cells[index] = wrapped(cells[index] ^ extra, *TYPES[self.kind])
+            results.append([cells[index], taken])
+        return results, outcomes
 
-    def mix(self, alternate):
+    def observe(self, choices):
+        traces = [self.trace(*pair) for pair in self.inputs]
+        outcomes = set.union(*(o for _, o in traces))
+        if len(outcomes) == 1:
+            bounds = (0, 1, wrapped(-1, *TYPES[self.kind]))
+            for a in bounds:
+                for b in bounds:
+                    result, covered = self.trace(a, b)
+                    if covered - outcomes:
+                        self.inputs.append((a, b))
+                        choices.features.add("input:boundary")
+                        return [v for v, _ in traces] + [result]
+            # Preserve the original predicate, including its evaluation order.
+            # Gate a constant outcome on a value distinct from the first input.
+            taken = next(iter(outcomes))
+            key = int(self.inputs[0][0] == 0)
+            guard = Expr(
+                "bool",
+                "!=" if taken else "==",
+                (Expr(self.kind, "name", ("a",)), Expr(self.kind, "literal", (key,))),
+            )
+            self.test = Expr("bool", "&&" if taken else "||", (self.test, guard))
+            self.inputs.append((key, 0))
+            choices.features.add("input:guard")
+            traces = [self.trace(*pair) for pair in self.inputs]
+        return [v for v, _ in traces]
+
+    def mix(self, alternate, observe=False):
         t = self.kind
-        lines = [f"fn mix(a:{t},b:{t})->{t}{{"]
+        lines = [self.flow.source(t)] if self.flow else []
+        param = ",seen:*bool" if observe else ""
+        lines.append(f"fn mix(a:{t},b:{t}{param})->{t}{{")
         lines.extend(binding.source() for binding in self.locals)
-        test, yes, no = self.test.source(), self.yes, self.no
+        test, yes, no = self.test.source(), self.yes.source(), self.no.source()
+        if self.flow:
+            lines.append(f"var extra:{t}={self.flow.call()};")
+            yes, no = f"({yes} ^ extra)", f"({no} ^ extra)"
         if alternate:
             test, yes, no = f"!({test})", no, yes
-        lines.extend([f"if {test} {{return {yes.source()};}}", f"return {no.source()};", "}"])
+        on_true, on_false = ("", "")
+        if observe:
+            on_true, on_false = ("*seen=true;", "*seen=false;")
+            if alternate:
+                on_true, on_false = on_false, on_true
+        lines.extend([f"if {test} {{{on_true}return {yes};}}", f"{on_false}return {no};", "}"])
         return "\n".join(lines)
 
     def source(self, expected, alternate=False):
         t = self.kind
-        parts = [HEADER, self.mix(alternate)]
+        parts = [HEADER, self.mix(alternate, True)]
         call = "op" if self.indirect else "mix"
         fields = f"v:{t};tag:u8;" if self.zero_offset else f"tag:u8;v:{t};"
         parts.append(f"record Cell {{{fields}}}")
@@ -231,15 +405,16 @@ class Program:
                 f"fn select(p:*{item},cursor:*usize)->*{item}{{"
                 "var old:usize=*cursor; *cursor=old+1usize; return &p[old%2usize];}"
             )
+        checks = ",".join(f"e{i}:{t},t{i}:bool" for i in range(self.steps))
         parts.extend(
             [
-                f"fn trial(a:{t},b:{t},op:fn({t},{t})->{t},x:{t},y:{t})->bool{{",
+                f"fn trial(a:{t},b:{t},op:fn({t},{t},*bool)->{t},{checks})->bool{{",
                 f"var arr:[{item};{'2' if alternate else '_'}]="
                 + (f"make [{item};2]" if alternate else "")
                 + "{"
                 + ",".join(values)
                 + "};",
-                "var i:usize=0usize;",
+                "var i:usize=0usize;var round:usize=0usize;var seen:bool=false;",
                 f"while i < {self.steps}usize {{",
                 "var j:usize=i%" + ("2usize;" if alternate else "countof(arr);"),
             ]
@@ -256,24 +431,26 @@ class Program:
         elif self.place == "copy":
             parts.append(f"var copy:{item}=arr[j];")
             dest = f"copy.{field}"
-        parts.append(f"{dest}={call}(arr[j].{field},{other});")
+        parts.append(f"{dest}={call}(arr[j].{field},{other},&seen);")
         if self.place == "copy":
             parts.append("arr[j]=copy;")
         if self.place != "select":
             parts.append("i=i+1usize;")
         tag = "cell.tag" if self.nested else "tag"
-        parts.extend(
-            [
-                "}",
-                f"return arr[0usize].{field}==x && arr[1usize].{field}==y && "
-                f"arr[0usize].{tag}==0u8 && arr[1usize].{tag}==1u8 && "
-                f"i=={self.steps}usize;",
-                "}",
-                "fn probe()->i32{",
-            ]
+        parts.append("round=round+1usize;")
+        parts.append(
+            f"if i!=round || arr[0usize].{tag}!=0u8 || arr[1usize].{tag}!=1u8 {{return false;}}"
         )
-        for n, ((a, b), (x, y)) in enumerate(zip(self.inputs, expected, strict=True), 1):
-            parts.append(f"if !trial({a}{t},{b}{t},mix,{x}{t},{y}{t}){{return {n}i32;}}")
+        for step in range(self.steps):
+            other = f"e{step-1}" if step else "b"
+            parts.append(
+                f"if round=={step+1}usize && (seen!=t{step} || arr[{step%2}usize].{field}!=e{step} || "
+                f"arr[{1-step%2}usize].{field}!={other}){{return false;}}"
+            )
+        parts.extend(["}", f"return round=={self.steps}usize;", "}", "fn probe()->i32{"])
+        for n, ((a, b), values) in enumerate(zip(self.inputs, expected, strict=True), 1):
+            args = ",".join(f"{value}{t},{str(taken).lower()}" for value, taken in values)
+            parts.append(f"if !trial({a}{t},{b}{t},mix,{args}){{return {n}i32;}}")
         parts.extend(["return 0i32;}", MAIN + "{return probe();}"])
         return "\n".join(parts) + "\n"
 
@@ -297,6 +474,12 @@ def generate(c):
     inputs = [
         (c.number(f"a{i}", kind), c.number(f"b{i}", kind)) for i in range(1 + c.draw("inputs", 6))
     ]
+    flow = None
+    if c.draw("flow", 4):
+        body = block(c, "stmt", kind, {"a": kind, "b": kind, "acc": kind}, 2, False)
+        arity = c.pick("arity", (0, 1, 4, 6, 9, 12))
+        flow = Flow(body, arity, c.draw("recursion", 4) if arity else 0)
+        c.features.add(f"call:{arity}/{flow.depth}")
     return Program(
         kind,
         locals_,
@@ -309,6 +492,7 @@ def generate(c):
         indirect,
         nested,
         zero_offset,
+        flow,
     )
 
 

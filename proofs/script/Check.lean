@@ -58,14 +58,8 @@ def checkAssembly (file : String) : IO Unit := do
   unless offset == actual.size do throw (IO.userError "unexpected assembly suffix")
   IO.println s!"Checked {forms.length} encodings against GNU as"
 
-def readCapture (path : String) : IO (List (List Nat)) := do
-  let lines ← IO.FS.lines path
-  let some rows := lines.toList.mapM fun l => (l.trim.splitOn " ").mapM String.toNat?
-    | throw (IO.userError s!"malformed capture {path}")
-  return rows
-
 def checkModule (path : String) (reject : Bool) : IO Unit := do
-  let rows ← readCapture path
+  let rows ← Script.Validator.readCapture path
   match Script.Validator.validateCapture rows with
   | .error msg =>
     unless reject do throw (IO.userError s!"{path}: {msg}")
@@ -73,32 +67,7 @@ def checkModule (path : String) (reject : Bool) : IO Unit := do
     if reject then throw (IO.userError s!"accepted invalid capture {path}")
     IO.println s!"Validated {m.functions.size} bodies, {es.size} operations and {m.points.length/5} continuations"
 
--- Change one field of a saved continuation. The header and code stay valid.
-def checkGenerated (path : String) : IO Unit := do
-  let rows ← readCapture path
-  let (size :: init :: count :: points) :: rest := rows
-    | throw (IO.userError s!"{path}: missing header")
-  let m ← match Script.Validator.validateCapture rows with
-    | .error msg => throw (IO.userError s!"{path}: {msg}")
-    | .ok (m, _) => pure m
-  if points.isEmpty then throw (IO.userError s!"{path}: no saved poll")
-  let index := size % points.length
-  let changed := points.modify index (· + 1)
-  let bad := (size :: init :: count :: changed) :: rest
-  match Script.Validator.validateCapture bad with
-  | .ok _ => throw (IO.userError s!"{path}: accepted a wrong continuation")
-  | .error msg =>
-    unless msg.startsWith "wrong continuation at " do
-      throw (IO.userError s!"{path}: unexpected rejection {msg}")
-  let mut names : Std.HashSet String := {}
-  for f in m.functions do
-    for op in f.ops do names := names.insert op.name
-  IO.println s!"Templates {String.intercalate " " names.toList}"
-
 def main (args : List String) : IO Unit := do
-  if let "fuzz" :: first :: rest := args then
-    for path in first :: rest do checkGenerated path
-    return
   let path :: asmFile :: captures := args | throw (IO.userError "missing captures")
   checkAssembly asmFile
   Script.Blocks.checkFile path

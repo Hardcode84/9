@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn equal_reason(a: *u8, b: *u8) -> i32 = "strcmp";
+
+record Observer {
+    value: u64;
+    serial: u64;
+    callbacks: usize;
+}
+
+record Session {
+    module: *u8;
+    handle: *u8;
+    binding: CrustScriptBinding;
+    host: Observer;
+    restored: bool;
+}
+
+fn notify_host(user: *u8, view: *u8, args: *u64, count: usize, result: *u64) -> bool {
+    var host: *Observer = user as *Observer;
+    require(
+        count == 2usize && args[0usize] == host -> value && args[1usize] == host -> serial,
+        "callback order or arguments changed"
+    );
+    host -> callbacks = host -> callbacks + 1usize;
+    *result = host -> value + host -> serial + 1u64;
+    return true;
+}
+
+fn open_session(m: *u8, s: *Session, restore: bool) -> unit {
+    s -> module = m;
+    s -> restored = restore;
+    s -> host = make Observer {
+        value: 0u64,
+        serial: 0u64,
+        callbacks: 0usize
+    };
+    s -> binding = make CrustScriptBinding {
+        name: "notify",
+        call: notify_host,
+        user: &s -> host as *u8
+    };
+    var err: CrustScriptError = uninit;
+    s -> handle = crust_script_create(
+        m,
+        crust_script_data_start(m),
+        16usize,
+        &s -> binding,
+        1usize,
+        &err
+    );
+    require(s -> handle != null(*u8), &err.message[0usize]);
+    if restore {
+        require(
+            crust_script_set_poll(s -> handle, suspend, null(*u8)),
+            "cannot set poll"
+        );
+    }
+}
+
+fn finish(s: *Session, status: u32, site: *CrustScriptResult, expected: usize) -> unit {
+    var code: u32 = status;
+    var yielded: usize = 0usize;
+    while code == CRUST_SCRIPT_YIELDED {
+        s -> handle = relocate(s -> module, s -> handle, &s -> binding, 1usize);
+        yielded = yielded + 1usize;
+        code = crust_script_resume(s -> handle, site);
+    }
+    if s -> restored {
+        require(yielded == expected, "incorrect poll count");
+    } else {
+        require(yielded == 0usize, "unexpected reference suspension");
+    }
+    require(code == CRUST_SCRIPT_DONE, "operation did not complete");
+}
+
+fn advance(s: *Session, amount: u64, init: bool) -> unit {
+    var previous: u64 = s -> host.value;
+    s -> host.value = previous + amount;
+    if s -> restored {
+        if (amount & 2u64) != 0u64 {
+            s -> handle = relocate(s -> module, s -> handle, &s -> binding, 1usize);
+        }
+        if (amount & 4u64) != 0u64 || init {
+            require(
+                crust_script_set_poll(s -> handle, null(fn(*u8) -> bool), null(*u8)),
+                "cannot disable poll callback"
+            );
+            crust_script_interrupt(s -> handle);
+        }
+    }
+    var r: CrustScriptResult = uninit;
+    if init {
+        finish(s, crust_script_initialize(s -> handle, &r), &r, 2usize);
+    } else {
+        finish(
+            s,
+            crust_script_start(s -> handle, "apply", &amount, 1usize, &r),
+            &r,
+            3usize
+        );
+    }
+    s -> host.serial = s -> host.serial + 1u64;
+    s -> host.value = s -> host.value + s -> host.serial;
+    require(
+        s -> host.callbacks == (s -> host.serial as usize),
+        "missing or duplicate callback"
+    );
+    if !init {
+        require(r.value == (previous ^ s -> host.value), "lost live value");
+    }
+    finish(
+        s,
+        crust_script_start(s -> handle, "peek", null(*u64), 0usize, &r),
+        &r,
+        1usize
+    );
+    require(r.value == s -> host.value, "wrong global state");
+}
+
+fn close_session(s: *Session) -> usize {
+    var r: CrustScriptResult = uninit;
+    var status: u32 = crust_script_start(s -> handle, "fail", null(*u64), 0usize, &r);
+    if s -> restored {
+        require(status == CRUST_SCRIPT_YIELDED, "missing trap entry poll");
+        s -> handle = relocate(s -> module, s -> handle, &s -> binding, 1usize);
+        status = crust_script_resume(s -> handle, &r);
+    }
+    require(
+        status == CRUST_SCRIPT_TRAPPED && !r.in_interface && equal_reason(
+            r.reason,
+            "explicit trap"
+        ) == 0i32,
+        "missing explicit trap"
+    );
+    require(crust_script_destroy(s -> handle), "cannot destroy instance");
+    return r.offset;
+}
+
+fn schedule(m: *u8, events: *u8, n: usize) -> unit {
+    require(n >= 3usize && crust_script_has_initializer(m), "missing schedule or initializer");
+    var sessions: [Session; 4] = uninit;
+    var i: usize = 0usize;
+    while i < 4usize {
+        open_session(m, &sessions[i], i >= 2usize);
+        advance(&sessions[i], events[0usize] as u64, true);
+        i = i + 1usize;
+    }
+    i = 1usize;
+    while i < n {
+        var event: u64 = events[i] as u64;
+        var index: usize = (event as usize) % 2usize;
+        advance(&sessions[index + 2usize], event, false);
+        advance(&sessions[index], event, false);
+        i = i + 1usize;
+    }
+    i = 0usize;
+    while i < 2usize {
+        require(
+            close_session(&sessions[i]) == close_session(&sessions[i + 2usize]),
+            "trap offset changed"
+        );
+        i = i + 1usize;
+    }
+}
+
+fn state_test(argv: **u8) -> unit {
+    var source: *u8 = uninit;
+    var api: *u8 = uninit;
+    var events: *u8 = uninit;
+    var length: usize = uninit;
+    var n: usize = uninit;
+    require(
+        crust0_host_read_file(argv[1usize], &source, &length) == 0i32,
+        "cannot read state program"
+    );
+    require(
+        crust0_host_read_file(argv[2usize], &api, &n) == 0i32 && n > 0usize && api[n - 1usize] == 0u8,
+        "invalid interface"
+    );
+    require(
+        crust0_host_read_file(argv[3usize], &events, &n) == 0i32,
+        "cannot read schedule"
+    );
+    var err: CrustScriptError = uninit;
+    var m: *u8 = crust_script_compile(source, length, 65536usize, api, &err);
+    require(m != null(*u8), &err.message[0usize]);
+    crust0_host_free(api);
+    crust0_host_free(source);
+    schedule(m, events, n);
+    crust0_host_free(events);
+    require(crust_script_release(m), "cannot release state module");
+}

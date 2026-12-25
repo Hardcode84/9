@@ -124,4 +124,10 @@ def decode (lines : List (List Nat)) : Except String Module := do
   unless base == size do throw "uncaptured code"
   return { arena, slots, imports := pairs bindings, functions, points }
 
+def readCapture (path : String) : IO (List (List Nat)) := do
+  let lines ← IO.FS.lines path
+  let some rows := lines.toList.mapM fun l => (l.trim.splitOn " ").mapM String.toNat?
+    | throw (IO.userError s!"malformed capture {path}")
+  return rows
+
 end Script.Validator

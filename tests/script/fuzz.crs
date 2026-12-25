@@ -14,7 +14,7 @@ fn suspend(user: *u8) -> bool {
     return true;
 }
 
-fn relocate(m: *u8, s: *u8) -> *u8 {
+fn relocate(m: *u8, s: *u8, binding: *CrustScriptBinding, count: usize) -> *u8 {
     var n: usize = crust_script_snapshot_size(s);
     require(n != 0usize, "empty snapshot");
     var buffer: *u8 = crust0_host_alloc(n, 8usize);
@@ -27,8 +27,8 @@ fn relocate(m: *u8, s: *u8) -> *u8 {
         16usize,
         buffer,
         n,
-        null(*CrustScriptBinding),
-        0usize,
+        binding,
+        count,
         &err
     );
     crust0_host_free(buffer);
@@ -38,7 +38,7 @@ fn relocate(m: *u8, s: *u8) -> *u8 {
     return clone;
 }
 
-fn execute(m: *u8, transfer: bool) -> usize {
+fn execute(m: *u8, transfer: bool, expected: u64) -> usize {
     var err: CrustScriptError = uninit;
     var s: *u8 = crust_script_create(
         m,
@@ -56,30 +56,73 @@ fn execute(m: *u8, transfer: bool) -> usize {
     while status == CRUST_SCRIPT_YIELDED {
         count = count + 1usize;
         if transfer {
-            s = relocate(m, s);
+            s = relocate(m, s, null(*CrustScriptBinding), 0usize);
         }
         status = crust_script_resume(s, &result);
     }
     require(crust_script_destroy(s), "cannot release finished instance");
     require(status == CRUST_SCRIPT_DONE, "execution did not complete");
-    require(result.value == 0u64, "wrong result after resume");
+    require(result.value == expected, "wrong result after resume");
     return count;
 }
 
-fn main(argc: i32, argv: **u8) -> i32 {
-    require(argc == 2i32, "expected script path");
+fn compile_guest(path: *u8) -> *u8 {
     var data: *u8 = uninit;
     var n: usize = uninit;
-    require(
-        crust0_host_read_file(argv[1usize], &data, &n) == 0i32,
-        "cannot read script"
-    );
+    require(crust0_host_read_file(path, &data, &n) == 0i32, "cannot read script");
     var err: CrustScriptError = uninit;
     var m: *u8 = crust_script_compile(data, n, 65536usize, null(*u8), &err);
     crust0_host_free(data);
     require(m != null(*u8), &err.message[0usize]);
-    var polls: usize = execute(m, false);
-    require(polls > 1usize && execute(m, true) == polls, "wrong number of yields");
+    return m;
+}
+
+fn batch(argc: i32, argv: **u8) -> unit {
+    var i: usize = 2usize;
+    while i < (argc as usize) {
+        var m: *u8 = compile_guest(argv[i]);
+        var err: CrustScriptError = uninit;
+        var s: *u8 = crust_script_create(
+            m,
+            crust_script_data_start(m),
+            16usize,
+            null(*CrustScriptBinding),
+            0usize,
+            &err
+        );
+        require(s != null(*u8), &err.message[0usize]);
+        require(crust_script_release(m), "cannot release module");
+        var result: CrustScriptResult = uninit;
+        var args: [u64; 2] = {
+            0u64,
+            0u64
+        };
+        var status: u32 = crust_script_start(s, "main", &args[0usize], 2usize, &result);
+        require(crust_script_destroy(s), "cannot release instance");
+        require(status == CRUST_SCRIPT_DONE, "execution did not complete");
+        require(result.value == 0u64, "wrong result");
+        i = i + 1usize;
+    }
+}
+
+fn main(argc: i32, argv: **u8) -> i32 {
+    if argc >= 3i32 && equal_reason(argv[1usize], "--batch") == 0i32 {
+        batch(argc, argv);
+        return 0i32;
+    }
+    if argc == 4i32 {
+        state_test(argv);
+        return 0i32;
+    }
+    var expected: u64 = 0u64;
+    if argc == 3i32 && equal_reason(argv[1usize], "--mutant") == 0i32 {
+        expected = 1u64;
+    } else {
+        require(argc == 2i32, "expected script path");
+    }
+    var m: *u8 = compile_guest(argv[(argc as usize) - 1usize]);
+    var polls: usize = execute(m, false, expected);
+    require(polls > 1usize && execute(m, true, expected) == polls, "wrong number of yields");
     require(crust_script_release(m), "cannot release module");
     return 0i32;
 }

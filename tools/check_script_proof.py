@@ -3,8 +3,10 @@
 """Check the script proofs, generated emitter and native function capture."""
 
 import argparse
+import hashlib
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -16,7 +18,7 @@ PROOFS = Path("proofs/script")
 STAGE = Path("stages/script")
 
 
-def check(lean, build, work, regenerate, guests, interface):
+def check(lean, build, work, regenerate, guests, interface, *, executable=False):
     def run(*args, **kwargs):
         return subprocess.run(
             [lean, "-DwarningAsError=true", *args],
@@ -26,7 +28,18 @@ def check(lean, build, work, regenerate, guests, interface):
         )
 
     write_patterns(work)
-    run(f"--root={work}", "-o", work / "Patterns.olean", work / "Patterns.lean")
+    objects = []
+
+    def compile_module(module, root):
+        src = root / f"{module}.lean"
+        args = [f"--root={root}", "-o", work / f"{module}.olean"]
+        if executable and module not in ("Validated", "Snapshot"):
+            generated = work / f"{module}.c"
+            args.extend(["-c", generated])
+            objects.append(generated)
+        run(*args, src)
+
+    compile_module("Patterns", work)
     for module in (
         "Memory",
         "Blocks",
@@ -40,12 +53,11 @@ def check(lean, build, work, regenerate, guests, interface):
         "Validator",
         "Validated",
     ):
-        run(
-            f"--root={PROOFS}",
-            "-o",
-            work / f"{module}.olean",
-            PROOFS / f"{module}.lean",
-        )
+        compile_module(module, PROOFS)
+    if executable:
+        compile_module("Fuzz", PROOFS)
+        leanc = Path(shutil.which(lean)).with_name("leanc")
+        subprocess.run([leanc, "-O1", "-o", work / "validate", *objects], check=True)
     with (work / "templates.crs").open("wb") as target:
         run("--run", PROOFS / "Generate.lean", stdout=target)
     generated = (work / "templates.crs").read_text().encode()
@@ -103,6 +115,32 @@ def check(lean, build, work, regenerate, guests, interface):
         *corrupt_captures(work, capture, data),
     )
     print("Script proofs and generated Crust emitter match")
+
+
+def fuzz_validator(lean, build, work):
+    # Publish only after the proofs, emitter checks and negative fixtures all pass.
+    inputs = [
+        *sorted(PROOFS.glob("*.lean")),
+        PROOFS / "native.s",
+        *sorted(STAGE.glob("*.crs")),
+        Path("tests/script/templates.s"),
+        Path("tests/script/places.crs"),
+        build / "script-test-trace",
+        Path(__file__),
+        Path("tools/script_capture.py"),
+        Path("tools/script_templates.py"),
+    ]
+    digest = hashlib.sha256(subprocess.check_output([lean, "--version"]))
+    for path in inputs:
+        digest.update(path.name.encode())
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    binary = build / "fuzz" / ("validator-" + digest.hexdigest())
+    if not binary.exists():
+        proofs = work / "proofs"
+        proofs.mkdir()
+        check(lean, build, proofs, False, [], None, executable=True)
+        (proofs / "validate").replace(binary)
+    return binary
 
 
 def main():

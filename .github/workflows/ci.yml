@@ -224,7 +224,11 @@ jobs:
           curl -fL --retry 3 "https://github.com/leanprover/lean4/releases/download/v4.19.0/$dist.tar.zst" -o "$archive"
           printf '%s  %s\n' "$digest" "$archive" | sha256sum -c -
           tar --zstd -C "$temp" -xf "$archive"
-          make -j"$(nproc)" check-script check-script-proof LEAN="$lean"
+          proof=check-script-proof
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            proof=check-fuzz-proof
+          fi
+          make -j"$(nproc)" check-script "$proof" LEAN="$lean"
       - name: Run suite
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then
@@ -233,6 +237,12 @@ jobs:
             export CRUST_JS_RUNTIME="$(cygpath -m "$(command -v bun)")"
           fi
           read -r -a targets <<< "$TEST_TARGETS"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            case "${{ matrix.suite.name }}" in
+              core) targets+=(check-fuzz) ;;
+              llvm) targets+=(check-fuzz-backends) ;;
+            esac
+          fi
           make -j"$(nproc)" "${targets[@]}"
       - name: Check wasm32 execution
         if: matrix.suite.name == 'llvm'

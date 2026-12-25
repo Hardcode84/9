@@ -56,6 +56,7 @@ paths and their costs.
 - [Getting started: language, execution, and stages](docs/tutorial.md)
 - [Core design and compilation flow](docs/design.md)
 - [In-process script JIT and isolation proofs](docs/script-jit-design.md)
+- [Language fuzzing and failure reduction](docs/fuzzing.md)
 - [Language specification](docs/crust0-spec.md)
 - [Ownership checker design](docs/ownership-design.md)
 - [Current ownership stage contract](docs/ownership-model.md)

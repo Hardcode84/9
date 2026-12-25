@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn puts(s: *u8) -> i32 = "puts";
+extern fn exit(code: i32) -> unit = "exit";
+
+fn require(ok: bool, message: *u8) -> unit {
+    if !ok {
+        puts(message);
+        exit(1i32);
+    }
+}
+
+fn suspend(user: *u8) -> bool {
+    return true;
+}
+
+fn relocate(m: *u8, s: *u8) -> *u8 {
+    var n: usize = crust_script_snapshot_size(s);
+    require(n != 0usize, "empty snapshot");
+    var buffer: *u8 = crust0_host_alloc(n, 8usize);
+    require(buffer != null(*u8), "snapshot allocation failed");
+    var err: CrustScriptError = uninit;
+    require(crust_script_snapshot(s, buffer, n, &err) == n, &err.message[0usize]);
+    var clone: *u8 = crust_script_restore(
+        m,
+        crust_script_data_start(m),
+        16usize,
+        buffer,
+        n,
+        null(*CrustScriptBinding),
+        0usize,
+        &err
+    );
+    crust0_host_free(buffer);
+    require(clone != null(*u8), &err.message[0usize]);
+    require(crust_script_destroy(s), "cannot release original instance");
+    require(crust_script_set_poll(clone, suspend, null(*u8)), "cannot reinstall poll");
+    return clone;
+}
+
+fn execute(m: *u8, transfer: bool) -> usize {
+    var err: CrustScriptError = uninit;
+    var s: *u8 = crust_script_create(
+        m,
+        crust_script_data_start(m),
+        16usize,
+        null(*CrustScriptBinding),
+        0usize,
+        &err
+    );
+    require(s != null(*u8), &err.message[0usize]);
+    require(crust_script_set_poll(s, suspend, null(*u8)), "cannot set poll");
+    var result: CrustScriptResult = uninit;
+    var status: u32 = crust_script_start(s, "probe", null(*u64), 0usize, &result);
+    var count: usize = 0usize;
+    while status == CRUST_SCRIPT_YIELDED {
+        count = count + 1usize;
+        if transfer {
+            s = relocate(m, s);
+        }
+        status = crust_script_resume(s, &result);
+    }
+    require(crust_script_destroy(s), "cannot release finished instance");
+    require(status == CRUST_SCRIPT_DONE, "execution did not complete");
+    require(result.value == 0u64, "wrong result after resume");
+    return count;
+}
+
+fn main(argc: i32, argv: **u8) -> i32 {
+    require(argc == 2i32, "expected script path");
+    var data: *u8 = uninit;
+    var n: usize = uninit;
+    require(
+        crust0_host_read_file(argv[1usize], &data, &n) == 0i32,
+        "cannot read script"
+    );
+    var err: CrustScriptError = uninit;
+    var m: *u8 = crust_script_compile(data, n, 65536usize, null(*u8), &err);
+    crust0_host_free(data);
+    require(m != null(*u8), &err.message[0usize]);
+    var polls: usize = execute(m, false);
+    require(polls > 1usize && execute(m, true) == polls, "wrong number of yields");
+    require(crust_script_release(m), "cannot release module");
+    return 0i32;
+}

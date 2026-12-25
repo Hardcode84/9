@@ -326,7 +326,7 @@ check-reader-composition: all test-tools
 
 check-stage check-reader: check-reader-composition
 
-check-reader: all test-tools
+check-reader: all test-tools $(BUILD)/crust0$(EXE)
 	python3 stages/reader/test.py --build $(BUILD) --cc '$(CC)' --ldflags='$(LDFLAGS)'
 
 $(BUILD)/kind_composition$(EXE): tests/kind_composition-package.crs test-tools
@@ -554,3 +554,23 @@ $(BUILD)/script-test-trace$(EXE): tests/script/trace.crs $(BUILD)/crust-c$(EXE) 
 
 check-script-proof: $(BUILD)/script-test-trace$(EXE)
 	python3 tools/check_script_proof.py --lean "$(LEAN)" --build "$(BUILD)"
+
+ifeq ($(PROFILE),linux_x64)
+FUZZ_SEED ?= 236
+FUZZ_ARGS = --build "$(BUILD)" --seed "$(FUZZ_SEED)"
+.PHONY: check-fuzz check-fuzz-backends check-fuzz-proof
+
+$(BUILD)/script-test-fuzz: tests/script/fuzz.crs stages/script/api.crs $(BUILD)/crust-c $(SCRIPT_LIBS) $(BUILD)/libcrust0_host.a
+	$(BUILD)/crust-c -o $@ api/crust0.crs api/crust0_host.crs stages/script/api.crs $< $(addprefix --ldflag=,$(abspath $(SCRIPT_LIBS) $(BUILD)/libcrust0_host.a) $(HOST_LIBS))
+
+check-fuzz: check-reader $(BUILD)/crust-ownership-test $(BUILD)/script-test-runner $(BUILD)/script-test-fuzz
+	python3 tests/fuzz_test.py --build "$(BUILD)"
+	python3 tests/fuzz.py $(FUZZ_ARGS) --targets fast --count 32
+	python3 tests/fuzz.py $(FUZZ_ARGS) --targets coverage --count 8
+
+check-fuzz-backends: all $(BUILD)/crust0 $(BUILD)/crust-c $(BUILD)/llvm-test-driver
+	python3 tests/fuzz.py $(FUZZ_ARGS) --targets backends --count 16 $(if $(CRUST_LLVM_DIRECTORY),--llvm "$(CRUST_LLVM_DIRECTORY)")
+
+check-fuzz-proof: $(BUILD)/script-test-trace
+	python3 tests/fuzz.py $(FUZZ_ARGS) --targets proof --lean "$(LEAN)" --count 32
+endif

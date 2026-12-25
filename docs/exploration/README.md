@@ -18,6 +18,7 @@ architecture. Use the [language specification](../crust0-spec.md) and
 | [Systems capabilities](systems-capabilities.md) | Linux, GCC, LLVM, and Coho source requirements, including direct intrusive lists |
 | [Metacompilation](metacompilation.md) | Jai, Lisp, Scheme, Racket, Forth, small cores, stage dependencies, and caching |
 | [Generics through compilation programs](generics.md) | D, Rust, Zig, and Jai; ordinary factories, abstract ownership contracts, specialization, and a bounded container witness |
+| [Fixed-width SIMD](simd.md) | Integral generic arguments, independent loop expansion, a scalar library, and optional backend registrations |
 | [Compiler extension experiment](compiler-extension-experiment.md) | Replaceable syntax and stages, backend adapters, and a proposed C compiler benchmark |
 | [Source metastages](source-metastages.md) | Zig and Jai comparison and the choice to select stages in source |
 | [Native host-stage experiment](source-stages.md) | The removed native host-block launcher and its measured preparation cost |

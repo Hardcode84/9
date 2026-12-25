@@ -35,3 +35,76 @@ lowering and the module fingerprint. Publication includes the executable
 memory protection change. The remaining time includes parsing, checking
 and module release. The test checks the numerical results and poll counts.
 The update times apply to the integration loop.
+
+## Snapshot experiment
+
+Use Linux x86-64, 4096-byte pages and glibc. The kernel and its user headers
+must support `PAGEMAP_SCAN` and asynchronous `userfaultfd` write protection.
+The process must have access to its own page map and to user-mode faults.
+Select an available CPU.
+
+```sh
+make all
+make script
+taskset -c 8 python3 benchmarks/script/snapshots.py
+```
+
+The first line gives the report directory. It contains the build commands,
+input hashes, executables and samples. The test reverses the order on each
+pass. It discards the first pass and prints the median of nine passes.
+Use the same compiler and optimization level (`cc -O2`) for both builds.
+The worker sets the glibc mapping threshold to 128 KiB to keep large
+allocations separate across trials.
+
+The stock executable uses the script library. The probe uses a private
+copy of the script stage in the report directory. It checks each result
+against the full scan of the same instance. The checks include a short
+buffer, a write into the padding page, a split store, a change to a
+constant and a second save after restore. The module fingerprint includes
+the emitted code. Compare images within one build and mode.
+
+| Mode | Candidate pages |
+| --- | --- |
+| `stock` | All logical pages and the padding page |
+| `scan` | The initial prefix and all present or swapped pages except shared zero pages |
+| `uffd` | All pages written since the worker protected the new mapping |
+| `bitmap` | One bit per page. Also check the next page for a split scalar store |
+| `bytes` | One byte per page. Mark both possible pages on a scalar store. Clear a mark only when the page matches its initial contents |
+
+Both OS modes open the page map for each pass. They read up to 128 ranges
+per call and continue from `walk_end`. The `scan` mode rounds the ranges
+out to logical page boundaries and removes overlaps. The `uffd` mode uses
+a separate aligned mapping. It keeps write history across saves.
+
+The two software modes mark host writes, entry frames, restored pages and
+scalar JIT stores. They reject guest calls and aggregate transfers.
+The experimental store instructions have no Lean validation. Use the
+probe only with the supplied programs. The test runs one instance at a time.
+
+The first three rows per mode use the [integration loop](../../tests/script/integrate.crs).
+The first gives nanoseconds per element without a save in a 128 KiB arena.
+The next two give microseconds for one or 64 calls of 4096 updates each,
+including one size query and one save in a 64 MiB arena.
+
+The other rows use one host write (`sparse`), a read per page (`read`),
+a write and reset per page (`revert`), a write every fourth page (`stride`)
+or a write per page (`dense`). Each case also runs a script store across
+the end of the arena. Times are in microseconds.
+
+| Column | Measurement |
+| --- | --- |
+| create | Instance creation, including tracking setup |
+| fill | Host reads or writes |
+| first, minflt | First size query and its minor page fault count |
+| size, save | Mean time per repeated size query or copy into a reusable buffer |
+| pair | Sum of the two means in each sample |
+| bytes | Exact image length |
+
+On a system with swap, set `report` to the printed directory. Run these
+extra checks. Each check requires at least one swapped page before the
+first size query.
+
+```sh
+"$report/probe" scan swap
+"$report/probe" uffd swap
+```

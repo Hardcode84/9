@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn bench_alloc(n: usize) -> *u8 = "bench_alloc";
+extern fn bench_free(p: *u8) -> unit = "bench_free";
+extern fn bench_bitmap() -> bool = "bench_bitmap";
+extern fn bench_bytes() -> bool = "bench_bytes";
+extern fn bench_mark(data: *u8, offset: usize, n: usize) -> unit = "bench_mark";
+extern fn bench_full() -> bool = "bench_full";
+extern fn bench_ranges(
+    data: *u8,
+    length: usize,
+    out: *ScriptOutput,
+    v: *ScriptView,
+    zero: *u8,
+    prefix: usize,
+    visit: fn(*ScriptOutput, *ScriptView, *u8, usize, usize) -> bool
+) -> bool = "bench_ranges";
+
+fn bench_pages(out: *ScriptOutput, v: *ScriptView) -> bool {
+    if bench_full() {
+        return sj_save_pages(out, v);
+    }
+    var zeros: [u8; 4096] = uninit;
+    var visit: fn(*ScriptOutput, *ScriptView, *u8, usize, usize) -> bool = bench_range;
+    if bench_bytes() {
+        visit = bench_flag;
+    }
+    return bench_ranges(
+        v -> data,
+        v -> module -> size + SJ_PADDING,
+        out,
+        v,
+        sj_clear(&zeros[0usize], 0i32, SJ_PAGE),
+        v -> module -> input_start,
+        visit
+    );
+}
+
+// The preceding scalar store leaves the masked byte offset in RAX.
+// Include the next page for an unaligned store that crosses a page boundary.
+fn bench_store(p: *ScriptBuilder) -> unit {
+    if bench_bitmap() {
+        var offset: u32 = (p -> module -> size + SJ_PADDING) as u32;
+        if bench_bytes() {
+            // shr rax,12
+            // mov word ptr [rsi+rax+offset],0x101
+            script_append(p, "\x48\xc1\xe8\x0c\x66\xc7\x84\x06", 8usize);
+            script_append(p, (&offset) as *u8, 4usize);
+            script_append(p, "\x01\x01", 2usize);
+            return;
+        }
+        // shr rax,12
+        // bts qword ptr [rsi+offset],rax
+        script_append(p, "\x48\xc1\xe8\x0c\x48\x0f\xab\x86", 8usize);
+        script_append(p, (&offset) as *u8, 4usize);
+    }
+}
+
+fn bench_flag(out: *ScriptOutput, v: *ScriptView, zero: *u8, off: usize, end: usize) -> bool {
+    var before: usize = out -> used;
+    if !bench_range(out, v, zero, off, end) {
+        return false;
+    }
+    if before == out -> used {
+        v -> data[v -> module -> size + SJ_PADDING + off / SJ_PAGE] = 0u8;
+    }
+    return true;
+}

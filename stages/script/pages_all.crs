@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Include every page when the host cannot identify unchanged pages.
+fn script_scan_pages(scan: *ScriptPageScan, end: usize) -> bool {
+    return sj_save_range(scan, 0usize, end);
+}

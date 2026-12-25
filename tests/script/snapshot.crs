@@ -139,7 +139,21 @@ fn sparse() -> unit {
     check(crust_script_write(s, 8388608usize, &x as *u8, 8usize), "host write failed");
     var n: usize = save(s, &buf[0usize]);
     check(n == start + 4104usize, "expected one changed page");
+    var copy: [u8; 32768] = uninit;
+    x = 0x1234u64;
+    check(
+        crust_script_write(s, 4095usize, &x as *u8, 8usize) && save(s, &copy[0usize]) == n + 2usize * 4104usize,
+        "split write must preserve the distant page and add two pages"
+    );
     x = 0u64;
+    check(
+        crust_script_write(s, 4095usize, &x as *u8, 8usize) && save(s, &copy[0usize]) == n && compare(
+            &buf[0usize],
+            &copy[0usize],
+            n
+        ) == 0i32,
+        "reverting the split write must reproduce the first snapshot"
+    );
     check(
         crust_script_write(s, 8388608usize, &x as *u8, 8usize) && save(s, &buf[0usize]) == start,
         "reverted page retained"

@@ -25,17 +25,7 @@ def instrument(root):
     stage = root / "stages/script"
     shutil.copytree("stages/script", stage)
     (root / "api").symlink_to(Path("api").resolve())
-    snapshot = stage / "snapshot.crs"
-    # Run the production compare and copy loop over each candidate range.
-    body = snapshot.read_text().split("fn sj_save_pages(", 1)[1]
-    loop = body[body.index("    while off < end") : body.index("\n}")]
-    with snapshot.open("a") as out:
-        out.write("\n" + (HERE / "pages.crs").read_text())
-        out.write(
-            "\nfn bench_range(out: *ScriptOutput, v: *ScriptView, zero: *u8, "
-            "off: usize, end: usize) -> bool {\n" + loop + "\n}\n"
-        )
-    replace(snapshot, "!sj_save_pages(&out,", "!bench_pages(&out,")
+    shutil.copyfile(HERE / "pages.crs", stage / "pages_all.crs")
     instance = stage / "instance.crs"
     replace(
         instance, "sj_calloc(m -> size + SJ_PADDING, 1usize)", "bench_alloc(m -> size + SJ_PADDING)"

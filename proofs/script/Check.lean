@@ -18,6 +18,7 @@ run_cmd do
   if total == 0 then throwError "No script theorems found"
 
 #check Script.Snapshot.selectedPages
+#check Script.Snapshot.allPages
 #check Script.Snapshot.readBack
 #check Script.Snapshot.roundTrip
 #check Script.Snapshot.bounded

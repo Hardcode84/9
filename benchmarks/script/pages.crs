@@ -9,29 +9,24 @@ extern fn bench_full() -> bool = "bench_full";
 extern fn bench_ranges(
     data: *u8,
     length: usize,
-    out: *ScriptOutput,
-    v: *ScriptView,
-    zero: *u8,
+    scan: *ScriptPageScan,
     prefix: usize,
-    visit: fn(*ScriptOutput, *ScriptView, *u8, usize, usize) -> bool
+    visit: fn(*ScriptPageScan, usize, usize) -> bool
 ) -> bool = "bench_ranges";
 
-fn bench_pages(out: *ScriptOutput, v: *ScriptView) -> bool {
+fn script_scan_pages(scan: *ScriptPageScan, end: usize) -> bool {
     if bench_full() {
-        return sj_save_pages(out, v);
+        return sj_save_range(scan, 0usize, end);
     }
-    var zeros: [u8; 4096] = uninit;
-    var visit: fn(*ScriptOutput, *ScriptView, *u8, usize, usize) -> bool = bench_range;
+    var visit: fn(*ScriptPageScan, usize, usize) -> bool = sj_save_range;
     if bench_bytes() {
         visit = bench_flag;
     }
     return bench_ranges(
-        v -> data,
-        v -> module -> size + SJ_PADDING,
-        out,
-        v,
-        sj_clear(&zeros[0usize], 0i32, SJ_PAGE),
-        v -> module -> input_start,
+        scan -> view -> data,
+        end,
+        scan,
+        scan -> view -> module -> input_start,
         visit
     );
 }
@@ -56,9 +51,11 @@ fn bench_store(p: *ScriptBuilder) -> unit {
     }
 }
 
-fn bench_flag(out: *ScriptOutput, v: *ScriptView, zero: *u8, off: usize, end: usize) -> bool {
+fn bench_flag(scan: *ScriptPageScan, off: usize, end: usize) -> bool {
+    var out: *ScriptOutput = scan -> out;
+    var v: *ScriptView = scan -> view;
     var before: usize = out -> used;
-    if !bench_range(out, v, zero, off, end) {
+    if !sj_save_range(scan, off, end) {
         return false;
     }
     if before == out -> used {

@@ -61,15 +61,30 @@ fn sj_changed(m: *ScriptModule, data: *u8, off: usize, n: usize, zero: *u8) -> b
     return sj_compare_bytes(data, zero, n) != 0i32;
 }
 
+record ScriptPageScan {
+    out: *ScriptOutput;
+    view: *ScriptView;
+    zero: *u8;
+}
+
 fn sj_save_pages(out: *ScriptOutput, v: *ScriptView) -> bool {
     var zeros: [u8; 4096] = uninit;
-    var zero: *u8 = sj_clear(&zeros[0usize], 0i32, SJ_PAGE);
-    var end: usize = v -> module -> size + SJ_PADDING;
-    var off: usize = 0usize;
+    var scan: ScriptPageScan = make ScriptPageScan {
+        out: out,
+        view: v,
+        zero: sj_clear(&zeros[0usize], 0i32, SJ_PAGE)
+    };
+    return script_scan_pages(&scan, v -> module -> size + SJ_PADDING);
+}
+
+// Supply ordered, disjoint page ranges. Only the padded arena end can be unaligned.
+fn sj_save_range(scan: *ScriptPageScan, off: usize, end: usize) -> bool {
+    var v: *ScriptView = scan -> view;
+    var out: *ScriptOutput = scan -> out;
     while off < end {
         var n: usize = sj_page_bytes(end, off);
         var data: *u8 = &v -> data[off];
-        if sj_changed(v -> module, data, off, n, zero) {
+        if sj_changed(v -> module, data, off, n, scan -> zero) {
             if !sj_emit_word(out, off) || !sj_emit_bytes(out, data, n) {
                 return false;
             }

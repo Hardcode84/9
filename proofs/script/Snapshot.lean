@@ -24,6 +24,14 @@ theorem selectedPages (baseline current : Memory) (endPos : Nat) (candidate : Na
   funext p
   exact propext ⟨And.right, fun h => ⟨covers p h, h⟩⟩
 
+/-- Selecting the entire padded range includes the last partial page. -/
+theorem allPages (baseline current : Memory) (endPos : Nat) :
+    (fun p => p * 4096 < endPos ∧ changed baseline current endPos p) =
+      changed baseline current endPos := by
+  apply selectedPages
+  rintro p ⟨i, hi, rfl, _⟩
+  omega
+
 noncomputable def load (baseline current : Memory) (endPos i : Nat) : UInt8 := by
   classical
   exact if changed baseline current endPos (i / 4096) then current i else baseline i

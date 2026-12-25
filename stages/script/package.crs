@@ -18,6 +18,7 @@ stage_source(stage, "compile.crs");
 stage_source(stage, "instance.crs");
 stage_source(stage, "run.crs");
 stage_source(stage, "snapshot.crs");
+stage_source(stage, "pages_all.crs");
 stage_source(stage, "restore.crs");
 
 stage_export_as(stage, "sj_snapshot_size", "crust_script_snapshot_size");

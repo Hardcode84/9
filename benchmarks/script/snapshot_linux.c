@@ -20,15 +20,14 @@ static bool reference;
 static size_t length;
 static uint8_t *arena;
 
-typedef bool (*Visit)(void *, void *, void *, size_t, size_t);
+typedef bool (*Visit)(void *, size_t, size_t);
 void *bench_alloc(size_t n);
 void bench_free(void *data);
 bool bench_bitmap(void);
 bool bench_bytes(void);
 bool bench_full(void);
 void bench_mark(void *base, size_t off, size_t n);
-bool bench_ranges(void *data, size_t end, void *out, void *view, void *zero, size_t prefix,
-                  Visit visit);
+bool bench_ranges(void *data, size_t end, void *context, size_t prefix, Visit visit);
 
 static int checked(int result, const char *op)
 {
@@ -101,8 +100,7 @@ void bench_mark(void *base, size_t off, size_t n)
 
 struct Cursor {
     Visit visit;
-    void *out, *view;
-    uint8_t *zero;
+    void *context;
     size_t next;
 };
 
@@ -115,7 +113,7 @@ static bool emit(struct Cursor *c, size_t start, size_t end)
     if (end <= start)
         return true;
     c->next = end;
-    return c->visit(c->out, c->view, c->zero, start, end);
+    return c->visit(c->context, start, end);
 }
 
 static bool software(struct Cursor *c)
@@ -182,10 +180,9 @@ static bool scan(int fd, struct Cursor *c)
     return true;
 }
 
-bool bench_ranges(void *data, size_t end, void *out, void *view, void *zero, size_t prefix,
-                  Visit visit)
+bool bench_ranges(void *data, size_t end, void *context, size_t prefix, Visit visit)
 {
-    struct Cursor c = {visit, out, view, zero, 0};
+    struct Cursor c = {visit, context, 0};
     int fd;
     bool ok;
     CHECK(data == arena && end == length);

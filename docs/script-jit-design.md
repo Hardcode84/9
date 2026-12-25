@@ -630,7 +630,7 @@ a noncryptographic 64-bit hash. Authenticate externally supplied images
 in the host before restore. Protect snapshot contents as private data.
 They can include bytes from earlier calls.
 See the [round-trip and rejection tests](../tests/script/snapshot.crs).
-See the [proposal for platform page queries](script-snapshot-pages.md).
+See [portable page selection and proposed OS queries](script-snapshot-pages.md).
 
 ## Host operations
 

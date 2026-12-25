@@ -1,11 +1,26 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Proposal for snapshot page queries on Linux and Windows
+# Portable snapshot page selection
 
-The [current writer](../stages/script/snapshot.crs) compares every page.
-Keep this path for small arenas and as the reference for tests. For large
-arenas, let the platform select the pages to compare. Keep the public API,
-guest instructions, instance lock and [version 1 format](script-jit-design.md#sparse-instance-snapshots).
+The [script package](../stages/script/package.crs) selects the
+[portable provider](../stages/script/pages_all.crs) on both Linux and
+Windows. The OS accelerators below are proposals. All providers use the
+same [writer](../stages/script/snapshot.crs), public API, guest instructions,
+instance lock and [version 1 format](script-jit-design.md#sparse-instance-snapshots).
+
+## Hosts without page queries
+
+Select `pages_all.crs` when the host cannot identify unchanged pages.
+This provider needs only the padded byte length and access to the arena.
+It submits one range from offset zero to the padded end. It needs no
+OS calls, page map, write history or extra allocation. A future web
+host can select it independently of the host memory page size.
+
+An empty list would tell the writer that every page matches the initial
+image. Instead, the portable provider selects every logical page. The
+writer compares the bytes and saves only changed pages. The
+[`allPages` theorem](../proofs/script/Snapshot.lean) covers the last
+partial page. Use this provider as the reference for other providers.
 
 ## Shared contract
 
@@ -23,18 +38,10 @@ history across size queries, successful copies and short buffers. Each
 image must restore from the original module alone. In particular, a page
 written before the previous save can still differ from the module.
 
-Use the [package](../stages/script/package.crs) to select the
-[Linux](../stages/script/platform_linux.crs) or
-[Windows](../stages/script/platform_windows.crs) provider at build time.
-The provider calls the shared writer directly. Keep system calls and
-platform types in the provider.
-
-| Proposed operation | Responsibility |
-| --- | --- |
-| `script_allocate_data(s, length)` | Supply zeroed read/write data storage and record its release method. Include `SJ_PADDING` in the length. |
-| `script_scan_pages(scan)` | Visit candidate ranges in ascending order. Return success, short output or an OS error. |
-| `sj_save_range(scan, first, end)` | Compare and emit logical pages in the half-open byte range. Return false only for short output. |
-| `script_release_data(s)` | Release the storage. On failure retain its address and length for retry. |
+Select one source for `script_scan_pages(scan, end)` at build time.
+The provider calls `sj_save_range(scan, first, end)` directly. Both
+functions return false for short output. The [benchmark provider](../benchmarks/script/pages.crs)
+uses this interface to test several candidate sets with the same writer.
 
 Keep the view, output cursor and zero page in a local scan context.
 Pass arena-relative offsets to `sj_save_range`. Start each range on a
@@ -45,8 +52,16 @@ The full scan calls this function once for the entire allocation.
 For example, a store of eight bytes at offset 4095 can change pages
 0 and 1. A write to page 7 followed by a reset to its initial value
 can also put page 7 in the OS result. If only pages 0 and 1 differ,
-both providers must produce records for offsets 0 and 4096 in that
+all providers must produce records for offsets 0 and 4096 in that
 order. A second save with no writes must produce the same records.
+
+## Proposed OS accelerators
+
+Keep system calls and platform types in the [Linux](../stages/script/platform_linux.crs)
+and [Windows](../stages/script/platform_windows.crs) providers. Use
+`script_allocate_data(s, length)` and `script_release_data(s)` for the
+padded data allocation. Distinguish OS errors from short output when
+adding a fallible query. Keep the portable scan for small arenas.
 
 Compare the initial data prefix through `input_start`, rounded up to
 a logical page, when the module has initial bytes. Start OS queries
@@ -55,7 +70,7 @@ The rest of the baseline is zero. Include the low eight bytes, the
 guest stack and the padding page in the coverage rule. Save temporary
 rows and continuation IDs as before.
 
-## Linux x86-64
+### Linux x86-64
 
 Use a private anonymous read/write mapping for large arenas. This gives
 the runtime a page-aligned base and a known zero source for absent pages.
@@ -80,7 +95,7 @@ Keep the query read-only. This path requires no page protection changes,
 process-wide resets or per-instance descriptor. A page written and then
 cleared can stay in the candidate set.
 
-## Windows x64
+### Windows x64
 
 For large arenas, use [VirtualAlloc](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualalloc)
 with `MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH` and `PAGE_READWRITE`.
@@ -106,7 +121,7 @@ per pass with this window size. Measure larger windows on native Windows
 before choosing the threshold and batch size. Include stack use in the
 measurement. The Linux timing cannot select the Windows policy.
 
-## Ownership and errors
+### Ownership and errors
 
 Select the heap path for small arenas and systems with a page size
 other than 4096 bytes. Keep `calloc` and `free` for that path. Record

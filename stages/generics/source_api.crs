@@ -8,3 +8,16 @@ extern fn gp_read(program: *GsProgram, source: *CrustSource) -> bool = "gp_read"
 extern fn gp_lower(program: *GsProgram) -> bool = "gp_lower";
 extern fn gp_check(program: *GsProgram) -> bool = "gp_check";
 extern fn gp_find(program: *GsProgram, name: *u8) -> *CrustDecl = "gp_find";
+// Follow next until null. Keep the checked program live and immutable.
+extern fn gp_instances(program: *GsProgram) -> *GpInstance = "gp_instances";
+// Supply fresh syntax and output contexts with identical target layouts.
+extern fn gp_init_target(program: *GsProgram, namespace: u64) -> unit = "gp_init_target";
+// Copy one application before lowering. Read declaration after a successful check.
+extern fn gp_request(program: *GsProgram, input: *CrustSource) -> *GpRequest = "gp_request";
+// Read one normalized argument of a checked instance. Its type lives in program.
+extern fn gp_instance_argument(
+    program: *GsProgram,
+    instance: *GpInstance,
+    index: usize,
+    out: *GpArgument
+) -> bool = "gp_instance_argument";

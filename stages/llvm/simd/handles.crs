@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: Apache-2.0
+
+domain SvArena(SvSignature, SvCall, SvValue);
+record SvSignature {
+    table: *SvTable;
+    signature: *CrustType;
+    shape: *CrustType;
+}
+opaque scoped;
+record SvCall {
+    function: *LlFunction;
+    op: *SvOperation;
+    args: [*u8; 4];
+    type: *u8;
+    predicate: *u8;
+    bytes: *u8;
+}
+opaque scoped;
+record SvValue {
+    operand: *u8;
+}
+opaque scoped;
+
+fn sv_operation(user: *u8, d: *CrustDecl, code: u32) -> bool {
+    var t: *SvTable = user as *SvTable;
+    if t -> frozen || d == null(*CrustDecl) || d -> kind != CRUST_D_FUNCTION || d -> type == null(
+        *CrustType
+    ) || code > SIMD_ALL {
+        return sv_fail(t, d, "invalid SIMD operation registration");
+    }
+    var shape: *CrustType = sv_type(t, d -> type, sv_primary(code));
+    if shape == null(*CrustType) {
+        return sv_fail(t, d, "expected a registered SIMD operand");
+    }
+    domain SvArena {
+        edit SvArena {
+            var call: SvSignature = make SvSignature {
+                table: t,
+                signature: d -> type,
+                shape: shape
+            };
+            if !sv_signature(read call, code) {
+                return sv_fail(t, d, "invalid SIMD operation signature");
+            }
+            return sv_save(t, d, shape, code);
+        }
+    }
+}
+fn sv_args(call: read SvSignature, count: usize, predicate: bool) -> bool access(read, SvArena) {
+    var result: u32 = CRUST_T_UNIT;
+    if predicate {
+        result = CRUST_T_BOOL;
+    }
+    return call.signature -> param_count == count && call.signature -> base -> kind == result;
+}
+fn sv_mask_arg(call: read SvSignature, i: usize) -> bool access(read, SvArena) {
+    var t: *CrustType = sv_type(call.table, call.signature, i);
+    return t != null(*CrustType) && t -> base -> kind == CRUST_T_BOOL && t -> count == call.shape -> count;
+}
+fn sv_float(call: read SvSignature) -> bool access(read, SvArena) {
+    return crust_type_float(call.shape -> base);
+}
+fn sv_vector_arg(call: read SvSignature, i: usize) -> bool access(read, SvArena) {
+    return call.shape -> base -> kind != CRUST_T_BOOL && sv_type(
+        call.table,
+        call.signature,
+        i
+    ) == call.shape;
+}
+fn sv_count_arg(call: read SvSignature, i: usize) -> bool access(read, SvArena) {
+    return call.signature -> params[i] -> kind == CRUST_T_USIZE;
+}
+fn sv_element_arg(call: read SvSignature, i: usize, pointer: bool) -> bool access(read, SvArena) {
+    if i >= call.signature -> param_count {
+        return false;
+    }
+    var t: *CrustType = call.signature -> params[i];
+    if pointer {
+        if t -> kind != CRUST_T_POINTER {
+            return false;
+        }
+        t = t -> base;
+    }
+    return t -> kind == call.shape -> base -> kind;
+}
+fn sv_vector_text(stage: *LlStage, count: u64, scalar: *u8) -> *u8 {
+    return ll_join(
+        stage,
+        ll_join(stage, "<", ll_number(stage, count)),
+        ll_join(stage, " x ", ll_join(stage, scalar, ">"))
+    );
+}
+fn sv_expression(f: *LlFunction, e: *CrustExpr) -> *u8 {
+    if e -> kind != CRUST_E_CALL || e -> left -> kind != CRUST_E_NAME || e -> left -> symbol -> kind != CRUST_SYM_FUNCTION {
+        return ll_expression(f, e);
+    }
+    var table: *SvTable = f -> stage -> user as *SvTable;
+    var op: *SvOperation = crust_map_get(
+        &table -> operations,
+        e -> left -> symbol -> decl as usize
+    ) as *SvOperation;
+    if op == null(*SvOperation) || !sv_native(
+        op -> code,
+        op -> shape -> base -> kind,
+        op -> shape -> count
+    ) {
+        return ll_expression(f, e);
+    }
+    domain SvArena {
+        edit SvArena {
+            var call: SvCall = uninit;
+            call.function = f;
+            call.op = op;
+            var n: u64 = op -> shape -> count;
+            call.type = sv_vector_text(
+                f -> stage,
+                n,
+                ll_type(f -> stage, op -> shape -> base)
+            );
+            call.predicate = sv_vector_text(f -> stage, n, "i1");
+            call.bytes = sv_vector_text(f -> stage, n, "i8");
+            var i: usize = 0usize;
+            while i < e -> arg_count {
+                call.args[i] = ll_value(f, e -> args[i]);
+                i = i + 1usize;
+            }
+            if !ll_ok(f -> stage) {
+                return "";
+            }
+            var result: SvValue = sv_emit(read call, op -> code);
+            return result.operand;
+        }
+    }
+}
+fn sv_load(call: read SvCall, i: usize, mask: bool) -> SvValue access(edit, SvArena) {
+    var f: *LlFunction = call.function;
+    var type: *u8 = call.type;
+    if mask {
+        type = call.bytes;
+    }
+    var value: *u8 = ll_register(f);
+    ll_line(f, value, "load ");
+    ll_text(f, type);
+    ll_text(f, ", ptr ");
+    ll_text(f, call.args[i]);
+    ll_text(f, ", align 1\n");
+    if mask {
+        value = ll_convert(f, "trunc", type, value, call.predicate);
+    }
+    return make SvValue {
+        operand: value
+    };
+}
+fn sv_store(call: read SvCall, value: read SvValue, mask: bool) -> SvValue access(edit, SvArena) {
+    var f: *LlFunction = call.function;
+    var type: *u8 = call.type;
+    var operand: *u8 = value.operand;
+    if mask {
+        type = call.bytes;
+        operand = ll_convert(f, "zext", call.predicate, operand, type);
+    }
+    ll_text(f, "  store ");
+    ll_text(f, type);
+    ll_text(f, " ");
+    ll_text(f, operand);
+    ll_text(f, ", ptr ");
+    ll_text(f, call.args[0usize]);
+    ll_text(f, ", align 1\n");
+    return make SvValue {
+        operand: ""
+    };
+}
+fn sv_arithmetic(call: read SvCall, left: read SvValue, right: read SvValue) -> SvValue access(
+    edit,
+    SvArena
+) {
+    var element: *CrustType = call.op -> shape -> base;
+    var index: usize = call.op -> code as usize;
+    var opcode: *u8 = LL_BINARY[index];
+    if crust_type_float(element) {
+        opcode = LL_FLOAT[index];
+    } else if crust_type_signed(element) {
+        opcode = LL_SIGNED[index];
+    }
+    return make SvValue {
+        operand: ll_instruction(
+            call.function,
+            opcode,
+            call.type,
+            left.operand,
+            right.operand
+        )
+    };
+}
+fn sv_splat(call: read SvCall) -> SvValue access(edit, SvArena) {
+    var f: *LlFunction = call.function;
+    var count: u64 = call.op -> shape -> count;
+    var one: *u8 = ll_register(f);
+    ll_line(f, one, "insertelement ");
+    ll_text(f, call.type);
+    ll_text(f, " poison, ");
+    ll_text(f, ll_type(f -> stage, call.op -> shape -> base));
+    ll_text(f, " ");
+    ll_text(f, call.args[1usize]);
+    ll_text(f, ", i32 0\n");
+    var value: *u8 = ll_register(f);
+    ll_line(f, value, "shufflevector ");
+    ll_text(f, call.type);
+    ll_text(f, " ");
+    ll_text(f, one);
+    ll_text(f, ", ");
+    ll_text(f, call.type);
+    ll_text(f, " poison, ");
+    ll_text(f, sv_vector_text(f -> stage, count, "i32"));
+    ll_text(f, " zeroinitializer\n");
+    return make SvValue {
+        operand: value
+    };
+}
+fn sv_select(call: read SvCall, mask: read SvValue, a: read SvValue, b: read SvValue) -> SvValue access(
+    edit,
+    SvArena
+) {
+    var f: *LlFunction = call.function;
+    var value: *u8 = ll_register(f);
+    ll_line(f, value, "select ");
+    ll_text(f, call.predicate);
+    ll_text(f, " ");
+    ll_text(f, mask.operand);
+    ll_text(f, ", ");
+    ll_text(f, call.type);
+    ll_text(f, " ");
+    ll_text(f, a.operand);
+    ll_text(f, ", ");
+    ll_text(f, call.type);
+    ll_text(f, " ");
+    ll_text(f, b.operand);
+    ll_text(f, "\n");
+    return make SvValue {
+        operand: value
+    };
+}
+fn sv_reduce(call: read SvCall, mask: read SvValue, all: bool) -> SvValue access(edit, SvArena) {
+    var f: *LlFunction = call.function;
+    var type: *u8 = ll_join(
+        f -> stage,
+        "i",
+        ll_number(f -> stage, call.op -> shape -> count)
+    );
+    var bits: *u8 = ll_convert(f, "bitcast", call.predicate, mask.operand, type);
+    var test: *u8 = "icmp ne";
+    var target: *u8 = "0";
+    if all {
+        test = "icmp eq";
+        target = "-1";
+    }
+    return make SvValue {
+        operand: ll_boolean(f, ll_instruction(f, test, type, bits, target))
+    };
+}

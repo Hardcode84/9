@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record RrConstant {
+    context: *CrustContext;
+    user: *u8;
+    lookup: fn(*u8, *CrustName, *u64) -> bool;
+}
+
+fn rr_bound_error(c: *RrConstant, e: *CrustExpr, text: *u8) -> u64 {
+    if c -> context -> error_count == 0usize {
+        crust_set_error(c -> context, e -> loc.source, e -> loc.offset, text);
+    }
+    return 0u64;
+}
+fn rr_bound_compare(c: *RrConstant, e: *CrustExpr, a: u64, b: u64) -> u64 {
+    var op: u32 = e -> op;
+    if op == CRUST_OP_EQ {
+        return (a == b) as u64;
+    }
+    if op == CRUST_OP_NE {
+        return (a != b) as u64;
+    }
+    if op == CRUST_OP_LT {
+        return (a < b) as u64;
+    }
+    if op == CRUST_OP_GT {
+        return (a > b) as u64;
+    }
+    if op == CRUST_OP_LE {
+        return (a <= b) as u64;
+    }
+    if op == CRUST_OP_GE {
+        return (a >= b) as u64;
+    }
+    return rr_bound_error(c, e, "expected a constant comparison");
+}
+fn rr_bound_integer(c: *RrConstant, e: *CrustExpr, a: u64, b: u64, bits: u64) -> u64 {
+    var op: u32 = e -> op;
+    if op == CRUST_OP_ADD {
+        return a + b;
+    }
+    if op == CRUST_OP_SUB {
+        return a - b;
+    }
+    if op == CRUST_OP_MUL {
+        return a * b;
+    }
+    if op == CRUST_OP_BIT_AND {
+        return a & b;
+    }
+    if op == CRUST_OP_BIT_OR {
+        return a | b;
+    }
+    if op == CRUST_OP_BIT_XOR {
+        return a ^ b;
+    }
+    if op == CRUST_OP_SHL && b < bits {
+        return a << b;
+    }
+    if op == CRUST_OP_SHR && b < bits {
+        return a >> b;
+    }
+    if op == CRUST_OP_DIV && b != 0u64 {
+        return a / b;
+    }
+    if op == CRUST_OP_REM && b != 0u64 {
+        return a % b;
+    }
+    return rr_bound_error(c, e, "invalid usize constant operation");
+}
+fn rr_bound_binary(
+    c: *RrConstant,
+    e: *CrustExpr,
+    predicate: bool,
+    evaluate: bool,
+    depth: u32,
+    bits: u64
+) -> u64 {
+    if predicate && (e -> op == CRUST_OP_AND || e -> op == CRUST_OP_OR) {
+        var left: bool = rr_bound_value(c, e -> left, true, evaluate, depth) != 0u64;
+        if left == (e -> op == CRUST_OP_OR) {
+            rr_bound_value(c, e -> right, true, false, depth);
+            return left as u64;
+        }
+        return rr_bound_value(c, e -> right, true, evaluate, depth);
+    }
+    var a: u64 = rr_bound_value(c, e -> left, false, evaluate, depth);
+    var b: u64 = rr_bound_value(c, e -> right, false, evaluate, depth);
+    if predicate {
+        return rr_bound_compare(c, e, a, b);
+    }
+    if !evaluate && e -> op <= CRUST_OP_BIT_XOR {
+        return 0u64;
+    }
+    return rr_bound_integer(c, e, a, b, bits) & (~0u64 >> (64u64 - bits));
+}
+
+// Check both branches. An unevaluated operand cannot cause an arithmetic trap.
+fn rr_bound_value(
+    c: *RrConstant,
+    e: *CrustExpr,
+    predicate: bool,
+    evaluate: bool,
+    depth: u32
+) -> u64 {
+    if c -> context -> error_count != 0usize {
+        return 0u64;
+    }
+    if depth >= 256u32 {
+        return rr_bound_error(c, e, "constant expression depth exceeded");
+    }
+    var bits: u64 = c -> context -> builtins[CRUST_T_USIZE as usize].size * 8u64;
+    if e -> kind == CRUST_E_GROUP {
+        return rr_bound_value(c, e -> left, predicate, evaluate, depth + 1u32);
+    }
+    if e -> kind == CRUST_E_BINARY {
+        return rr_bound_binary(c, e, predicate, evaluate, depth + 1u32, bits);
+    }
+    if !predicate && e -> kind == CRUST_E_INTEGER && e -> literal_type == CRUST_T_USIZE && e -> integer <= (
+        ~0u64 >> (64u64 - bits)
+    ) {
+        return e -> integer;
+    }
+    var value: u64 = 0u64;
+    if !predicate && e -> kind == CRUST_E_NAME && c -> lookup != null(
+        fn(*u8, *CrustName, *u64) -> bool
+    ) && c -> lookup(c -> user, e -> name, &value) {
+        return value;
+    }
+    return rr_bound_error(c, e, "expected a compile-time usize expression or predicate");
+}
+
+fn rr_constant(c: *RrConstant, e: *CrustExpr, predicate: bool) -> u64 {
+    return rr_bound_value(c, e, predicate, true, 0u32);
+}

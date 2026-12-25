@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Return true if the input contains an LF and each LF follows a CR.
+fn simd_dos_lines!(N: usize)(s: *u8, n: usize) -> bool {
+    if n == 0usize || s[0usize] == 10u8 {
+        return false;
+    }
+    var cr: Simd!(u8, N) = uninit;
+    var lf: Simd!(u8, N) = uninit;
+    var current: Simd!(u8, N) = uninit;
+    var previous: Simd!(u8, N) = uninit;
+    var mask: Mask!(N) = uninit;
+    simd_splat!(u8, N)(&cr, 13u8);
+    simd_splat!(u8, N)(&lf, 10u8);
+    var found: bool = false;
+    var i: usize = 1usize;
+    while i < n {
+        var count: usize = n - i;
+        if count >= N {
+            count = N;
+            simd_load!(u8, N)(&current, &s[i]);
+            simd_load!(u8, N)(&previous, &s[i - 1usize]);
+        } else {
+            simd_load_partial!(u8, N)(&current, &s[i], count);
+            simd_load_partial!(u8, N)(&previous, &s[i - 1usize], count);
+        }
+        simd_eq!(u8, N)(&mask, &current, &lf);
+        if simd_any!(N)(&mask) {
+            found = true;
+            simd_select!(u8, N)(&previous, &mask, &previous, &cr);
+            simd_eq!(u8, N)(&mask, &previous, &cr);
+            if !simd_all!(N)(&mask) {
+                return false;
+            }
+        }
+        i = i + count;
+    }
+    return found;
+}

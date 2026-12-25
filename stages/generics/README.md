@@ -9,7 +9,7 @@ The [generics tutorial](../../examples/generics/README.md) builds two typed pair
 from one source definition. Start there for a complete compilation program.
 
 The stage reads generic declarations and creates concrete declarations for each
-ordered type argument list. It uses the external reader and the public compiler
+ordered argument list. It uses the external reader and the public compiler
 API. The C99 seed remains unchanged. Ownership checks and backend selection are
 separate stages.
 
@@ -30,11 +30,11 @@ use `!(Key, Value)`. Argument order must match parameter order. Each declaration
 has its own parameter scope. Parameters must have distinct names and cannot
 share the declaration name or a local value name. Fields have their own scope.
 
-The grammar accepts explicit type arguments. Parentheses are required; a final
+The grammar accepts explicit arguments. Parentheses are required. A final
 comma is permitted. Types include scalar, pointer, array, function, record, and
 nested generic record types. A generic function application is a function value;
 ordinary calls, indexing, and field selection follow the usual expression rules.
-Default arguments, inferred arguments, value parameters, constraints, parameter
+Default arguments, inferred arguments, general trait constraints, parameter
 packs, generic extern functions, and overload selection receive diagnostics.
 
 A source program is one explicit set of input files and imported bindings. All
@@ -42,6 +42,37 @@ input files share a top-level scope. Generic declarations are found by name in
 that scope. The root selects inputs; each source declares its own generics.
 Top-level names must be unique, and local names cannot hide them. Free names in
 a generic body resolve in this fixed input environment.
+
+## Integer parameters and requirements
+
+Give each integer parameter an integer type. Use a literal or an enclosing
+integer parameter as the argument. An unsuffixed decimal literal takes the
+declared type. A typed argument must have that exact type. Use a minus sign
+for negative literals of signed types. The stage checks the range against
+the target layout. A parameter can occur in an expression or in a nested
+application. Use a `usize` parameter for an array count.
+
+```crust
+record Matrix!(T, R: usize, C: usize) {
+    rows: [[T; C]; R];
+}
+fn entries!(R: usize, C: usize)() -> usize {
+    return R * C;
+}
+```
+
+For example, `Matrix!(u8, 3, 5)` contains 15 bytes. The arguments `3` and
+`3usize` select the same instance for `R`. The key includes the integer type,
+sign, and magnitude. The stage normalizes negative zero to zero.
+
+Use `T: number` to require a fixed-width integer, `f32`, or `f64`.
+After a parameter list with an annotation, use `where` to specify a
+requirement. Put it before the record body or the function parameter list.
+The [SIMD records](../../lib/simd/simd.crs) show this form. The stage checks
+the requirement once per instance. Use `usize` arithmetic and bit operations,
+comparisons, and the short-circuit operators `&&` and `||`. Calls and runtime
+values cannot supply a bound. Division by zero and invalid shifts in an
+evaluated expression cause a diagnostic.
 
 ## Compile source inputs
 
@@ -53,9 +84,13 @@ Prepare this package with the [shared stage loader](../build/README.md). Load
 | Call | Contract |
 | --- | --- |
 | `gp_init(program, allocator, namespace)` | Initialize fresh storage. Reserve a distinct unit identity for generated declarations. |
+| `gp_init_target(program, namespace)` | Use two fresh contexts initialized with the same target layout. |
+| `gp_request(program, source)` | Queue one application such as `Matrix!(u8, 3, 5)` before lowering. Read the returned request's declaration after checking. |
 | `gp_read(program, source)` | Copy and parse one complete source. Call once for each selected input before lowering. |
 | `gp_lower(program)` | Close input and replace applications with ordinary concrete declarations. Repeated calls reuse that result. |
 | `gp_check(program)` | Lower if needed, then collect, resolve, and check concrete declarations and all supplied type arguments. |
+| `gp_instances(program)` | After checking, follow `next` to visit each unique instance. Treat the list as read-only. |
+| `gp_instance_argument(program, instance, index, out)` | Read a resolved type and, for an integer argument, the sign and magnitude. Use a zero-based index. |
 | `gp_find(program, name)` | Return a checked ordinary declaration. Report an error when absent. |
 | `gp_destroy(program)` | Release parsed sources and generated declarations. Destroy consumers first. |
 
@@ -86,7 +121,7 @@ before its body is copied. A work list expands referenced instances. Recursive
 references can then select an existing declaration. All output declarations
 enter one seed context before type resolution.
 
-The source cache key consists of the definition and its ordered normalized type
+The source cache key consists of the definition and its ordered normalized
 arguments. Record identity is nominal. Imported aliases of the same record select
 one instance; distinct records with equal layout select different instances.
 Hash matches receive an exact structural comparison. `program.requests`,

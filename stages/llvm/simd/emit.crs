@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn sv_emit(call: read SvCall, code: u32) -> SvValue access(edit, SvArena) {
+    if code == SIMD_SPLAT {
+        var broadcast: SvValue = sv_splat(read call);
+        return sv_store(read call, read broadcast, false);
+    }
+    if code == SIMD_LOAD || code == SIMD_STORE {
+        var copy: SvValue = sv_load(read call, 1usize, false);
+        return sv_store(read call, read copy, false);
+    }
+    if code == SIMD_ANY || code == SIMD_ALL {
+        var flags: SvValue = sv_load(read call, 0usize, true);
+        return sv_reduce(read call, read flags, code == SIMD_ALL);
+    }
+    if code == SIMD_SELECT {
+        var predicate: SvValue = sv_load(read call, 1usize, true);
+        var yes: SvValue = sv_load(read call, 2usize, false);
+        var no: SvValue = sv_load(read call, 3usize, false);
+        var choice: SvValue = sv_select(read call, read predicate, read yes, read no);
+        return sv_store(read call, read choice, false);
+    }
+    var left: SvValue = sv_load(read call, 1usize, false);
+    var right: SvValue = sv_load(read call, 2usize, false);
+    var result: SvValue = sv_arithmetic(read call, read left, read right);
+    return sv_store(read call, read result, sv_comparison(code));
+}

@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: Apache-2.0
+
+domain UnArena(UnCursor, UnOutput, UnIndex);
+record UnCursor {
+    context: *CrustContext;
+    stage: *UnStage;
+    node: *CrustStmt;
+}
+opaque scoped;
+record UnOutput {
+    tail: **CrustStmt;
+    body: *CrustStmt;
+}
+opaque scoped;
+
+record UnIndex {
+    name: *CrustName;
+    value: u64;
+}
+opaque scoped;
+fn un_substitute(clone: *GsClone, e: *CrustExpr, depth: u32) -> *CrustExpr {
+    var index: *UnIndex = clone -> user as *UnIndex;
+    if e -> kind != CRUST_E_NAME || e -> name != index -> name {
+        return gs_clone_standard_expression(clone, e, depth);
+    }
+    var result: *CrustExpr = crust_try_alloc(
+        clone -> context,
+        sizeof(CrustExpr),
+        alignof(CrustExpr)
+    ) as *CrustExpr;
+    if result != null(*CrustExpr) {
+        result -> loc = e -> loc;
+        result -> kind = CRUST_E_INTEGER;
+        result -> literal_type = CRUST_T_USIZE;
+        result -> integer = index -> value;
+    }
+    return result;
+}
+fn un_same_kind(clone: *GsClone, kind: u32) -> u32 {
+    return kind;
+}
+fn un_same_type(clone: *GsClone, t: *CrustTypeSyntax, depth: u32) -> *CrustTypeSyntax {
+    return t;
+}
+
+fn un_lower(stage: *UnStage, context: *CrustContext) -> bool {
+    domain UnArena {
+        edit UnArena {
+            var unit_value: *CrustUnit = context -> units;
+            while unit_value != null(*CrustUnit) {
+                var d: *CrustDecl = unit_value -> declarations;
+                while d != null(*CrustDecl) {
+                    var cursor: UnCursor = make UnCursor {
+                        stage: stage,
+                        context: context,
+                        node: d -> body
+                    };
+                    if !un_walk(mut cursor, 0usize) {
+                        return false;
+                    }
+                    d = d -> next;
+                }
+                unit_value = unit_value -> next;
+            }
+            return true;
+        }
+    }
+}
+fn un_more(cursor: read UnCursor) -> bool access(read, UnArena) {
+    return cursor.node != null(*CrustStmt) && cursor.context -> error_count == 0usize;
+}
+fn un_next(cursor: mut UnCursor) -> unit access(read, UnArena) {
+    cursor.node = cursor.node -> next;
+}
+fn un_child(cursor: read UnCursor, other: bool) -> UnCursor access(read, UnArena) {
+    var node: *CrustStmt = cursor.node -> body;
+    if other {
+        node = cursor.node -> otherwise;
+    }
+    return make UnCursor {
+        stage: cursor.stage,
+        context: cursor.context,
+        node: node
+    };
+}
+fn un_loop(cursor: read UnCursor) -> bool access(read, UnArena) {
+    return cursor.node -> kind == cursor.stage -> kind;
+}
+fn un_kind(cursor: read UnCursor) -> u32 access(read, UnArena) {
+    return cursor.node -> kind;
+}
+fn un_conflict(loop: read UnCursor, cursor: read UnCursor) -> bool access(read, UnArena) {
+    return loop.node -> name == cursor.node -> name;
+}
+fn un_bound(cursor: read UnCursor, end: bool) -> u64 access(edit, UnArena) {
+    var bound: *CrustExpr = cursor.node -> expr;
+    if end {
+        bound = cursor.node -> value;
+    }
+    var computation: RrConstant = make RrConstant {
+        context: cursor.context,
+        user: null(*u8),
+        lookup: null(fn(*u8, *CrustName, *u64) -> bool)
+    };
+    return rr_constant(&computation, bound, false);
+}
+fn un_ok(cursor: read UnCursor) -> bool access(read, UnArena) {
+    return cursor.context -> error_count == 0usize;
+}
+fn un_error(cursor: read UnCursor, code: u32) -> bool access(edit, UnArena) {
+    var text: *u8 = "unroll syntax depth exceeded";
+    if code == 1u32 {
+        text = "reversed unroll range";
+    }
+    if code == 2u32 {
+        text = "unroll expansion budget exceeded";
+    }
+    if code == 3u32 {
+        text = "jump crosses unroll boundary or duplicates a label";
+    }
+    if code == 4u32 {
+        text = "unroll index conflicts with a nested binding";
+    }
+    gs_error(cursor.context, &cursor.node -> loc, text);
+    return false;
+}
+fn un_remaining(cursor: read UnCursor) -> u64 access(read, UnArena) {
+    return cursor.stage -> remaining;
+}
+fn un_begin(cursor: read UnCursor, cost: u64) -> UnOutput access(edit, UnArena) {
+    cursor.stage -> remaining = cursor.stage -> remaining - cost;
+    var node: *CrustStmt = cursor.node;
+    var body: *CrustStmt = node -> body;
+    node -> kind = CRUST_S_BLOCK;
+    node -> body = null(*CrustStmt);
+    node -> expr = null(*CrustExpr);
+    node -> value = null(*CrustExpr);
+    return make UnOutput {
+        body: body,
+        tail: &node -> body
+    };
+}
+fn un_append(cursor: read UnCursor, output: mut UnOutput, value: u64) -> bool access(
+    edit,
+    UnArena
+) {
+    var index: UnIndex = make UnIndex {
+        name: cursor.node -> name,
+        value: value
+    };
+    var clone: GsClone = make GsClone {
+        context: cursor.context,
+        user: &index as *u8,
+        type_syntax: un_same_type,
+        expression: un_substitute,
+        statement: null(fn(*GsClone, *CrustStmt, *CrustStmt) -> unit),
+        kind: un_same_kind,
+        body: null(fn(*GsClone, *CrustDecl, u32) -> *CrustStmt)
+    };
+    var block: *CrustStmt = gs_clone_statements(&clone, output.body, 0u32);
+    if block == null(*CrustStmt) {
+        return false;
+    }
+    * output.tail = block;
+    output.tail = &block -> next;
+    return true;
+}
+fn un_end(cursor: read UnCursor) -> unit access(edit, UnArena) {
+    cursor.node -> name = null(*CrustName);
+}
+
+fn un_expr_cost(c: *CrustContext, e: *CrustExpr, depth: u32) -> u64 {
+    if e == null(*CrustExpr) || !gs_depth(c, &e -> loc, depth) {
+        return 0u64;
+    }
+    var cost: u64 = 1u64 + un_expr_cost(c, e -> left, depth + 1u32) + un_expr_cost(
+        c,
+        e -> right,
+        depth + 1u32
+    );
+    var init: *CrustInit = e -> inits;
+    while init != null(*CrustInit) {
+        cost = cost + 1u64 + un_expr_cost(c, init -> value, depth + 1u32);
+        init = init -> next;
+    }
+    var i: usize = 0usize;
+    while i < e -> arg_count {
+        cost = cost + un_expr_cost(c, e -> args[i], depth + 1u32);
+        i = i + 1usize;
+    }
+    return cost;
+}
+fn un_weight(cursor: read UnCursor) -> u64 access(edit, UnArena) {
+    return 1u64 + un_expr_cost(cursor.context, cursor.node -> expr, 0u32) + un_expr_cost(
+        cursor.context,
+        cursor.node -> value,
+        0u32
+    );
+}

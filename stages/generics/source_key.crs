@@ -30,7 +30,7 @@ fn gp_type_hash(
         hash,
         gp_type_hash(program, (*syntax).base, depth + 1u32, remaining) as u64
     );
-    if kind == CRUST_T_ARRAY {
+    if kind == CRUST_T_ARRAY || kind >= CRUST_T_END {
         return gs_mix(hash, (*syntax).count);
     }
     if kind != CRUST_T_FUNCTION {
@@ -63,7 +63,7 @@ fn gp_type_equal(left: *CrustTypeSyntax, right: *CrustTypeSyntax) -> bool {
     if kind == CRUST_T_NAME {
         return (*left).name == (*right).name;
     }
-    if kind == CRUST_T_ARRAY && (*left).count != (*right).count {
+    if (kind == CRUST_T_ARRAY || kind >= CRUST_T_END) && (*left).count != (*right).count {
         return false;
     }
     if !gp_type_equal((*left).base, (*right).base) {

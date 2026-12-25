@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+
+var first: usize = stage -> sources.count;
+stage_api(stage, "crust0.crs");
+stage_include(stage, "../reader/sources.crs");
+stage_source(stage, "../reader/bounds.crs");
+stage_include(stage, "../generics/clone-sources.crs");
+stage_sources_since(stage, first, "raw");
+stage_include(stage, "sources.crs");
+stage_interface(stage, "api.crs");

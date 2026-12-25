@@ -24,6 +24,14 @@ punctuation uses its ASCII value. The `RR_*` constants describe other tokens.
 `rr_name`, and `rr_is_name` provide token access. `rr_expect` takes a complete
 error message. `rr_error` retains a diagnostic at an original source offset.
 
+Use `rr_parameter_list` to read a list with a custom argument reader.
+Supply a null callback for the ordinary type grammar. The optional
+`CrustReader.array_bound` callback handles an array count after the
+standard forms fail to match. Return true after consuming the count and
+the closing bracket. Return false without consuming input to decline it.
+Two consecutive dots end the expression before the first dot. A statement
+hook can then read a range.
+
 `CrustReaderHooks` supplies callbacks for a declaration, statement, prefix
 expression, type, or function ending. Each set has its own `user` pointer and
 `next` pointer. The root owns this finite chain and selects its order. The first

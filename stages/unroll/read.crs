@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn un_init(stage: *UnStage, syntax: *CrustContext, output: *CrustContext, budget: u64) -> bool {
+    stage -> remaining = budget;
+    stage -> source_kind = crust_allocate_kinds(syntax, 1u32);
+    stage -> kind = stage -> source_kind;
+    if syntax != output {
+        stage -> kind = crust_allocate_kinds(output, 1u32);
+    }
+    return stage -> source_kind != 0u32 && stage -> kind != 0u32;
+}
+
+fn un_read(r: *CrustReader, user: *u8) -> *CrustStmt {
+    if !rr_is_name(r, "unroll") {
+        return null(*CrustStmt);
+    }
+    var probe: CrustReader = *r;
+    if !rr_next(&probe) || probe.token.kind != RR_NAME {
+        return null(*CrustStmt);
+    }
+    var stage: *UnStage = user as *UnStage;
+    var node: *CrustStmt = rr_new_stmt(r, stage -> source_kind, r -> token.offset);
+    if node == null(*CrustStmt) || !rr_next(r) {
+        return null(*CrustStmt);
+    }
+    domain UnReaderArena {
+        edit UnReaderArena {
+            var parser: UnReader = make UnReader {
+                reader: r,
+                node: node
+            };
+            if un_parse(read parser) {
+                return node;
+            }
+        }
+    }
+    return null(*CrustStmt);
+}
+
+domain UnReaderArena(UnReader);
+record UnReader {
+    reader: *CrustReader;
+    node: *CrustStmt;
+}
+opaque scoped;
+
+fn un_read_index(parser: read UnReader) -> bool access(edit, UnReaderArena) {
+    var r: *CrustReader = parser.reader;
+    parser.node -> name = rr_name(r);
+    if !rr_is_name(r, "in") {
+        rr_error(r, r -> token.offset, "expected 'in' after unroll index");
+        return false;
+    }
+    return rr_next(r);
+}
+
+fn un_read_bound(parser: read UnReader, upper: bool) -> bool access(edit, UnReaderArena) {
+    var e: *CrustExpr = rr_expression(parser.reader);
+    if upper {
+        parser.node -> value = e;
+    } else {
+        parser.node -> expr = e;
+    }
+    return e != null(*CrustExpr);
+}
+
+fn un_dot(parser: read UnReader) -> bool access(edit, UnReaderArena) {
+    return rr_expect(parser.reader, RR_DOT, "expected '..' in unroll range");
+}
+
+fn un_read_block(parser: read UnReader) -> bool access(edit, UnReaderArena) {
+    parser.node -> body = rr_block(parser.reader);
+    return !parser.reader -> failed;
+}
+
+fn un_hooks(stage: *UnStage, hooks: *CrustReaderHooks) -> unit {
+    *hooks = make CrustReaderHooks {
+        next: null(*CrustReaderHooks),
+        function_end: null(fn(*CrustReader, *CrustDecl, *u8) -> bool),
+        user: stage as *u8,
+        declaration: null(fn(*CrustReader, *u8) -> *CrustDecl),
+        statement: un_read,
+        prefix: null(fn(*CrustReader, *u8) -> *CrustExpr),
+        type_syntax: null(fn(*CrustReader, *u8) -> *CrustTypeSyntax)
+    };
+}
+fn un_read_source(stage: *UnStage, context: *CrustContext, source: *CrustSource) -> bool {
+    var hooks: CrustReaderHooks = uninit;
+    un_hooks(stage, &hooks);
+    return rr_read(context, source, 0usize, source -> size, &hooks) != null(*CrustUnit);
+}

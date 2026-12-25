@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Register complete checked declarations in this context before building.
+// Registration storage lives in the context. Keep all providers live through emission.
+extern fn llvm_simd_init(backend: *SimdBackend, context: *CrustContext) -> bool = "llvm_simd_init";
+extern fn llvm_simd_build(
+    backend: *SimdBackend,
+    entry: *CrustDecl,
+    options: *BackendOptions
+) -> i32 = "llvm_simd_build";

@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: Apache-2.0
+
+host_source(run, "../stages/build/load.crs");
+if run -> argc < 1i32 || !stage_setup(run, "..") {
+    return 1i32;
+};
+var session: *StageSession = stage_open(run, "..", "../build/stage-cache");
+host_source(run, "../stages/generics/model.crs");
+host_source(run, "../stages/generics/source_model.crs");
+host_source(run, "../stages/generics/source_api.crs");
+host_source(run, "../stages/unroll/generics-api.crs");
+if session == null(*StageSession) || !stage_import(session, "stages/unroll/generics-package.crs") {
+    return 1i32;
+};
+var program: GsProgram = uninit;
+gp_init(&program, null(*CrustAllocator), 40u64);
+var library: *CrustSource = host_input(run, "../lib/simd/simd.crs", 1u64);
+var input: *CrustSource = host_input(run, run -> argv[0usize], 2u64);
+var success: bool = library != null(*CrustSource) && input != null(*CrustSource) && gu_init(
+    &program,
+    1048576u64
+) && gu_read(&program, library) && gu_read(&program, input) && gu_check(&program);
+var entry: *CrustDecl = gp_find(&program, "main");
+if success && entry != null(*CrustDecl) {
+    var evaluator: *u8 = crust_eval_create(&program.context, null(*CrustEvalOptions));
+    var argc: i32 = 0i32;
+    var argv: **u8 = null(**u8);
+    var args: [*u8; _] = {
+        &argc as *u8,
+        &argv as *u8
+    };
+    var result: i32 = 1i32;
+    success = evaluator != null(*u8) && crust_eval_call(
+        evaluator,
+        entry,
+        &args[0usize],
+        2usize,
+        &result as *u8
+    ) && result == 0i32;
+    if evaluator != null(*u8) {
+        crust_eval_destroy(evaluator);
+    }
+} else {
+    success = false;
+};
+host_source(run, "../api/crust0_x64.crs");
+if success && run -> argc == 2i32 {
+    var path: *u8 = host_path(run, run -> argv[1usize]);
+    success = path != null(*u8) && stage_import(session, "stages/asm/package.crs");
+    if success {
+        var file: *u8 = native_fopen(path, "wb");
+        if file == null(*u8) {
+            crust_set_error(
+                &program.context,
+                null(*CrustSource),
+                0usize,
+                "cannot open assembly output"
+            );
+            success = false;
+        } else {
+            success = crust_x64_emit(&program.context, file, entry);
+            if native_fclose(file) != 0i32 {
+                crust_set_error(
+                    &program.context,
+                    null(*CrustSource),
+                    0usize,
+                    "cannot close assembly output"
+                );
+                success = false;
+            }
+        }
+    }
+};
+if program.syntax.error_count != 0usize {
+    crust_run_diagnostic(&program.syntax);
+};
+if program.context.error_count != 0usize {
+    crust_run_diagnostic(&program.context);
+};
+gp_destroy(&program);
+if !success {
+    return 1i32;
+};
+return 0i32;

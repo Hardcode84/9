@@ -10,23 +10,33 @@ fn llvm_backend_output(
 ) -> i32 {
     var stage: LlStage = uninit;
     ll_init(&stage, context);
+    var result: i32 = llvm_emit_stage(&stage, entry, options, compile);
+    ll_destroy(&stage);
+    return result;
+}
+
+// Use a fully configured live emitter. The caller retains its storage.
+fn llvm_emit_stage(
+    stage: *LlStage,
+    entry: *CrustDecl,
+    options: *BackendOptions,
+    compile: fn(*CDriver, *u8, *u8, u32) -> bool
+) -> i32 {
     var driver: CDriver = make CDriver {
-        stage: &stage.memory,
+        stage: &stage -> memory,
         options: options,
         command: null(**u8),
         temporary: null(*CDriverTemp),
         process_status: 0i32
     };
-    var success: bool = c_driver_validate(&driver) && ll_emit(&stage, entry);
+    var success: bool = c_driver_validate(&driver) && ll_emit(stage, entry);
     if success {
         c_buffer_bytes(
-            &stage.memory.header,
-            stage.memory.body.data,
-            stage.memory.body.size
+            &stage -> memory.header,
+            stage -> memory.body.data,
+            stage -> memory.body.size
         );
-        success = ll_ok(&stage);
+        success = ll_ok(stage);
     }
-    var result: i32 = c_driver_finish(&driver, success, compile);
-    ll_destroy(&stage);
-    return result;
+    return c_driver_finish(&driver, success, compile);
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn gp_reader_application(reader: *CrustReader, application: *CrustTypeSyntax) -> bool {
+fn gp_reader_application(reader: *CrustReader, application: *CrustTypeSyntax, user: *u8) -> bool {
     if !rr_expect(reader, RR_BANG, "expected '!'") || !rr_expect(
         reader,
         RR_LPAREN,
@@ -16,7 +16,7 @@ fn gp_reader_application(reader: *CrustReader, application: *CrustTypeSyntax) ->
         );
         return false;
     }
-    return rr_type_parameters(reader, application);
+    return rr_parameter_list(reader, application, gp_argument_syntax, user);
 }
 
 fn gp_reader_type(reader: *CrustReader, user: *u8) -> *CrustTypeSyntax {
@@ -32,7 +32,7 @@ fn gp_reader_type(reader: *CrustReader, user: *u8) -> *CrustTypeSyntax {
         return result;
     }
     (*result).name = rr_name(reader);
-    if (*reader).token.kind == RR_BANG && !gp_reader_application(reader, result) {
+    if (*reader).token.kind == RR_BANG && !gp_reader_application(reader, result, user) {
         return null(*CrustTypeSyntax);
     }
     if (*reader).failed {
@@ -59,7 +59,7 @@ fn gp_reader_prefix(reader: *CrustReader, user: *u8) -> *CrustExpr {
             return null(*CrustExpr);
         }
         (*application).name = (*result).name;
-        if !gp_reader_application(reader, application) {
+        if !gp_reader_application(reader, application, user) {
             return null(*CrustExpr);
         }
         (*result).syntax_type = application;
@@ -105,6 +105,9 @@ fn gp_reader_parameter_list(
             if (*reader).failed {
                 return false;
             }
+            if !gp_grow_kinds(reader, parameters, capacity) {
+                return false;
+            }
             (*parameters).names = crust_try_grow_array(
                 (*reader).context,
                 (*parameters).names as *u8,
@@ -120,6 +123,9 @@ fn gp_reader_parameter_list(
         }
         var name: *CrustName = gp_reader_parameter(reader, &names, declaration);
         if name == null(*CrustName) {
+            return false;
+        }
+        if !gp_read_parameter_kind(reader, parameters, capacity) {
             return false;
         }
         (*parameters).names[(*parameters).count] = name;
@@ -187,7 +193,14 @@ fn gp_reader_header(reader: *CrustReader, program: *GsProgram) -> *CrustDecl {
         return null(*CrustDecl);
     }
     (*declaration).name = rr_name(reader);
+    reader -> array_bound = null(fn(*CrustReader, *CrustTypeSyntax) -> bool);
     var parameters: *GpParameters = gp_reader_parameters(reader, declaration);
+    if parameters != null(*GpParameters) && parameters -> kinds != null(*u32) {
+        reader -> array_bound = gp_bound;
+        if rr_is_name(reader, "where") && rr_next(reader) {
+            parameters -> requirement = rr_expression(reader);
+        }
+    }
     if (*reader).failed {
         return null(*CrustDecl);
     }
@@ -206,6 +219,7 @@ fn gp_reader_header(reader: *CrustReader, program: *GsProgram) -> *CrustDecl {
 fn gp_reader_declaration(reader: *CrustReader, user: *u8) -> *CrustDecl {
     var token: u32 = (*reader).token.kind;
     if token != RR_RECORD && token != RR_FN && token != RR_EXTERN {
+        reader -> array_bound = null(fn(*CrustReader, *CrustTypeSyntax) -> bool);
         return null(*CrustDecl);
     }
     var declaration: *CrustDecl = gp_reader_header(reader, user as *GsProgram);
@@ -281,7 +295,13 @@ fn gp_read_with_hooks(program: *GsProgram, source: *CrustSource, hooks: *CrustRe
 
 // Copy and parse one source. Keep the program live through lowering and checking.
 fn gp_read(program: *GsProgram, source: *CrustSource) -> bool {
-    var hooks: CrustReaderHooks = make CrustReaderHooks {
+    var hooks: CrustReaderHooks = uninit;
+    gp_hooks(program, &hooks);
+    return gp_read_with_hooks(program, source, &hooks);
+}
+
+fn gp_hooks(program: *GsProgram, hooks: *CrustReaderHooks) -> unit {
+    *hooks = make CrustReaderHooks {
         next: null(*CrustReaderHooks),
         function_end: null(fn(*CrustReader, *CrustDecl, *u8) -> bool),
         user: program as *u8,
@@ -290,5 +310,4 @@ fn gp_read(program: *GsProgram, source: *CrustSource) -> bool {
         prefix: gp_reader_prefix,
         type_syntax: gp_reader_type
     };
-    return gp_read_with_hooks(program, source, &hooks);
 }

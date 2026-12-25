@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+
+var first: usize = stage -> sources.count;
+stage_include(stage, "../../c/sources.crs");
+stage_include(stage, "../emitter-sources.crs");
+stage_source(stage, "../output.crs");
+stage_source(stage, "../target_wasm32.crs");
+stage_sources_since(stage, first, "raw");
+stage_include(stage, "sources.crs");
+stage_source_with_option(stage, "wasm32.crs", "raw");

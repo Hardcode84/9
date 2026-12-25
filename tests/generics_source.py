@@ -204,6 +204,24 @@ def run_rejection(suite, driver, name, contents, diagnostic, mode="check"):
 
 
 def check_native(suite, driver):
+    run_success(
+        suite,
+        driver,
+        "integer-arguments",
+        """
+record Grid!(T,R:usize,C:usize){cells:[[T;C];R];}
+fn last!(T,R:usize,C:usize)(g:*Grid!(T,R,C))->*T{
+ return &g->cells[R-1usize][C-1usize];
+}
+fn int_value!(V:i8)()->i8{return V;}
+fn main(argc:i32,argv:**u8)->i32{
+ var g:Grid!(u32,3,5)=uninit;
+ *last!(u32,3usize,5)(&g)=23u32;
+ if g.cells[2usize][4usize]!=23u32 || int_value!(-128)()!=-128i8{return 1i32;}
+ return 0i32;
+}
+""",
+    )
     run_success(suite, driver, "forward-multifile", MULTIFILE)
     run_success(suite, driver, "nested-types-and-functions", NESTED)
     run_success(suite, driver, "recursive-records-and-functions", RECURSIVE)
@@ -215,15 +233,35 @@ def check_native(suite, driver):
 
 def check_syntax(suite, driver):
     cases = (
+        (
+            "value-too-large",
+            "record R!(N:u8){x:u8;} record S{v:R!(256);}",
+            b"outside parameter range",
+        ),
+        (
+            "wrong-value-type",
+            "record R!(N:usize){x:u8;} record S{v:R!(1u32);}",
+            b"integer generic argument",
+        ),
+        ("value-as-type", "record R!(N:usize){x:N;} record S{v:R!(1);}", b"used as a type"),
+        (
+            "type-as-count",
+            "record R!(T,N:usize){x:[T;T];} record S{v:R!(u8,1);}",
+            b"count requires",
+        ),
         ("empty-parameters", "record Pair!() {value:i32;}", b"requires a type parameter"),
         ("duplicate-parameters", "record Pair!(T,T) {value:T;}", b"duplicate generic parameter"),
         ("builtin-parameter", "record Pair!(i32) {value:i32;}", b"expected an identifier"),
         ("keyword-parameter", "record Pair!(while) {value:i32;}", b"expected an identifier"),
         ("parameter-self-name", "record Pair!(Pair) {value:Pair;}", b"conflicts"),
         ("missing-open", "record Pair!T {value:T;}", b"expected '('"),
-        ("typed-parameter", "record Pair!(T:type) {value:T;}", b"expected ')'"),
+        ("typed-parameter", "record Pair!(T:type) {value:T;}", b"expected an integer parameter"),
         ("empty-arguments", "record R {value:Pair!();}", b"requires a type argument"),
-        ("value-argument", "record R {value:Pair!(4usize);}", b"expected a type"),
+        (
+            "value-argument",
+            "record Pair!(T) {value:T;} record R {value:Pair!(4usize);}",
+            b"expected a type",
+        ),
         ("generic-extern", 'extern fn call!(T)(x:T)->T="call";', b"extern functions cannot"),
         ("missing-close", "record R {value:Pair!(i32;}", b"expected ')'"),
     )

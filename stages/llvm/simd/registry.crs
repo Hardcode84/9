@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record SvTable {
+    types: CrustMap;
+    operations: CrustMap;
+    context: *CrustContext;
+    frozen: bool;
+}
+record SvOperation {
+    shape: *CrustType;
+    code: u32;
+}
+fn llvm_simd_init(backend: *SimdBackend, context: *CrustContext) -> bool {
+    var table: *SvTable = crust_try_alloc(context, sizeof(SvTable), alignof(SvTable)) as *SvTable;
+    if table == null(*SvTable) {
+        return false;
+    }
+    table -> context = context;
+    *backend = make SimdBackend {
+        user: table as *u8,
+        vector: sv_vector,
+        mask: sv_mask,
+        operation: sv_operation
+    };
+    return true;
+}
+fn sv_build(
+    backend: *SimdBackend,
+    entry: *CrustDecl,
+    options: *BackendOptions,
+    compile: fn(*CDriver, *u8, *u8, u32) -> bool
+) -> i32 {
+    var table: *SvTable = backend -> user as *SvTable;
+    table -> frozen = true;
+    var stage: LlStage = uninit;
+    ll_init(&stage, table -> context);
+    if table -> operations.count != 0usize {
+        stage.expression = sv_expression;
+        stage.user = backend -> user;
+    }
+    var result: i32 = llvm_emit_stage(&stage, entry, options, compile);
+    ll_destroy(&stage);
+    return result;
+}
+fn sv_fail(t: *SvTable, d: *CrustDecl, message: *u8) -> bool {
+    if d == null(*CrustDecl) {
+        crust_set_error(t -> context, null(*CrustSource), 0usize, message);
+    } else {
+        crust_set_error(t -> context, d -> loc.source, d -> loc.offset, message);
+    }
+    return false;
+}
+fn sv_shape(t: *SvTable, d: *CrustDecl, kind: u32, n: usize) -> bool {
+    if t -> frozen || d == null(*CrustDecl) || d -> kind != CRUST_D_RECORD || d -> type == null(
+        *CrustType
+    ) || d -> field_count != 1usize {
+        return sv_fail(t, d, "invalid SIMD record registration");
+    }
+    var array: *CrustType = d -> fields -> type;
+    if array -> kind != CRUST_T_ARRAY || !sv_shape_valid(
+        kind,
+        n,
+        array -> base -> kind,
+        array -> count,
+        d -> fields -> offset,
+        array -> size,
+        d -> type -> size,
+        array -> align,
+        d -> type -> align
+    ) {
+        return sv_fail(t, d, "SIMD record must contain exactly the registered array");
+    }
+    return crust_try_map_set(t -> context, &t -> types, d as usize, array as *u8);
+}
+fn sv_vector(user: *u8, d: *CrustDecl, element: *CrustType, n: usize) -> bool {
+    var table: *SvTable = user as *SvTable;
+    if element == null(*CrustType) || element -> kind == CRUST_T_BOOL {
+        return sv_fail(table, d, "invalid SIMD element type");
+    }
+    return sv_shape(table, d, element -> kind, n);
+}
+fn sv_mask(user: *u8, d: *CrustDecl, n: usize) -> bool {
+    return sv_shape(user as *SvTable, d, CRUST_T_BOOL, n);
+}
+fn sv_save(t: *SvTable, d: *CrustDecl, shape: *CrustType, code: u32) -> bool {
+    var old: *SvOperation = crust_map_get(&t -> operations, d as usize) as *SvOperation;
+    if old != null(*SvOperation) {
+        return old -> code == code || sv_fail(t, d, "conflicting SIMD operation registration");
+    }
+    var op: *SvOperation = crust_try_alloc(
+        t -> context,
+        sizeof(SvOperation),
+        alignof(SvOperation)
+    ) as *SvOperation;
+    if op == null(*SvOperation) {
+        return false;
+    }
+    op -> shape = shape;
+    op -> code = code;
+    return crust_try_map_set(t -> context, &t -> operations, d as usize, op as *u8);
+}
+fn sv_type(t: *SvTable, fn_type: *CrustType, i: usize) -> *CrustType {
+    if i >= fn_type -> param_count {
+        return null(*CrustType);
+    }
+    var p: *CrustType = fn_type -> params[i];
+    if p -> kind != CRUST_T_POINTER || p -> base -> kind != CRUST_T_RECORD {
+        return null(*CrustType);
+    }
+    return crust_map_get(&t -> types, p -> base -> record_decl as usize) as *CrustType;
+}

@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn llvm_simd_build(backend: *SimdBackend, entry: *CrustDecl, options: *BackendOptions) -> i32 {
+    var t: *SvTable = backend -> user as *SvTable;
+    if !llvm_wasm_options(t -> context, entry, options) {
+        return 1i32;
+    }
+    return sv_build(
+        backend,
+        entry,
+        options,
+        null(fn(*CDriver, *u8, *u8, u32) -> bool)
+    );
+}

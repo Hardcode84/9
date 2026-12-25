@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record UnStage {
+    remaining: u64;
+    source_kind: u32;
+    kind: u32;
+}

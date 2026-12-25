@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record Block!(N: usize) {
+    items: [u32; N];
+}
+
+record Other {
+    items: [u32; 8];
+}
+
+fn combine(d: *Block!(8), a: *Block!(8), b: *Block!(8)) -> unit {
+    var result: Block!(8) = uninit;
+    var i: usize = 0usize;
+    while i < 8usize {
+        result.items[i] = a -> items[i] + b -> items[i];
+        i = i + 1usize;
+    }
+    * d = result;
+}
+
+fn simd_add(d: *Other, a: *Other, b: *Other) -> unit {
+    d -> items[0usize] = a -> items[0usize] - b -> items[0usize];
+}
+
+fn main(argc: i32, argv: **u8) -> i32 {
+    var a: Block!(8) = uninit;
+    var i: usize = 0usize;
+    while i < 8usize {
+        a.items[i] = i as u32;
+        i = i + 1usize;
+    }
+    combine(&a, &a, &a);
+    var b: Other = uninit;
+    b.items[0usize] = a.items[7usize];
+    simd_add(&b, &b, &b);
+    if b.items[0usize] != 0u32 || a.items[7usize] != 14u32 {
+        return 1i32;
+    }
+    return 0i32;
+}

@@ -273,6 +273,9 @@ fn gp_new_instance(
     (*instance).definition = definition;
     (*instance).arguments = arguments;
     (*instance).count = (*source).param_count;
+    if !gp_requirement(instance, program) {
+        return null(*GpInstance);
+    }
     (*instance).generation = (*environment).generation + 1u32;
     (*instance).declaration = gp_instance_declaration(program, (*definition).source);
     if (*instance).declaration == null(*CrustDecl) {
@@ -349,7 +352,13 @@ fn gp_application(clone: *GsClone, source: *CrustTypeSyntax, depth: u32, kind: u
     }
     var index: usize = 0usize;
     while index < (*source).param_count {
-        arguments[index] = gs_clone_type(clone, (*source).params[index], depth + 1u32);
+        arguments[index] = gp_argument(
+            clone,
+            definition,
+            index,
+            source -> params[index],
+            depth + 1u32
+        );
         if arguments[index] == null(*CrustTypeSyntax) {
             return null(*CrustDecl);
         }
@@ -363,6 +372,9 @@ fn gp_application(clone: *GsClone, source: *CrustTypeSyntax, depth: u32, kind: u
 }
 
 fn gp_clone_type(clone: *GsClone, source: *CrustTypeSyntax, depth: u32) -> *CrustTypeSyntax {
+    if source -> kind == CRUST_T_ARRAY && source -> name != null(*CrustName) {
+        return gp_clone_array(clone, source, depth);
+    }
     if (*source).kind != CRUST_T_NAME {
         return gs_clone_standard_type(clone, source, depth);
     }
@@ -376,6 +388,14 @@ fn gp_clone_type(clone: *GsClone, source: *CrustTypeSyntax, depth: u32) -> *Crus
     }
     var parameter: *GsParameter = gp_type_parameter(environment, source);
     if parameter != null(*GsParameter) {
+        if gp_is_value(environment -> program, environment -> arguments[parameter -> index]) {
+            gs_error(
+                clone -> context,
+                &source -> loc,
+                "integer generic parameter used as a type"
+            );
+            return null(*CrustTypeSyntax);
+        }
         return (*environment).arguments[(*parameter).index];
     }
     return gp_named_type(
@@ -416,16 +436,12 @@ fn gp_clone_expression(clone: *GsClone, source: *CrustExpr, depth: u32) -> *Crus
         return gp_clone_name(clone, source, depth);
     }
     var environment: *GpEnvironment = (*clone).user as *GpEnvironment;
-    if crust_map_get(
-        &(*(*environment).definition).bindings,
-        (*source).name as usize
-    ) != null(*u8) {
-        gs_error(
-            (*clone).context,
-            &(*source).loc,
-            "a generic type parameter is not a value"
-        );
-        return null(*CrustExpr);
+    var binding: *GsParameter = crust_map_get(
+        &environment -> definition -> bindings,
+        source -> name as usize
+    ) as *GsParameter;
+    if binding != null(*GsParameter) {
+        return gp_value_expression(clone, source, binding);
     }
     var definition: *GpDefinition = crust_map_get(
         &(*(*environment).program).declarations,

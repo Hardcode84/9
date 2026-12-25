@@ -68,7 +68,9 @@ Select the ownership reader for annotated source:
 build/crust stages/build/run.crs stages/ccn/ownership-tool.crs -w --CCN 15 stages/union/layout_checked.crs
 ```
 
-This tool reads ownership, generic, and owned union syntax. A match with
+This tool reads ownership, generic, owned union, and `unroll` syntax.
+It counts each decision in an unrolled body once. The compile-time range
+adds no runtime decision. A match with
 `N` arms adds `N - 1` decisions. The counter includes decisions in each
 arm. It counts source functions before lowering or generic instantiation. It also
 reads seed declarations and root actions. It executes no input action and

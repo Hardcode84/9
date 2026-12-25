@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Parameter kinds above the integer range describe type arguments.
+const GP_NUMBER: u32 = 19u32;
+fn gp_grow_kinds(r: *CrustReader, p: *GpParameters, capacity: usize) -> bool {
+    if p -> kinds == null(*u32) {
+        return true;
+    }
+    p -> kinds = crust_try_grow_array(
+        r -> context,
+        p -> kinds as *u8,
+        p -> count,
+        capacity,
+        sizeof(u32),
+        alignof(u32)
+    ) as *u32;
+    if p -> kinds == null(*u32) {
+        rr_allocation_failed(r);
+        return false;
+    }
+    return true;
+}
+
+fn gp_read_parameter_kind(r: *CrustReader, p: *GpParameters, capacity: usize) -> bool {
+    var kind: u32 = CRUST_T_UNIT;
+    if rr_take(r, RR_COLON) {
+        if rr_is_name(r, "number") {
+            kind = GP_NUMBER;
+        } else if r -> token.kind == RR_TYPE && r -> token.integer_type <= CRUST_T_USIZE {
+            kind = r -> token.integer_type;
+        } else {
+            rr_error(r, r -> token.offset, "expected an integer parameter type or number");
+            return false;
+        }
+        if !rr_next(r) {
+            return false;
+        }
+        if p -> kinds == null(*u32) {
+            p -> kinds = crust_try_grow_array(
+                r -> context,
+                null(*u8),
+                0usize,
+                capacity,
+                sizeof(u32),
+                alignof(u32)
+            ) as *u32;
+            if p -> kinds == null(*u32) {
+                rr_allocation_failed(r);
+                return false;
+            }
+            var j: usize = 0usize;
+            while j < p -> count {
+                p -> kinds[j] = CRUST_T_UNIT;
+                j = j + 1usize;
+            }
+        }
+    }
+    if p -> kinds != null(*u32) {
+        p -> kinds[p -> count] = kind;
+    }
+    return true;
+}
+
+fn gp_bound(r: *CrustReader, t: *CrustTypeSyntax) -> bool {
+    if r -> token.kind != RR_NAME {
+        return false;
+    }
+    t -> name = rr_name(r);
+    return rr_expect(r, RR_RBRACKET, "expected ']' after array count parameter");
+}
+
+fn gp_argument_syntax(r: *CrustReader, user: *u8) -> *CrustTypeSyntax {
+    var offset: usize = r -> token.offset;
+    var negative: bool = rr_take(r, RR_MINUS);
+    if !negative && r -> token.kind != RR_COUNT && r -> token.kind != RR_INTEGER {
+        return rr_type(r);
+    }
+    if user == null(*u8) || (r -> token.kind != RR_COUNT && r -> token.kind != RR_INTEGER) {
+        rr_error(r, offset, "expected an integer generic argument");
+        return null(*CrustTypeSyntax);
+    }
+    var p: *GsProgram = user as *GsProgram;
+    var result: *CrustTypeSyntax = rr_new_type(r, p -> literal_kind + negative as u32, offset);
+    if result == null(*CrustTypeSyntax) {
+        return result;
+    }
+    result -> count = r -> token.integer;
+    if r -> token.kind == RR_INTEGER {
+        result -> base = rr_new_type(r, r -> token.integer_type, offset);
+    }
+    if !rr_next(r) {
+        return null(*CrustTypeSyntax);
+    }
+    return result;
+}
+
+fn gp_is_value(p: *GsProgram, t: *CrustTypeSyntax) -> bool {
+    return t -> kind == p -> value_kind || t -> kind == p -> value_kind + 1u32;
+}
+
+fn gp_integer_argument(env: *GpEnvironment, s: *CrustTypeSyntax, k: u32) -> *CrustTypeSyntax {
+    var p: *GsProgram = env -> program;
+    var c: *CrustContext = &p -> context;
+    if s -> kind == CRUST_T_NAME && s -> param_count == 0usize {
+        var binding: *GsParameter = gp_type_parameter(env, s);
+        if binding != null(*GsParameter) {
+            var v: *CrustTypeSyntax = env -> arguments[binding -> index];
+            if gp_is_value(p, v) && v -> base -> kind == k {
+                return v;
+            }
+        }
+    }
+    if (s -> kind != p -> literal_kind && s -> kind != p -> literal_kind + 1u32) || (
+        s -> base != null(*CrustTypeSyntax) && s -> base -> kind != k
+    ) {
+        gs_error(c, &s -> loc, "expected an integer generic argument of the declared type");
+        return null(*CrustTypeSyntax);
+    }
+    return gp_normalize_integer(p, s, k);
+}
+
+fn gp_normalize_integer(p: *GsProgram, s: *CrustTypeSyntax, k: u32) -> *CrustTypeSyntax {
+    var c: *CrustContext = &p -> context;
+    var neg: bool = s -> kind != p -> literal_kind;
+    var t: *CrustType = &c -> builtins[k as usize];
+    var limit: u64 = ~0u64 >> (64u64 - crust_type_bits(t) as u64);
+    if crust_type_signed(t) {
+        limit = (limit >> 1u64) + neg as u64;
+    }
+    if s -> count > limit || (neg && !crust_type_signed(t)) {
+        gs_error(c, &s -> loc, "integer generic argument outside parameter range");
+        return null(*CrustTypeSyntax);
+    }
+    var value: *CrustTypeSyntax = crust_try_alloc(
+        c,
+        sizeof(CrustTypeSyntax),
+        alignof(CrustTypeSyntax)
+    ) as *CrustTypeSyntax;
+    if value == null(*CrustTypeSyntax) {
+        return value;
+    }
+    value -> base = crust_try_alloc(c, sizeof(CrustTypeSyntax), alignof(CrustTypeSyntax)) as *CrustTypeSyntax;
+    if value -> base == null(*CrustTypeSyntax) {
+        return null(*CrustTypeSyntax);
+    }
+    value -> loc = s -> loc;
+    value -> base -> kind = k;
+    value -> kind = p -> value_kind + (neg && s -> count != 0u64) as u32;
+    value -> count = s -> count;
+    return value;
+}
+
+fn gp_argument(
+    clone: *GsClone,
+    definition: *GpDefinition,
+    index: usize,
+    s: *CrustTypeSyntax,
+    depth: u32
+) -> *CrustTypeSyntax {
+    var env: *GpEnvironment = clone -> user as *GpEnvironment;
+    var kinds: *u32 = definition -> parameters -> kinds;
+    if kinds != null(*u32) && kinds[index] <= CRUST_T_USIZE {
+        return gp_integer_argument(env, s, kinds[index]);
+    }
+    if s -> kind == env -> program -> literal_kind || s -> kind == env -> program -> literal_kind + 1u32 {
+        gs_error(clone -> context, &s -> loc, "expected a type argument");
+        return null(*CrustTypeSyntax);
+    }
+    var t: *CrustTypeSyntax = gs_clone_type(clone, s, depth);
+    if t != null(*CrustTypeSyntax) && kinds != null(*u32) && kinds[index] == GP_NUMBER && (
+        t -> kind > CRUST_T_F64 || t -> kind == CRUST_T_USIZE || t -> kind == CRUST_T_ISIZE
+    ) {
+        gs_error(clone -> context, &s -> loc, "expected a fixed-width numeric type");
+        return null(*CrustTypeSyntax);
+    }
+    return t;
+}
+
+fn gp_clone_array(clone: *GsClone, s: *CrustTypeSyntax, depth: u32) -> *CrustTypeSyntax {
+    var env: *GpEnvironment = clone -> user as *GpEnvironment;
+    var param: *GsParameter = gp_type_parameter(env, s);
+    if param != null(*GsParameter) {
+        var count: *CrustTypeSyntax = env -> arguments[param -> index];
+        if gp_is_value(env -> program, count) && count -> base -> kind == CRUST_T_USIZE {
+            var result: *CrustTypeSyntax = gs_clone_standard_type(clone, s, depth);
+            if result != null(*CrustTypeSyntax) {
+                result -> name = null(*CrustName);
+                result -> count = count -> count;
+            }
+            return result;
+        }
+    }
+    gs_error(clone -> context, &s -> loc, "array count requires a usize generic parameter");
+    return null(*CrustTypeSyntax);
+}
+
+fn gp_value_expression(clone: *GsClone, s: *CrustExpr, binding: *GsParameter) -> *CrustExpr {
+    var env: *GpEnvironment = clone -> user as *GpEnvironment;
+    var v: *CrustTypeSyntax = env -> arguments[binding -> index];
+    if !gp_is_value(env -> program, v) || s -> kind != CRUST_E_NAME {
+        gs_error(clone -> context, &s -> loc, "a generic type parameter is not a value");
+        return null(*CrustExpr);
+    }
+    var result: *CrustExpr = crust_try_alloc(
+        clone -> context,
+        sizeof(CrustExpr),
+        alignof(CrustExpr)
+    ) as *CrustExpr;
+    if result == null(*CrustExpr) {
+        return result;
+    }
+    result -> loc = s -> loc;
+    result -> kind = CRUST_E_INTEGER;
+    result -> integer = v -> count;
+    result -> literal_type = v -> base -> kind;
+    if v -> kind == env -> program -> value_kind {
+        return result;
+    }
+    var neg: *CrustExpr = crust_try_alloc(
+        clone -> context,
+        sizeof(CrustExpr),
+        alignof(CrustExpr)
+    ) as *CrustExpr;
+    if neg != null(*CrustExpr) {
+        neg -> loc = s -> loc;
+        neg -> kind = CRUST_E_UNARY;
+        neg -> op = CRUST_OP_NEG;
+        neg -> left = result;
+    }
+    return neg;
+}
+
+fn gp_requirement(instance: *GpInstance, p: *GsProgram) -> bool {
+    var condition: *CrustExpr = instance -> definition -> parameters -> requirement;
+    if condition == null(*CrustExpr) {
+        return true;
+    }
+    var env: GpEnvironment = make GpEnvironment {
+        program: p,
+        definition: instance -> definition,
+        arguments: instance -> arguments,
+        generation: 0u32
+    };
+    var check: RrConstant = make RrConstant {
+        context: &p -> context,
+        user: &env as *u8,
+        lookup: gp_constant
+    };
+    if rr_constant(&check, condition, true) == 0u64 {
+        gs_error(
+            &p -> context,
+            &condition -> loc,
+            "generic specialization requirement failed"
+        );
+        return false;
+    }
+    return p -> context.error_count == 0usize;
+}
+
+fn gp_constant(user: *u8, name: *CrustName, out: *u64) -> bool {
+    var env: *GpEnvironment = user as *GpEnvironment;
+    var param: *GsParameter = crust_map_get(&env -> definition -> bindings, name as usize) as *GsParameter;
+    if param == null(*GsParameter) {
+        return false;
+    }
+    var value: *CrustTypeSyntax = env -> arguments[param -> index];
+    if !gp_is_value(env -> program, value) || value -> base -> kind != CRUST_T_USIZE {
+        return false;
+    }
+    * out = value -> count;
+    return true;
+}

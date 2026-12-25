@@ -457,7 +457,9 @@ check-stage: check-examples $(BUILD)/crust0$(EXE)
 	python3 tests/source_order.py --build $(BUILD) --cc '$(CC)' --cflags='$(CFLAGS)' --ldflags='$(LDFLAGS)' --group stage
 	python3 tests/abi.py --build $(BUILD) --cc '$(CC)' --cflags='$(CFLAGS)' --ldflags='$(LDFLAGS)' --amalgamation $(AMALGAMATION)
 
-.PHONY: check-llvm
+.PHONY: check-llvm check-simd
+check-simd: all test-tools
+	python3 tests/simd.py --build $(BUILD) --bun "$(JS_RUNTIME)" $(if $(CRUST_LLVM_DIRECTORY),--llvm "$(CRUST_LLVM_DIRECTORY)")
 
 $(BUILD)/llvm-alloc-wrap.o: tests/c_stage_alloc.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(STRICT) -c $< -o $@
@@ -465,7 +467,7 @@ $(BUILD)/llvm-alloc-wrap.o: tests/c_stage_alloc.c | $(BUILD)
 $(BUILD)/llvm-test-driver$(EXE): $(BUILD)/crust-c$(EXE) tests/llvm_driver.crs tests/llvm_alloc.crs tests/llvm_driver_package.crs $(BUILD)/llvm-alloc-wrap.o test-tools
 	python3 tests/prepare.py --build $(BUILD) --compile-package tests/llvm_driver_package.crs --output $@ --cflags='$(CFLAGS)' --ldflags='$(BUILD)/llvm-alloc-wrap.o -Wl,--wrap=crust0_host_alloc -Wl,--wrap=crust0_host_free $(BUILD)/libcrust0.a $(BUILD)/libcrust0_host.a $(LDFLAGS)'
 
-check-llvm: all test-tools $(BUILD)/llvm-test-driver$(EXE) $(BUILD)/resource-backends$(EXE)
+check-llvm: all test-tools check-simd $(BUILD)/llvm-test-driver$(EXE) $(BUILD)/resource-backends$(EXE)
 	python3 tests/llvm.py --build $(BUILD) $(if $(CRUST_LLVM_DIRECTORY),--llvm "$(CRUST_LLVM_DIRECTORY)")
 	python3 tests/llvm_packages.py --build $(BUILD) $(if $(CRUST_LLVM_DIRECTORY),--llvm "$(CRUST_LLVM_DIRECTORY)")
 ifeq ($(PROFILE),windows_x64)

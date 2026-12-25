@@ -100,6 +100,14 @@ def emit_c(compiler, directory, name, sources, trusted=None):
 
 def rejection_cases():
     return {
+        "integer-parameter": (
+            "record Shape!(N:usize){lanes:[u32;N];}",
+            "ownership contracts require unannotated type parameters",
+        ),
+        "numeric-parameter": (
+            "fn arithmetic!(T:number)(x:T)->T{return x+x;}",
+            "ownership contracts require unannotated type parameters",
+        ),
         "unused-unreachable": (
             "fn bad!(T)(x:T)->i32{return 1i32;return 0i32;}",
             "statement is unreachable",

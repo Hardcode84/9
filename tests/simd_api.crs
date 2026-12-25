@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: Apache-2.0
+
+host_source(run, "../stages/build/load.crs");
+if !application_setup(run, "..") {
+    return 1i32;
+};
+var session: *StageSession = stage_open(run, "..", "../build/stage-cache");
+host_source(run, "../stages/reader/model.crs");
+host_source(run, "../stages/unroll/model.crs");
+host_source(run, "../stages/unroll/api.crs");
+if session == null(*StageSession) || !stage_import(session, "stages/unroll/package.crs") {
+    return 1i32;
+};
+var raw: *u8 = "fn expand()->usize{var s:usize=0usize;unroll i in 1usize..4usize{unroll j in 0usize..i{s=s+j;}}return s;}";
+var plain: CrustSource = make CrustSource {
+    path: "plain",
+    bytes: raw,
+    size: native_strlen(raw),
+    identity: 4u64
+};
+var ctx: CrustContext = uninit;
+crust_context_init(&ctx, null(*CrustAllocator));
+var unroller: UnStage = uninit;
+var ok: bool = un_init(&unroller, &ctx, &ctx, 1000u64) && un_read_source(
+    &unroller,
+    &ctx,
+    &plain
+) && un_lower(&unroller, &ctx) && crust_collect(&ctx) && crust_resolve(&ctx) && crust_check(&ctx);
+if !ok {
+    crust_run_diagnostic(&ctx);
+};
+crust_context_destroy(&ctx);
+if !ok {
+    return 1i32;
+};
+host_source(run, "../stages/generics/model.crs");
+host_source(run, "../stages/generics/source_model.crs");
+host_source(run, "../stages/generics/source_api.crs");
+host_source(run, "../stages/unroll/generics-api.crs");
+host_source(run, "../stages/simd/api.crs");
+host_source(run, "../lib/simd/register.crs");
+host_source(run, "../stages/llvm/simd/api.crs");
+host_source(run, "simd_alloc.crs");
+if !stage_import(session, "stages/unroll/generics-package.crs") || !stage_import(
+    session,
+    "stages/llvm/simd/package.crs"
+) {
+    return 1i32;
+};
+if run -> argc == 0i32 {
+    var library: *CrustSource = host_input(run, "../lib/simd/simd.crs", 1u64);
+    var client: *CrustSource = host_input(run, "../examples/simd/program.crs", 2u64);
+    if library == null(*CrustSource) || client == null(*CrustSource) || !simd_sweep(
+        library,
+        client
+    ) {
+        crust_set_error(
+            run -> context,
+            run -> source,
+            run -> cursor,
+            "SIMD allocation sweep failed"
+        );
+        return 1i32;
+    }
+};
+var program: GsProgram = uninit;
+gp_init(&program, null(*CrustAllocator), 40u64);
+var manual: *CrustSource = host_input(run, "simd_manual.crs", 3u64);
+ok = manual != null(*CrustSource) && gp_read(&program, manual);
+var descriptor: CrustSource = make CrustSource {
+    path: "api",
+    bytes: "Block!(8usize)",
+    size: native_strlen("Block!(8usize)"),
+    identity: 4u64
+};
+var request: *GpRequest = gp_request(&program, &descriptor);
+ok = ok && request != null(*GpRequest) && gp_check(&program);
+var backend: SimdBackend = uninit;
+if ok {
+    var argument: GpArgument = uninit;
+    ok = gp_instance_argument(&program, gp_instances(&program), 0usize, &argument) && argument.integer && argument.type -> kind == CRUST_T_USIZE && !argument.negative && argument.magnitude == 8u64;
+    var d: *CrustDecl = request -> declaration;
+    var combine: *CrustDecl = gp_find(&program, "combine");
+    var element: *CrustType = &program.context.builtins[CRUST_T_U32 as usize];
+    ok = ok && program.specializations == 1usize && gp_instances(&program) -> declaration == d && llvm_simd_init(
+        &backend,
+        &program.context
+    );
+    if ok && run -> argc > 0i32 && cache_strcmp(run -> argv[0usize], "shape") == 0i32 {
+        ok = backend.vector(backend.user, d, element, 4usize);
+    } else if ok {
+        ok = backend.vector(backend.user, d, element, 8usize) && backend.operation(
+            backend.user,
+            combine,
+            SIMD_ADD
+        );
+        if ok && run -> argc == 2i32 && cache_strcmp(run -> argv[0usize], "emit") == 0i32 {
+            var options: BackendOptions = make BackendOptions {
+                mode: CRUST_OUTPUT_TEXT,
+                output: host_path(run, run -> argv[1usize]),
+                symbols: null(*u8),
+                cflags: null(**u8),
+                cflag_count: 0usize,
+                ldflags: null(**u8),
+                ldflag_count: 0usize
+            };
+            var entry: *CrustDecl = gp_find(&program, "main");
+            ok = entry != null(*CrustDecl) && options.output != null(*u8) && llvm_simd_build(
+                &backend,
+                entry,
+                &options
+            ) == 0i32;
+        } else if ok && run -> argc > 0i32 {
+            var code: u32 = SIMD_SUB;
+            if cache_strcmp(run -> argv[0usize], "signature") == 0i32 {
+                code = SIMD_ALL;
+            }
+            ok = backend.operation(backend.user, combine, code);
+        }
+    }
+};
+if program.syntax.error_count != 0usize {
+    crust_run_diagnostic(&program.syntax);
+};
+if program.context.error_count != 0usize {
+    crust_run_diagnostic(&program.context);
+};
+gp_destroy(&program);
+if !ok {
+    return 1i32;
+};
+return 0i32;

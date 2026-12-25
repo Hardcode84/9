@@ -6,8 +6,12 @@ const GP_CHECKED: u32 = 2u32;
 
 // Use a namespace distinct from all source and imported declaration identities.
 fn gp_init(program: *GsProgram, allocator: *CrustAllocator, namespace: u64) -> unit {
-    crust_context_init(&(*program).syntax, allocator);
-    crust_context_init(&(*program).context, allocator);
+    crust_context_init(&program -> syntax, allocator);
+    crust_context_init(&program -> context, allocator);
+    gp_init_target(program, namespace);
+}
+
+fn gp_init_target(program: *GsProgram, namespace: u64) -> unit {
     (*program).parameters = make CrustMap {
         entries: null(*CrustMapEntry),
         count: 0usize,
@@ -20,6 +24,8 @@ fn gp_init(program: *GsProgram, allocator: *CrustAllocator, namespace: u64) -> u
     (*program).last = null(*GpDefinition);
     (*program).instances = null(*GpInstance);
     (*program).last_instance = null(*GpInstance);
+    program -> first_request = null(*GpRequest);
+    program -> last_request = null(*GpRequest);
     (*program).output_tail = null(*CrustDecl);
     (*program).clone_user = null(*u8);
     (*program).clone_statement = null(fn(*GsClone, *CrustStmt, *CrustStmt) -> unit);
@@ -31,6 +37,8 @@ fn gp_init(program: *GsProgram, allocator: *CrustAllocator, namespace: u64) -> u
     (*program).requests = 0usize;
     (*program).hits = 0usize;
     (*program).specializations = 0usize;
+    program -> literal_kind = crust_allocate_kinds(&program -> syntax, 2u32);
+    program -> value_kind = crust_allocate_kinds(&program -> context, 2u32);
     (*program).state = GP_READING;
 }
 
@@ -331,7 +339,9 @@ fn gp_lower_registered(program: *GsProgram, check_locals: bool) -> bool {
     }
     (*context).units = output;
     (*context).last_unit = output;
-    return gp_lower_ordinary(program, check_locals) && gp_lower_instances(program);
+    return gp_lower_ordinary(program, check_locals) && gp_lower_requests(program) && gp_lower_instances(
+        program
+    );
 }
 
 fn gp_check_arguments(program: *GsProgram) -> bool {
@@ -339,7 +349,7 @@ fn gp_check_arguments(program: *GsProgram) -> bool {
     while instance != null(*GpInstance) {
         var index: usize = 0usize;
         while index < (*instance).count {
-            if crust_try_resolve_type(
+            if !gp_is_value(program, instance -> arguments[index]) && crust_try_resolve_type(
                 &(*program).context,
                 (*instance).arguments[index]
             ) == null(*CrustType) {
@@ -392,4 +402,18 @@ fn gp_find(program: *GsProgram, name: *u8) -> *CrustDecl {
         "expected a checked declaration in generic program"
     );
     return null(*CrustDecl);
+}
+
+// Enumerate each completed specialization once. All returned facts borrow the program.
+fn gp_instances(program: *GsProgram) -> *GpInstance {
+    if program -> state != GP_CHECKED {
+        crust_set_error(
+            &program -> context,
+            null(*CrustSource),
+            0usize,
+            "specializations require a checked program"
+        );
+        return null(*GpInstance);
+    }
+    return program -> instances;
 }

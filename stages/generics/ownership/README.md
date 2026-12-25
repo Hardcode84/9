@@ -13,6 +13,11 @@ It combines reading, syntax substitution, ownership facts, and definition
 receipts. Select this entry point for the combined rules. Loading the two
 standalone packages does not perform this composition.
 
+This adapter accepts unannotated type parameters. The abstract checker
+rejects integer and `number` parameters. Its type contracts cannot prove
+numeric operations or track resource use across expanded iterations.
+Use [standalone generics](../README.md) for those specializations.
+
 ## Parameter contract
 
 The declaration boundary determines each type parameter's contract:

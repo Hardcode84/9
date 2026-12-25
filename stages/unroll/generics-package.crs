@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+
+var first: usize = stage -> sources.count;
+stage_include(stage, "../generics/sources.crs");
+stage_sources_since(stage, first, "raw");
+stage_include(stage, "sources.crs");
+stage_source_with_option(stage, "generics.crs", "raw");
+stage_interface(stage, "../generics/source_api.crs");
+stage_interface(stage, "generics-api.crs");

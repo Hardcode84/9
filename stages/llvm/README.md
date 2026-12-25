@@ -8,6 +8,11 @@ Windows scalar ABI, or freestanding wasm32 libraries. The source package
 selects the target provider. The C99 seed stays
 unchanged. LLVM runs as an external tool.
 
+For [fixed-width SIMD](../../lib/simd/README.md), select [simd/package.crs](simd/package.crs)
+or [simd/wasm32-package.crs](simd/wasm32-package.crs). Register checked
+declarations before emission. A build with no registrations uses ordinary
+scalar calls. Run `make check-simd` for direct comparisons.
+
 The Linux stage emits an internal function for the
 [native syscall intrinsic](../../docs/crust0-spec.md#linux-x86-64-native-syscall).
 The call can read and write memory. LLVM must preserve its side effects.

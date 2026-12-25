@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: Apache-2.0
+
+host_source(run, "../../stages/build/load.crs");
+if !application_setup(run, "../..") {
+    return 1i32;
+};
+var stages: *StageSession = stage_open(run, "../..", "../../build/stage-cache");
+host_source(run, "../../stages/generics/model.crs");
+host_source(run, "../../stages/generics/source_model.crs");
+host_source(run, "../../stages/generics/source_api.crs");
+host_source(run, "../../stages/unroll/generics-api.crs");
+if stages == null(*StageSession) || !stage_import(stages, "stages/unroll/generics-package.crs") {
+    return 1i32;
+};
+host_source(run, "../../stages/simd/api.crs");
+host_source(run, "../../lib/simd/register.crs");
+host_source(run, "../../stages/llvm/simd/api.crs");
+var llvm: bool = false;
+var wasm: bool = false;
+var emit: bool = false;
+var accelerate: bool = false;
+if run -> argc > 0i32 {
+    var mode: *u8 = run -> argv[0usize];
+    wasm = cache_strcmp(mode, "--wasm") == 0i32 || cache_strcmp(mode, "--wasm-scalar") == 0i32;
+    emit = wasm || cache_strcmp(mode, "--emit") == 0i32 || cache_strcmp(mode, "--emit-scalar") == 0i32;
+    accelerate = cache_strcmp(mode, "--wasm") == 0i32 || cache_strcmp(mode, "--llvm") == 0i32 || cache_strcmp(
+        mode,
+        "--emit"
+    ) == 0i32;
+    llvm = emit || accelerate || cache_strcmp(mode, "--llvm-scalar") == 0i32;
+    if !llvm && cache_strcmp(mode, "--c") != 0i32 || run -> argc > 3i32 {
+        crust_set_error(
+            run -> context,
+            run -> source,
+            run -> cursor,
+            "expected --c, --llvm, --llvm-scalar, --emit, --emit-scalar, --wasm or --wasm-scalar and optional source and output paths"
+        );
+        return 1i32;
+    }
+};
+var emitter: *u8 = "stages/llvm/simd/package.crs";
+if wasm {
+    emitter = "stages/llvm/simd/wasm32-package.crs";
+};
+if llvm && !stage_import(stages, emitter) {
+    return 1i32;
+};
+var program: GsProgram = uninit;
+if wasm {
+    c_context_init_wasm32(&program.syntax, null(*CrustAllocator));
+    c_context_init_wasm32(&program.context, null(*CrustAllocator));
+    gp_init_target(&program, 100u64);
+} else {
+    gp_init(&program, null(*CrustAllocator), 100u64);
+};
+var result: i32 = 1i32;
+var library: *CrustSource = host_input(run, "../../lib/simd/simd.crs", 1u64);
+var path: *u8 = "program.crs";
+if run -> argc > 1i32 {
+    path = run -> argv[1usize];
+};
+var input: *CrustSource = host_input(run, path, 2u64);
+if input != null(*CrustSource) && library != null(*CrustSource) && gu_init(&program, 1048576u64) && gu_read(
+    &program,
+    library
+) && gu_read(&program, input) && gu_check(&program) {
+    var entry: *CrustDecl = gp_find(&program, "main");
+    var options: BackendOptions = make BackendOptions {
+        mode: CRUST_OUTPUT_EXECUTABLE,
+        output: host_path(run, "../../build/simd"),
+        symbols: null(*u8),
+        cflags: null(**u8),
+        cflag_count: 0usize,
+        ldflags: null(**u8),
+        ldflag_count: 0usize
+    };
+    if emit {
+        options.output = host_path(run, "../../build/simd.ll");
+        options.mode = CRUST_OUTPUT_TEXT;
+    }
+    if run -> argc > 2i32 {
+        options.output = host_path(run, run -> argv[2usize]);
+    }
+    if entry != null(*CrustDecl) && options.output != null(*u8) {
+        if wasm {
+            entry -> link_name = "run";
+            entry = null(*CrustDecl);
+        }
+        if llvm {
+            var backend: SimdBackend = uninit;
+            if llvm_simd_init(&backend, &program.context) && (
+                !accelerate || simd_register(&backend, &program, program.syntax.units)
+            ) {
+                result = llvm_simd_build(&backend, entry, &options);
+            }
+        } else {
+            result = backend_output(&program.context, entry, &options, c_backend_build);
+        }
+    }
+};
+if program.syntax.error_count != 0usize {
+    crust_run_diagnostic(&program.syntax);
+};
+if program.context.error_count != 0usize {
+    crust_run_diagnostic(&program.context);
+};
+gp_destroy(&program);
+return result;

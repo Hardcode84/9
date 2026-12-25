@@ -3,7 +3,10 @@
 var raw_begin: usize = stage -> sources.count;
 stage_include(stage, "sources.crs");
 stage_include(stage, "../union/ownership/sources.crs");
+stage_source(stage, "../unroll/model.crs");
 stage_source(stage, "ownership.crs");
 stage_export_as(stage, "ccn_ownership_main", "crust_tool_main");
 stage_sources_since(stage, raw_begin, "raw");
+stage_source_with_option(stage, "../unroll/read.crs", "trusted");
+stage_source_with_option(stage, "../unroll/parse.crs", "");
 stage_include(stage, "../ownership/compile.crs");

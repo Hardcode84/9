@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn un_allowed(loop: read UnCursor, cursor: read UnCursor, nested: bool) -> bool access(
+    edit,
+    UnArena
+) {
+    var kind: u32 = un_kind(read cursor);
+    if kind == CRUST_S_GOTO || kind == CRUST_S_LABEL {
+        return un_error(read cursor, 3u32);
+    }
+    if !nested && (kind == CRUST_S_BREAK || kind == CRUST_S_CONTINUE) {
+        return un_error(read cursor, 3u32);
+    }
+    if (kind == CRUST_S_VAR || un_loop(read cursor)) && un_conflict(read loop, read cursor) {
+        return un_error(read cursor, 4u32);
+    }
+    return true;
+}
+
+fn un_cost(loop: read UnCursor, cursor: mut UnCursor, nested: bool, depth: usize) -> u64 access(
+    edit,
+    UnArena
+) {
+    var cost: u64 = 0u64;
+    while un_more(read cursor) {
+        if depth >= 256usize {
+            un_error(read cursor, 0u32);
+            return 0u64;
+        }
+        if !un_allowed(read loop, read cursor, nested) {
+            return 0u64;
+        }
+        var body: UnCursor = un_child(read cursor, false);
+        var otherwise: UnCursor = un_child(read cursor, true);
+        var inside: bool = nested || un_kind(read cursor) == CRUST_S_WHILE;
+        cost = cost + un_weight(read cursor) + un_cost(
+            read loop,
+            mut body,
+            inside,
+            depth + 1usize
+        ) + un_cost(read loop, mut otherwise, nested, depth + 1usize);
+        un_next(mut cursor);
+    }
+    return cost;
+}
+
+fn un_expand(cursor: read UnCursor) -> bool access(edit, UnArena) {
+    var lo: u64 = un_bound(read cursor, false);
+    var hi: u64 = un_bound(read cursor, true);
+    if !un_ok(read cursor) {
+        return false;
+    }
+    if hi < lo {
+        return un_error(read cursor, 1u32);
+    }
+    var body: UnCursor = un_child(read cursor, false);
+    var cost: u64 = un_cost(read cursor, mut body, false, 0usize);
+    if !un_ok(read cursor) {
+        return false;
+    }
+    if hi - lo > un_remaining(read cursor) / cost {
+        return un_error(read cursor, 2u32);
+    }
+    var output: UnOutput = un_begin(read cursor, (hi - lo) * cost);
+    while lo < hi {
+        if !un_append(read cursor, mut output, lo) {
+            return false;
+        }
+        lo = lo + 1u64;
+    }
+    un_end(read cursor);
+    return true;
+}
+
+fn un_walk(cursor: mut UnCursor, depth: usize) -> bool access(edit, UnArena) {
+    while un_more(read cursor) {
+        if depth >= 256usize {
+            return un_error(read cursor, 0u32);
+        }
+        if un_loop(read cursor) && !un_expand(read cursor) {
+            return false;
+        }
+        var body: UnCursor = un_child(read cursor, false);
+        var otherwise: UnCursor = un_child(read cursor, true);
+        if !un_walk(mut body, depth + 1usize) || !un_walk(mut otherwise, depth + 1usize) {
+            return false;
+        }
+        un_next(mut cursor);
+    }
+    return un_ok(read cursor);
+}

@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+
+stage_source_with_option(stage, "model.crs", "raw");
+stage_source_with_option(stage, "read.crs", "trusted");
+stage_source_with_option(stage, "parse.crs", "");
+stage_source_with_option(stage, "handles.crs", "trusted");
+stage_source_with_option(stage, "expand.crs", "");
+stage_compiler(stage, "../conditional/compiler-package.crs", "cf_stage_compile");

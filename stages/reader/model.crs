@@ -96,6 +96,7 @@ record CrustReaderHooks {
 // offset is the end of the current token. token.offset is its original start.
 // failed is sticky. Parsing does not change a failed reader's diagnostic.
 record CrustReader {
+    array_bound: fn(*CrustReader, *CrustTypeSyntax) -> bool;
     context: *CrustContext;
     source: *CrustSource;
     offset: usize;

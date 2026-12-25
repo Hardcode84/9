@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn un_parse(parser: read UnReader) -> bool access(edit, UnReaderArena) {
+    return un_read_index(read parser) && un_read_bound(read parser, false) && un_dot(read parser) && un_dot(
+        read parser
+    ) && un_read_bound(read parser, true) && un_read_block(read parser);
+}

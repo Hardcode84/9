@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record SimdBackend {
+    user: *u8;
+    vector: fn(*u8, *CrustDecl, *CrustType, usize) -> bool;
+    mask: fn(*u8, *CrustDecl, usize) -> bool;
+    operation: fn(*u8, *CrustDecl, u32) -> bool;
+}
+
+const SIMD_ADD: u32 = 0u32;
+const SIMD_SUB: u32 = 1u32;
+const SIMD_MUL: u32 = 2u32;
+const SIMD_DIV: u32 = 3u32;
+const SIMD_REM: u32 = 4u32;
+const SIMD_SHL: u32 = 5u32;
+const SIMD_SHR: u32 = 6u32;
+const SIMD_AND: u32 = 7u32;
+const SIMD_OR: u32 = 8u32;
+const SIMD_XOR: u32 = 9u32;
+const SIMD_EQ: u32 = 10u32;
+const SIMD_NE: u32 = 11u32;
+const SIMD_LT: u32 = 12u32;
+const SIMD_LE: u32 = 13u32;
+const SIMD_GT: u32 = 14u32;
+const SIMD_GE: u32 = 15u32;
+const SIMD_SPLAT: u32 = 16u32;
+const SIMD_LOAD: u32 = 17u32;
+const SIMD_SELECT: u32 = 18u32;
+const SIMD_STORE: u32 = 19u32;
+const SIMD_LOAD_PARTIAL: u32 = 20u32;
+const SIMD_STORE_PARTIAL: u32 = 21u32;
+const SIMD_ANY: u32 = 22u32;
+const SIMD_ALL: u32 = 23u32;

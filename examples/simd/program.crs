@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn integrate!(N: usize)(p: *f64, v: *f64, n: usize, dt: f64) -> unit {
+    var x: Simd!(f64, N) = uninit;
+    var speed: Simd!(f64, N) = uninit;
+    var step: Simd!(f64, N) = uninit;
+    simd_splat!(f64, N)(&step, dt);
+    var i: usize = 0usize;
+    while n - i >= N {
+        simd_load!(f64, N)(&x, &p[i]);
+        simd_load!(f64, N)(&speed, &v[i]);
+        simd_mul!(f64, N)(&speed, &speed, &step);
+        simd_add!(f64, N)(&x, &x, &speed);
+        simd_store!(f64, N)(&p[i], &x);
+        i = i + N;
+    }
+    while i < n {
+        p[i] = p[i] + v[i] * dt;
+        i = i + 1usize;
+    }
+}
+fn main(argc: i32, argv: **u8) -> i32 {
+    var p: [f64; 17] = uninit;
+    var v: [f64; 17] = uninit;
+    var i: usize = 0usize;
+    while i < countof(p) {
+        p[i] = i as f64;
+        v[i] = 2f64;
+        i = i + 1usize;
+    }
+    integrate!(8)(&p[0usize], &v[0usize], countof(p), 0.25f64);
+    i = 0usize;
+    while i < countof(p) {
+        if p[i] != i as f64 + 0.5f64 {
+            return 1i32;
+        }
+        i = i + 1usize;
+    }
+    integrate!(8)(&p[0usize], &p[0usize], countof(p), 0.25f64);
+    i = 0usize;
+    while i < countof(p) {
+        if p[i] != (i as f64 + 0.5f64) * 1.25f64 {
+            return 2i32;
+        }
+        i = i + 1usize;
+    }
+    return 0i32;
+}

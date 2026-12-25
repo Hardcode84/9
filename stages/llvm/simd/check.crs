@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn sv_shape_valid(
+    element: u32,
+    lanes: usize,
+    base: u32,
+    count: u64,
+    offset: u64,
+    array_size: u64,
+    record_size: u64,
+    array_align: u32,
+    record_align: u32
+) -> bool {
+    if base != element || count != lanes as u64 || offset != 0u64 || array_size != record_size || array_align != record_align {
+        return false;
+    }
+    if lanes == 0usize || (lanes & (lanes - 1usize)) != 0usize {
+        return false;
+    }
+    return element <= CRUST_T_U64 || element == CRUST_T_F32 || element == CRUST_T_F64 || element == CRUST_T_BOOL;
+}
+fn sv_comparison(code: u32) -> bool {
+    return code >= SIMD_EQ && code <= SIMD_GE;
+}
+fn sv_primary(code: u32) -> usize {
+    if code == SIMD_STORE || code == SIMD_STORE_PARTIAL || sv_comparison(code) {
+        return 1usize;
+    }
+    return 0usize;
+}
+fn sv_binary_signature(call: read SvSignature, code: u32) -> bool access(read, SvArena) {
+    if !sv_args(read call, 3usize, false) || !sv_vector_arg(read call, 1usize) || !sv_vector_arg(
+        read call,
+        2usize
+    ) {
+        return false;
+    }
+    if sv_float(read call) && code >= SIMD_REM && code <= SIMD_XOR {
+        return false;
+    }
+    if sv_comparison(code) {
+        return sv_mask_arg(read call, 0usize);
+    }
+    return sv_vector_arg(read call, 0usize);
+}
+fn sv_memory_signature(call: read SvSignature, code: u32) -> bool access(read, SvArena) {
+    var other: usize = 1usize - sv_primary(code);
+    if !sv_element_arg(read call, other, true) {
+        return false;
+    }
+    if code == SIMD_LOAD || code == SIMD_STORE {
+        return sv_args(read call, 2usize, false);
+    }
+    return sv_args(read call, 3usize, false) && sv_count_arg(read call, 2usize);
+}
+fn sv_signature(call: read SvSignature, code: u32) -> bool access(read, SvArena) {
+    if code == SIMD_ALL || code == SIMD_ANY {
+        return sv_args(read call, 1usize, true) && sv_mask_arg(read call, 0usize);
+    }
+    if !sv_vector_arg(read call, sv_primary(code)) {
+        return false;
+    }
+    if code <= SIMD_GE {
+        return sv_binary_signature(read call, code);
+    }
+    if code == SIMD_SPLAT {
+        return sv_args(read call, 2usize, false) && sv_element_arg(read call, 1usize, false);
+    }
+    if code == SIMD_SELECT {
+        return sv_args(read call, 4usize, false) && sv_mask_arg(read call, 1usize) && sv_vector_arg(
+            read call,
+            2usize
+        ) && sv_vector_arg(read call, 3usize);
+    }
+    return code <= SIMD_STORE_PARTIAL && sv_memory_signature(read call, code);
+}
+fn sv_native(code: u32, element: u32, lanes: u64) -> bool {
+    // LLVM vector counts use unsigned 32-bit integers. A mask reduction also needs iN.
+    if lanes > 4294967295u64 || ((code == SIMD_ANY || code == SIMD_ALL) && lanes > 8388608u64) {
+        return false;
+    }
+    if code == SIMD_LOAD_PARTIAL || code == SIMD_STORE_PARTIAL {
+        return false;
+    }
+    if code == SIMD_DIV {
+        return element == CRUST_T_F32 || element == CRUST_T_F64;
+    }
+    return code < SIMD_REM || code > SIMD_SHR;
+}

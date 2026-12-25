@@ -215,7 +215,7 @@ fn cf_statement(reader: *CrustReader, user: *u8) -> *CrustStmt {
     if (*reader).failed || !rr_next(reader) {
         return null(*CrustStmt);
     }
-    (*op).application = gp_reader_type(reader, user);
+    (*op).application = gp_reader_type(reader, null(*u8));
     if (*op).application == null(*CrustTypeSyntax) {
         rr_error(reader, (*reader).token.offset, "expected a conditional record type");
         return null(*CrustStmt);

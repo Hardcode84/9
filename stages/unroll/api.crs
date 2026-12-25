@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Supply the same initialized context for standalone reading and expansion.
+// Keep the stage and source storage live through lowering.
+extern fn un_init(
+    stage: *UnStage,
+    syntax: *CrustContext,
+    output: *CrustContext,
+    budget: u64
+) -> bool = "un_init";
+extern fn un_read(r: *CrustReader, user: *u8) -> *CrustStmt = "un_read";
+extern fn un_lower(stage: *UnStage, context: *CrustContext) -> bool = "un_lower";
+extern fn un_read_source(stage: *UnStage, context: *CrustContext, source: *CrustSource) -> bool = "un_read_source";

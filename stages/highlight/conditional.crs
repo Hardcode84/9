@@ -142,6 +142,51 @@ fn hl_statement_start(result: *HlResult, previous: usize) -> bool {
     return symbol == RR_EOF || symbol == RR_LBRACE || symbol == RR_RBRACE || symbol == RR_SEMICOLON;
 }
 
+fn hl_generic_parameters(result: *HlResult, name: usize) -> unit {
+    var bang: usize = hl_next(result, name);
+    if hl_symbol(result, bang) != RR_BANG {
+        return;
+    }
+    var open: usize = hl_next(result, bang);
+    if hl_symbol(result, open) != RR_LPAREN {
+        return;
+    }
+    var i: usize = hl_next(result, open);
+    while hl_identifier(result, i) {
+        result -> spans[i].modifiers = HL_DECLARATION;
+        i = hl_next(result, i);
+        if hl_symbol(result, i) == RR_COLON {
+            i = hl_next(result, i);
+            if i == result -> count {
+                return;
+            }
+            if hl_is(result, i, "number") {
+                result -> spans[i].kind = HL_TYPE;
+            }
+            i = hl_next(result, i);
+        }
+        if hl_symbol(result, i) != RR_COMMA {
+            break;
+        }
+        i = hl_next(result, i);
+    }
+    if hl_symbol(result, i) == RR_RPAREN {
+        var after: usize = hl_next(result, i);
+        if hl_identifier(result, after) && hl_is(result, after, "where") {
+            result -> spans[after].kind = HL_KEYWORD;
+        }
+    }
+}
+fn hl_unroll(result: *HlResult, index: usize) -> unit {
+    var binding: usize = hl_next(result, index);
+    var word: usize = hl_next(result, binding);
+    if hl_identifier(result, word) && hl_is(result, word, "in") {
+        result -> spans[index].kind = HL_KEYWORD;
+        result -> spans[binding].modifiers = HL_DECLARATION | HL_READONLY;
+        result -> spans[word].kind = HL_KEYWORD;
+    }
+}
+
 fn hl_statement(result: *HlResult, state: *HlConditional, index: usize) -> usize {
     if hl_is(result, index, "when") && hl_when(result, state -> previous, index) {
         result -> spans[index].kind = HL_KEYWORD;
@@ -149,6 +194,9 @@ fn hl_statement(result: *HlResult, state: *HlConditional, index: usize) -> usize
         result,
         hl_next(result, index)
     ) {
+        if hl_is(result, index, "unroll") {
+            hl_unroll(result, index);
+        }
         if hl_is(result, index, "let") {
             return hl_header(result, index, true);
         }
@@ -171,6 +219,10 @@ fn hl_statement(result: *HlResult, state: *HlConditional, index: usize) -> usize
 
 fn hl_classify(result: *HlResult, state: *HlConditional, index: usize) -> usize {
     var symbol: u32 = hl_symbol(result, index);
+    var kind: u32 = result -> spans[index].kind;
+    if kind == HL_FUNCTION || kind == HL_STRUCT {
+        hl_generic_parameters(result, index);
+    }
     var arm: bool = state -> arms != null(*HlMatch) && state -> arms -> depth == state -> depth;
     if symbol == RR_LBRACE {
         state -> depth = state -> depth + 1usize;

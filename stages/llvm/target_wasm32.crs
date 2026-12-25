@@ -14,6 +14,17 @@ fn ll_syscall6(stage: *LlStage, binding: *LlBinding) -> unit {
 
 // Emit a freestanding wasm32 library with direct import and export names.
 fn llvm_backend_build(context: *CrustContext, entry: *CrustDecl, options: *BackendOptions) -> i32 {
+    if !llvm_wasm_options(context, entry, options) {
+        return 1i32;
+    }
+    return llvm_backend_output(
+        context,
+        entry,
+        options,
+        null(fn(*CDriver, *u8, *u8, u32) -> bool)
+    );
+}
+fn llvm_wasm_options(context: *CrustContext, entry: *CrustDecl, options: *BackendOptions) -> bool {
     if entry != null(*CrustDecl) || options -> mode != CRUST_OUTPUT_TEXT || options -> symbols != null(
         *u8
     ) {
@@ -23,12 +34,7 @@ fn llvm_backend_build(context: *CrustContext, entry: *CrustDecl, options: *Backe
             0usize,
             "wasm32 requires --library --emit without a symbol map"
         );
-        return 1i32;
+        return false;
     }
-    return llvm_backend_output(
-        context,
-        entry,
-        options,
-        null(fn(*CDriver, *u8, *u8, u32) -> bool)
-    );
+    return true;
 }

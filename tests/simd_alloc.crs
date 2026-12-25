@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record SimdAlloc {
+    calls: usize;
+    failed: usize;
+    live: usize;
+}
+
+fn simd_allocate(user: *u8, size: usize) -> *u8 {
+    var state: *SimdAlloc = user as *SimdAlloc;
+    state -> calls = state -> calls + 1usize;
+    if state -> calls == state -> failed {
+        return null(*u8);
+    }
+    var block: *u8 = crust0_host_alloc(size, 16usize);
+    if block != null(*u8) {
+        state -> live = state -> live + 1usize;
+    }
+    return block;
+}
+fn simd_release(user: *u8, block: *u8) -> unit {
+    var state: *SimdAlloc = user as *SimdAlloc;
+    if state -> live == 0usize {
+        trap;
+    }
+    state -> live = state -> live - 1usize;
+    crust0_host_free(block);
+}
+fn simd_attempt(library: *CrustSource, client: *CrustSource, state: *SimdAlloc) -> bool {
+    var allocator: CrustAllocator = make CrustAllocator {
+        user: state as *u8,
+        allocate: simd_allocate,
+        release: simd_release
+    };
+    var program: GsProgram = uninit;
+    gp_init(&program, &allocator, 100u64);
+    var backend: SimdBackend = uninit;
+    var ok: bool = gu_init(&program, 1048576u64) && gu_read(&program, library) && gu_read(
+        &program,
+        client
+    ) && gu_check(&program) && llvm_simd_init(&backend, &program.context) && simd_register(
+        &backend,
+        &program,
+        program.syntax.units
+    );
+    var diagnostic: bool = program.syntax.error_count != 0usize || program.context.error_count != 0usize;
+    gp_destroy(&program);
+    return state -> live == 0usize && ok == (state -> failed == 0usize) && ok != diagnostic;
+}
+fn simd_sweep(library: *CrustSource, client: *CrustSource) -> bool {
+    var state: SimdAlloc = make SimdAlloc {
+        calls: 0usize,
+        failed: 0usize,
+        live: 0usize
+    };
+    if !simd_attempt(library, client, &state) {
+        return false;
+    }
+    var count: usize = state.calls;
+    while state.failed < count {
+        state.failed = state.failed + 1usize;
+        state.calls = 0usize;
+        if !simd_attempt(library, client, &state) {
+            return false;
+        }
+    }
+    return true;
+}

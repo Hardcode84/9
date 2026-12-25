@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn gu_kind(clone: *GsClone, kind: u32) -> u32 {
+    var env: *GpEnvironment = clone -> user as *GpEnvironment;
+    var stage: *UnStage = env -> program -> clone_user as *UnStage;
+    if kind == stage -> source_kind {
+        return stage -> kind;
+    }
+    return 0u32;
+}
+
+fn gu_binding(clone: *GsClone, source: *CrustStmt, target: *CrustStmt) -> unit {
+    var env: *GpEnvironment = clone -> user as *GpEnvironment;
+    var stage: *UnStage = env -> program -> clone_user as *UnStage;
+    if source -> kind == stage -> source_kind {
+        gp_local_name(env -> program, env -> definition, source -> name, &source -> loc);
+    }
+}
+
+fn gu_init(program: *GsProgram, budget: u64) -> bool {
+    var stage: *UnStage = crust_try_alloc(
+        &program -> context,
+        sizeof(UnStage),
+        alignof(UnStage)
+    ) as *UnStage;
+    if stage == null(*UnStage) || !un_init(
+        stage,
+        &program -> syntax,
+        &program -> context,
+        budget
+    ) {
+        return false;
+    }
+    program -> clone_user = stage as *u8;
+    program -> clone_kind = gu_kind;
+    program -> clone_statement = gu_binding;
+    return true;
+}
+
+fn gu_read(program: *GsProgram, source: *CrustSource) -> bool {
+    var hooks: CrustReaderHooks = uninit;
+    gp_hooks(program, &hooks);
+    hooks.statement = gu_statement;
+    return gp_read_with_hooks(program, source, &hooks);
+}
+fn gu_statement(reader: *CrustReader, user: *u8) -> *CrustStmt {
+    var program: *GsProgram = user as *GsProgram;
+    return un_read(reader, program -> clone_user);
+}
+fn gu_check(program: *GsProgram) -> bool {
+    return gp_lower(program) && un_lower(
+        program -> clone_user as *UnStage,
+        &program -> context
+    ) && gp_check(program);
+}

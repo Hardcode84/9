@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn llvm_simd_build(backend: *SimdBackend, entry: *CrustDecl, options: *BackendOptions) -> i32 {
+    return sv_build(backend, entry, options, llvm_driver_object);
+}

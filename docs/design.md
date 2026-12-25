@@ -309,6 +309,7 @@ The supplied semantic combinations are bounded to these entries:
 | Ownership with resources | [Ownership stage](ownership-model.md): read contracts, `os_lower`, `os_verify`, emit complete seed bodies | `make check-ownership` |
 | Overloads with resources | [Overload resource adapter](../stages/overload/resource_program.crs): `ov_prepare` through resource query providers, `rs_prepare`, resource emission | `make check-overload` |
 | Overloads with ownership and resources | [Composition example](../examples/composition/README.md): `ov_prepare` through ownership and resource providers, `os_lower`, `os_verify`, resource emission | `make check-overload` |
+| Generics and loop expansion | The [unroll adapter](../stages/unroll/README.md) expands concrete loops after specialization. The [SIMD library](../lib/simd/README.md) uses this adapter and optional LLVM registration. | `make check-simd` |
 | Generics with ownership and resources | [Generic ownership adapter](../stages/generics/ownership/README.md): check abstract definitions, specialize syntax and contracts, lower concrete resources, validate arguments and ownership, resource emission | `make check-ownership-generics` |
 | Conditional fields and overlapping storage | [Conditional fields](../stages/conditional/README.md) bind payloads to sibling tags. [Union storage](../stages/union/storage/README.md) selects the overlapping layout. | `make check-ownership-generics` |
 

@@ -570,6 +570,7 @@ fn rr_init(
     hooks: *CrustReaderHooks
 ) -> bool {
     (*reader) = make CrustReader {
+        array_bound: null(fn(*CrustReader, *CrustTypeSyntax) -> bool),
         context: context,
         source: source,
         offset: begin,

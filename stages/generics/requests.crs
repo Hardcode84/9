@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn gp_request(program: *GsProgram, input: *CrustSource) -> *GpRequest {
+    var context: *CrustContext = &program -> syntax;
+    if program -> state != GP_READING {
+        crust_set_error(
+            context,
+            input,
+            0usize,
+            "specialization requests are closed after lowering starts"
+        );
+        return null(*GpRequest);
+    }
+    var source: *CrustSource = gp_source(program, input);
+    var hooks: CrustReaderHooks = uninit;
+    gp_hooks(program, &hooks);
+    var reader: CrustReader = uninit;
+    if source == null(*CrustSource) || !rr_init(
+        &reader,
+        context,
+        source,
+        0usize,
+        source -> size,
+        &hooks
+    ) {
+        return null(*GpRequest);
+    }
+    var application: *CrustTypeSyntax = gp_reader_type(&reader, program as *u8);
+    if application == null(*CrustTypeSyntax) || application -> param_count == 0usize || reader.token.kind != RR_EOF {
+        rr_error(&reader, reader.token.offset, "expected one generic application");
+        return null(*GpRequest);
+    }
+    var request: *GpRequest = rr_alloc(&reader, sizeof(GpRequest), alignof(GpRequest)) as *GpRequest;
+    if request == null(*GpRequest) {
+        return request;
+    }
+    request -> application = application;
+    if program -> last_request == null(*GpRequest) {
+        program -> first_request = request;
+    } else {
+        program -> last_request -> next = request;
+    }
+    program -> last_request = request;
+    return request;
+}
+
+fn gp_lower_requests(program: *GsProgram) -> bool {
+    var request: *GpRequest = program -> first_request;
+    if request == null(*GpRequest) {
+        return true;
+    }
+    var scope: GpDefinition = make GpDefinition {
+        bindings: make CrustMap {
+            entries: null(*CrustMapEntry),
+            count: 0usize,
+            capacity: 0usize
+        },
+        parameters: null(*GpParameters),
+        source: null(*CrustDecl),
+        next: null(*GpDefinition)
+    };
+    var env: GpEnvironment = make GpEnvironment {
+        program: program,
+        definition: &scope,
+        arguments: null(**CrustTypeSyntax),
+        generation: 0u32
+    };
+    var clone: GsClone = make GsClone {
+        context: &program -> context,
+        user: &env as *u8,
+        type_syntax: gp_clone_type,
+        expression: gp_clone_expression,
+        statement: null(fn(*GsClone, *CrustStmt, *CrustStmt) -> unit),
+        kind: null(fn(*GsClone, u32) -> u32),
+        body: null(fn(*GsClone, *CrustDecl, u32) -> *CrustStmt)
+    };
+    while request != null(*GpRequest) {
+        var definition: *GpDefinition = crust_map_get(
+            &program -> declarations,
+            request -> application -> name as usize
+        ) as *GpDefinition;
+        if definition == null(*GpDefinition) {
+            gs_error(
+                &program -> context,
+                &request -> application -> loc,
+                "unknown generic definition"
+            );
+            return false;
+        }
+        request -> declaration = gp_application(
+            &clone,
+            request -> application,
+            0u32,
+            definition -> source -> kind
+        );
+        if request -> declaration == null(*CrustDecl) {
+            return false;
+        }
+        request = request -> next;
+    }
+    return true;
+}
+
+fn gp_instance_argument(
+    program: *GsProgram,
+    instance: *GpInstance,
+    index: usize,
+    out: *GpArgument
+) -> bool {
+    if program -> state != GP_CHECKED || instance == null(*GpInstance) || index >= instance -> count {
+        crust_set_error(
+            &program -> context,
+            null(*CrustSource),
+            0usize,
+            "expected an argument of a checked specialization"
+        );
+        return false;
+    }
+    var argument: *CrustTypeSyntax = instance -> arguments[index];
+    out -> integer = gp_is_value(program, argument);
+    out -> negative = false;
+    out -> magnitude = 0u64;
+    if out -> integer {
+        out -> type = &program -> context.builtins[argument -> base -> kind as usize];
+        out -> negative = argument -> kind != program -> value_kind;
+        out -> magnitude = argument -> count;
+        return true;
+    }
+    out -> type = crust_try_resolve_type(&program -> context, argument);
+    return out -> type != null(*CrustType);
+}

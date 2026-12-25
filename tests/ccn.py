@@ -272,6 +272,19 @@ fn choose!(Item)(handle:read Handle,value:Item)->Item access(edit,Arena) {
 """,
     )
     assert counts(suite.command([*commands[-1], ownership]).stdout) == {"choose": 5}
+    expansion = suite.write(
+        "expansion.crs",
+        """
+record Block!(T:number,N:usize) where N!=0usize {lanes:[T;N];}
+fn inspect!(N:usize)(b:*Block!(u32,N))->bool{
+    unroll i in 0usize..N {
+        if b->lanes[i]==0u32 || i==0usize{return true;}
+    }
+    return false;
+}
+""",
+    )
+    assert counts(suite.command([*commands[-1], expansion]).stdout) == {"inspect": 3}
     match_source = suite.write(
         "owned-match.crs",
         """

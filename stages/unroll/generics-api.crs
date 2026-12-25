@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Call gu_init after gp_init. Read all inputs before gu_check. Release with gp_destroy.
+extern fn gu_init(program: *GsProgram, budget: u64) -> bool = "gu_init";
+extern fn gu_read(program: *GsProgram, source: *CrustSource) -> bool = "gu_read";
+extern fn gu_check(program: *GsProgram) -> bool = "gu_check";

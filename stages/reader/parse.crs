@@ -185,6 +185,11 @@ fn rr_array_type(reader: *CrustReader, result: *CrustTypeSyntax, infer: *bool) -
         *infer = true;
     } else if reader -> token.kind == RR_COUNT {
         result -> count = reader -> token.integer;
+    } else if reader -> array_bound != null(fn(*CrustReader, *CrustTypeSyntax) -> bool) && reader -> array_bound(
+        reader,
+        result
+    ) {
+        return result;
     } else {
         rr_error(reader, reader -> token.offset, "expected an unsuffixed decimal array count");
         return null(*CrustTypeSyntax);
@@ -479,6 +484,11 @@ fn rr_postfix_after(reader: *CrustReader, expression: *CrustExpr) -> *CrustExpr 
                     return null(*CrustExpr);
                 }
             } else {
+                if reader -> token.kind == RR_DOT && reader -> offset < reader -> end && reader -> source -> bytes[
+                    reader -> offset
+                ] == RR_DOT as u8 {
+                    return expression;
+                }
                 if (*reader).token.kind == RR_DOT || (*reader).token.kind == RR_ARROW {
                     next = rr_field(reader, expression);
                     if next == null(*CrustExpr) {
@@ -1201,6 +1211,19 @@ fn rr_function_type(reader: *CrustReader, result: *CrustTypeSyntax) -> *CrustTyp
 
 // Consume comma-separated types and the closing ')' after an opening '('.
 fn rr_type_parameters(reader: *CrustReader, result: *CrustTypeSyntax) -> bool {
+    return rr_parameter_list(
+        reader,
+        result,
+        null(fn(*CrustReader, *u8) -> *CrustTypeSyntax),
+        null(*u8)
+    );
+}
+fn rr_parameter_list(
+    reader: *CrustReader,
+    result: *CrustTypeSyntax,
+    argument: fn(*CrustReader, *u8) -> *CrustTypeSyntax,
+    user: *u8
+) -> bool {
     var capacity: usize = 0usize;
     while (*reader).token.kind != RR_RPAREN &&!(*reader).failed {
         if (*result).param_count == capacity {
@@ -1221,7 +1244,12 @@ fn rr_type_parameters(reader: *CrustReader, result: *CrustTypeSyntax) -> bool {
                 return false;
             }
         }
-        var parameter: *CrustTypeSyntax = rr_type(reader);
+        var parameter: *CrustTypeSyntax = null(*CrustTypeSyntax);
+        if argument != null(fn(*CrustReader, *u8) -> *CrustTypeSyntax) {
+            parameter = argument(reader, user);
+        } else {
+            parameter = rr_type(reader);
+        }
         if parameter == null(*CrustTypeSyntax) {
             return false;
         }

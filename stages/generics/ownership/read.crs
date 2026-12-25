@@ -190,12 +190,25 @@ fn og_read_range(
     ) {
         return false;
     }
-    if !trusted {
-        return true;
-    }
-    var declaration: *CrustDecl = (*(*program).generics.syntax.last_unit).declarations;
+    return og_admit_unit(program, context -> last_unit, trusted);
+}
+
+fn og_admit_unit(program: *OgProgram, source: *CrustUnit, trusted: bool) -> bool {
+    var declaration: *CrustDecl = source -> declarations;
     while declaration != null(*CrustDecl) {
-        if !os_trust(&(*program).parsed, declaration) {
+        var parameters: *GpParameters = crust_map_get(
+            &program -> generics.parameters,
+            declaration as usize
+        ) as *GpParameters;
+        if parameters != null(*GpParameters) && parameters -> kinds != null(*u32) {
+            gs_error(
+                &program -> generics.syntax,
+                &declaration -> loc,
+                "ownership contracts require unannotated type parameters"
+            );
+            return false;
+        }
+        if trusted && !os_trust(&(*program).parsed, declaration) {
             return false;
         }
         declaration = (*declaration).next;

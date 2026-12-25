@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record Simd!(T: number, N: usize) where N != 0usize && (N & (N - 1usize)) == 0usize {
+    lanes: [T; N];
+}
+
+record Mask!(N: usize) where N != 0usize && (N & (N - 1usize)) == 0usize {
+    lanes: [bool; N];
+}
+
+fn simd_add!(T, N: usize)(
+    dst: *Simd!(T, N),
+    a: *Simd!(T, N),
+    b: *Simd!(T, N)
+) -> unit {
+    var result: Simd!(T, N) = uninit;
+    unroll i in 0usize..N {
+        result.lanes[i] = a -> lanes[i] + b -> lanes[i];
+    }
+    * dst = result;
+}
+
+fn simd_sub!(T, N: usize)(
+    dst: *Simd!(T, N),
+    a: *Simd!(T, N),
+    b: *Simd!(T, N)
+) -> unit {
+    var result: Simd!(T, N) = uninit;
+    unroll i in 0usize..N {
+        result.lanes[i] = a -> lanes[i] - b -> lanes[i];
+    }
+    * dst = result;
+}
+
+fn simd_mul!(T, N: usize)(
+    dst: *Simd!(T, N),
+    a: *Simd!(T, N),
+    b: *Simd!(T, N)
+) -> unit {
+    var result: Simd!(T, N) = uninit;
+    unroll i in 0usize..N {
+        result.lanes[i] = a -> lanes[i] * b -> lanes[i];
+    }
+    * dst = result;
+}
+
+fn simd_div!(T, N: usize)(
+    dst: *Simd!(T, N),
+    a: *Simd!(T, N),
+    b: *Simd!(T, N)
+) -> unit {
+    var result: Simd!(T, N) = uninit;
+    unroll i in 0usize..N {
+        result.lanes[i] = a -> lanes[i] / b -> lanes[i];
+    }
+    * dst = result;
+}
+
+fn simd_rem!(T, N: usize)(
+    dst: *Simd!(T, N),
+    a: *Simd!(T, N),
+    b: *Simd!(T, N)
+) -> unit {
+    var result: Simd!(T, N) = uninit;
+    unroll i in 0usize..N {
+        result.lanes[i] = a -> lanes[i] % b -> lanes[i];
+    }
+    * dst = result;
+}
+
+fn simd_shl!(T, N: usize)(
+    dst: *Simd!(T, N),
+    a: *Simd!(T, N),
+    b: *Simd!(T, N)
+) -> unit {
+    var result: Simd!(T, N) = uninit;
+    unroll i in 0usize..N {
+        result.lanes[i] = a -> lanes[i] << b -> lanes[i];
+    }
+    * dst = result;
+}
+
+fn simd_shr!(T, N: usize)(
+    dst: *Simd!(T, N),
+    a: *Simd!(T, N),
+    b: *Simd!(T, N)
+) -> unit {
+    var result: Simd!(T, N) = uninit;
+    unroll i in 0usize..N {
+        result.lanes[i] = a -> lanes[i] >> b -> lanes[i];
+    }
+    * dst = result;
+}
+
+fn simd_and!(T, N: usize)(
+    dst: *Simd!(T, N),
+    a: *Simd!(T, N),
+    b: *Simd!(T, N)
+) -> unit {
+    var result: Simd!(T, N) = uninit;
+    unroll i in 0usize..N {
+        result.lanes[i] = a -> lanes[i] & b -> lanes[i];
+    }
+    * dst = result;
+}
+
+fn simd_or!(T, N: usize)(
+    dst: *Simd!(T, N),
+    a: *Simd!(T, N),
+    b: *Simd!(T, N)
+) -> unit {
+    var result: Simd!(T, N) = uninit;
+    unroll i in 0usize..N {
+        result.lanes[i] = a -> lanes[i] | b -> lanes[i];
+    }
+    * dst = result;
+}
+
+fn simd_xor!(T, N: usize)(
+    dst: *Simd!(T, N),
+    a: *Simd!(T, N),
+    b: *Simd!(T, N)
+) -> unit {
+    var result: Simd!(T, N) = uninit;
+    unroll i in 0usize..N {
+        result.lanes[i] = a -> lanes[i] ^ b -> lanes[i];
+    }
+    * dst = result;
+}
+
+fn simd_eq!(T, N: usize)(dst: *Mask!(N), a: *Simd!(T, N), b: *Simd!(T, N)) -> unit {
+    var result: Mask!(N) = uninit;
+    unroll i in 0usize..N {
+        result.lanes[i] = a -> lanes[i] == b -> lanes[i];
+    }
+    * dst = result;
+}
+
+fn simd_ne!(T, N: usize)(dst: *Mask!(N), a: *Simd!(T, N), b: *Simd!(T, N)) -> unit {
+    var result: Mask!(N) = uninit;
+    unroll i in 0usize..N {
+        result.lanes[i] = a -> lanes[i] != b -> lanes[i];
+    }
+    * dst = result;
+}
+
+fn simd_lt!(T, N: usize)(dst: *Mask!(N), a: *Simd!(T, N), b: *Simd!(T, N)) -> unit {
+    var result: Mask!(N) = uninit;
+    unroll i in 0usize..N {
+        result.lanes[i] = a -> lanes[i] < b -> lanes[i];
+    }
+    * dst = result;
+}
+
+fn simd_le!(T, N: usize)(dst: *Mask!(N), a: *Simd!(T, N), b: *Simd!(T, N)) -> unit {
+    var result: Mask!(N) = uninit;
+    unroll i in 0usize..N {
+        result.lanes[i] = a -> lanes[i] <= b -> lanes[i];
+    }
+    * dst = result;
+}
+
+fn simd_gt!(T, N: usize)(dst: *Mask!(N), a: *Simd!(T, N), b: *Simd!(T, N)) -> unit {
+    var result: Mask!(N) = uninit;
+    unroll i in 0usize..N {
+        result.lanes[i] = a -> lanes[i] > b -> lanes[i];
+    }
+    * dst = result;
+}
+
+fn simd_ge!(T, N: usize)(dst: *Mask!(N), a: *Simd!(T, N), b: *Simd!(T, N)) -> unit {
+    var result: Mask!(N) = uninit;
+    unroll i in 0usize..N {
+        result.lanes[i] = a -> lanes[i] >= b -> lanes[i];
+    }
+    * dst = result;
+}
+
+fn simd_splat!(T, N: usize)(dst: *Simd!(T, N), value: T) -> unit {
+    var result: Simd!(T, N) = uninit;
+    unroll i in 0usize..N {
+        result.lanes[i] = value;
+    }
+    * dst = result;
+}
+
+fn simd_load!(T, N: usize)(dst: *Simd!(T, N), src: *T) -> unit {
+    var result: Simd!(T, N) = uninit;
+    unroll i in 0usize..N {
+        result.lanes[i] = src[i];
+    }
+    * dst = result;
+}
+
+fn simd_select!(T, N: usize)(
+    dst: *Simd!(T, N),
+    mask: *Mask!(N),
+    yes: *Simd!(T, N),
+    no: *Simd!(T, N)
+) -> unit {
+    var result: Simd!(T, N) = uninit;
+    var first: Simd!(T, N) = *yes;
+    var second: Simd!(T, N) = *no;
+    unroll i in 0usize..N {
+        if mask -> lanes[i] {
+            result.lanes[i] = first.lanes[i];
+        } else {
+            result.lanes[i] = second.lanes[i];
+        }
+    }
+    * dst = result;
+}
+
+fn simd_store!(T, N: usize)(dst: *T, src: *Simd!(T, N)) -> unit {
+    var snapshot: Simd!(T, N) = *src;
+    unroll i in 0usize..N {
+        dst[i] = snapshot.lanes[i];
+    }
+}
+
+fn simd_load_partial!(T, N: usize)(dst: *Simd!(T, N), src: *T, count: usize) -> unit {
+    if count > N {
+        trap;
+    }
+    var result: Simd!(T, N) = uninit;
+    unroll i in 0usize..N {
+        if i < count {
+            result.lanes[i] = src[i];
+        } else {
+            result.lanes[i] = 0u8 as T;
+        }
+    }
+    * dst = result;
+}
+
+fn simd_store_partial!(T, N: usize)(dst: *T, src: *Simd!(T, N), count: usize) -> unit {
+    if count > N {
+        trap;
+    }
+    var snapshot: Simd!(T, N) = uninit;
+    unroll i in 0usize..N {
+        if i < count {
+            snapshot.lanes[i] = src -> lanes[i];
+        }
+    }
+    unroll i in 0usize..N {
+        if i < count {
+            dst[i] = snapshot.lanes[i];
+        }
+    }
+}
+
+fn simd_any!(N: usize)(mask: *Mask!(N)) -> bool {
+    var snapshot: Mask!(N) = *mask;
+    var result: bool = false;
+    unroll i in 0usize..N {
+        result = result || snapshot.lanes[i];
+    }
+    return result;
+}
+fn simd_all!(N: usize)(mask: *Mask!(N)) -> bool {
+    var snapshot: Mask!(N) = *mask;
+    var result: bool = true;
+    unroll i in 0usize..N {
+        result = result && snapshot.lanes[i];
+    }
+    return result;
+}

@@ -2,8 +2,11 @@
 
 # Fixed-width SIMD as a Crust library
 
-2026-12-25 · Design proposal for new syntax and interfaces.
-The [language specification](../crust0-spec.md) defines current behavior.
+2026-12-25 · Design and acceptance criteria.
+
+See the [library guide](../../lib/simd/README.md) for the implemented interface
+and [test driver](../../tests/simd.py) for the checks. The stage syntax is
+optional. The [seed specification](../crust0-spec.md) defines the scalar rules.
 
 ## Decision
 
@@ -93,8 +96,9 @@ The SIMD library requires a fixed-width integer,
 `f32`, or `f64` for `T`. Both records require
 `N != 0usize && (N & (N - 1usize)) == 0usize`. One lane is valid.
 Apply these checks even when the program omits backend registration.
-An ordinary `Matrix!(u8, 3, 5)` remains valid. The assertion syntax and
-the interface for querying the numeric category of a type remain open.
+An ordinary `Matrix!(u8, 3, 5)` remains valid. Use `T: number` for the
+numeric type requirement. Put `where` and the predicate after the generic
+parameter list.
 
 Evaluate integer expressions for requirements and bounds in compilation code.
 Use typed literals, bound parameters, and the applicable
@@ -276,10 +280,10 @@ Provide a way to configure the live stage between `ll_init` and `ll_emit` in
 call in `add_block`, emit the following instructions after argument evaluation.
 
 ```llvm
-%lhs = load <8 x i32>, ptr %a, align 4
-%rhs = load <8 x i32>, ptr %b, align 4
+%lhs = load <8 x i32>, ptr %a, align 1
+%rhs = load <8 x i32>, ptr %b, align 1
 %sum = add <8 x i32> %lhs, %rhs
-store <8 x i32> %sum, ptr %dst, align 4
+store <8 x i32> %sum, ptr %dst, align 1
 ```
 
 Use the logical vector width. Let [LLVM](https://llvm.org/docs/CodeGenerator.html#selectiondag-legalizetypes-phase)

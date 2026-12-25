@@ -16,6 +16,14 @@ abbrev Memory := Nat → UInt8
 def changed (baseline current : Memory) (endPos page : Nat) : Prop :=
   ∃ i, i < endPos ∧ i / 4096 = page ∧ baseline i ≠ current i
 
+/-- An exact comparison of a conservative selection gives the full set of changed pages. -/
+theorem selectedPages (baseline current : Memory) (endPos : Nat) (candidate : Nat → Prop)
+    (covers : ∀ p, changed baseline current endPos p → candidate p) :
+    (fun p => candidate p ∧ changed baseline current endPos p) =
+      changed baseline current endPos := by
+  funext p
+  exact propext ⟨And.right, fun h => ⟨covers p h, h⟩⟩
+
 noncomputable def load (baseline current : Memory) (endPos i : Nat) : UInt8 := by
   classical
   exact if changed baseline current endPos (i / 4096) then current i else baseline i

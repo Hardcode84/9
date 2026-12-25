@@ -79,13 +79,14 @@ def callRow (op : Instruction) (arity : Nat) : Except String Effect := do
 def transfer (m : Module) (op : Instruction) : Except String Effect := do
   let dst := op.get "slot"
   let width := op.get "width"
-  let src := op.get "source"
   unless 0 < width && width ≤ 2^31 && dst < 2^31 && dst + width ≤ m.slots*8 do
     throw s!"invalid transfer at {op.pc}"
   match op.name with
   | "native_copy" =>
+    let src := op.get "source"
     unless dst ≤ src && src < 2^31 && src + width ≤ m.slots*8 do throw "invalid row copy"
   | "native_element" =>
+    let src := op.get "source"
     let count := op.get "count"
     unless src % 8 == 0 && src + 8 ≤ m.slots*8 && 0 < count && count < 2^31 &&
         width < 2^31 && dst + count*width ≤ src do throw "invalid element range"

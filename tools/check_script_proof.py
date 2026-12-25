@@ -20,7 +20,7 @@ def check(lean, build, work, regenerate, guests, interface):
     def run(*args, **kwargs):
         return subprocess.run(
             [lean, "-DwarningAsError=true", *args],
-            env={**os.environ, "LEAN_PATH": str(work)},
+            env={**os.environ, "LEAN_PATH": str(work), "LEAN_ABORT_ON_PANIC": "1"},
             check=True,
             **kwargs,
         )

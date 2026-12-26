@@ -166,7 +166,8 @@ fn spawn_detached!(S)(
     ts_register(n, ts_participant(&ctx));
     return ok!(bool, Rejected!(S))(true);
 }
-fn ts_finish(n: *TsNode, status: usize, w: *TsWorker) -> unit {
+fn ts_finish(n: *TsNode, status: usize, w: *TsWorker) -> *TsNode {
+    var ready: *TsNode = null(*TsNode);
     var scope: *TsScope = n -> scope;
     // Only observed tasks have a result event. Outstanding work keeps the scope and pool live.
     if n -> event.pool == null(*TsPool) {
@@ -174,10 +175,11 @@ fn ts_finish(n: *TsNode, status: usize, w: *TsWorker) -> unit {
         ts_recycle(n as *u8, w, false);
     } else {
         ts_publish(&n -> event, status);
-        ts_notify(&n -> event, w);
+        ready = ts_notify(&n -> event, w);
         ts_owner_release(n, w);
     }
     ts_retire(scope, status, w);
+    return ready;
 }
 fn ts_yield(n: *TsNode, w: *TsWorker) -> unit {
     // The host can leave after any step. Peers must be able to resume its work.
@@ -187,14 +189,14 @@ fn ts_yield(n: *TsNode, w: *TsWorker) -> unit {
         w -> yields = ts_append(w -> yields, n);
     }
 }
-fn ts_run(n: *TsNode, w: *TsWorker) -> unit {
+fn ts_run(n: *TsNode, w: *TsWorker) -> *TsNode {
     if n -> execute == null(fn(*u8, read Context) -> Step) {
         var s: *TsScope = n -> scope;
         var result: usize = ts_status(&n -> event);
-        ts_notify(&n -> event, w);
+        var ready: *TsNode = ts_notify(&n -> event, w);
         ts_event_release(&n -> event, w);
         ts_retire(s, result, w);
-        return;
+        return ready;
     }
     ts_clear_edges(n, w);
     var ctx: Context = make Context {
@@ -202,21 +204,18 @@ fn ts_run(n: *TsNode, w: *TsWorker) -> unit {
         worker: w
     };
     if n -> fault != 0usize {
-        ts_finish(n, n -> fault, w);
-        return;
+        return ts_finish(n, n -> fault, w);
     }
     if cancelled(read ctx) {
-        ts_finish(n, TASK_CANCELLED, w);
-        return;
+        return ts_finish(n, TASK_CANCELLED, w);
     }
     var next_step: Step = n -> execute(n -> payload, read ctx);
     if next_step.status != TASK_PENDING {
-        ts_finish(n, next_step.status, w);
-        return;
+        return ts_finish(n, next_step.status, w);
     }
     if next_step.deps.count == 0usize && next_step.deps.fault == 0usize {
         ts_yield(n, w);
-        return;
+        return null(*TsNode);
     }
     var status: usize = ts_dep_error(read next_step.deps, w -> pool);
     if status == TASK_OK {
@@ -229,5 +228,22 @@ fn ts_run(n: *TsNode, w: *TsWorker) -> unit {
         ts_yield(n, w);
     } else {
         ts_register(n, w);
+    }
+    return null(*TsNode);
+}
+fn ts_dispatch(n: *TsNode, w: *TsWorker, until: *TsEvent) -> unit {
+    while true {
+        n = ts_run(n, w);
+        if n == null(*TsNode) {
+            return;
+        }
+        // Keep the regular inbox and yield turns, and let a completed host join return.
+        if (w -> turns & 3usize) == 3usize || (
+            until != null(*TsEvent) && ts_status(until) != TASK_PENDING
+        ) {
+            ts_enqueue(n, w);
+            return;
+        }
+        w -> turns = w -> turns + 1usize;
     }
 }

@@ -45,10 +45,7 @@ fn ts_participant(ctx: *Context) -> *TsWorker {
     return &ctx -> scope.finish.pool -> workers[0usize];
 }
 fn ts_refill(a: *TsArena, bin: *TsBin, stride: usize) -> unit {
-    ts_lock(&bin -> lock);
-    bin -> local = bin -> remote;
-    bin -> remote = null(*TsBlock);
-    ts_unlock(&bin -> lock);
+    bin -> local = ts_change_acquire(&bin -> remote, 0usize) as *TsBlock;
     if bin -> local != null(*TsBlock) {
         return;
     }
@@ -88,10 +85,15 @@ fn ts_slot(a: *TsArena, size: usize) -> *u8 {
 }
 fn ts_send_blocks(head: *TsBlock, tail: *TsBlock) -> unit {
     var bin: *TsBin = head -> home;
-    ts_lock(&bin -> lock);
-    tail -> next = bin -> remote;
-    bin -> remote = head;
-    ts_unlock(&bin -> lock);
+    // The producer only copies the old head. Even if its address is reused,
+    // a successful prepend preserves the entire current list.
+    while true {
+        var old: usize = ts_load_relaxed(&bin -> remote);
+        tail -> next = old as *TsBlock;
+        if ts_cas(&bin -> remote, old, head as usize) {
+            return;
+        }
+    }
 }
 fn ts_flush(pending_returns: *TsBatch) -> unit {
     if pending_returns -> count != 0usize {

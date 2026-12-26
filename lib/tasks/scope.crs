@@ -38,7 +38,10 @@ fn ts_detach(s: *TsScope) -> unit {
 }
 fn ts_scope_publish(s: *TsScope, w: *TsWorker) -> unit {
     ts_publish(&s -> finish, ts_read(&s -> outcome));
-    ts_notify(&s -> finish, w);
+    var ready: *TsNode = ts_notify(&s -> finish, w);
+    if ready != null(*TsNode) {
+        ts_enqueue(ready, w);
+    }
     ts_event_release(&s -> finish, w);
 }
 fn ts_retire(s: *TsScope, outcome: usize, w: *TsWorker) -> unit {

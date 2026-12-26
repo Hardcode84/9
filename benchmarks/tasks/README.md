@@ -54,10 +54,22 @@ The operating system assigns a CPU to each thread.
 | yield, wait8 | One callback return | 1,000,000 returns, plus ten final calls |
 | join | One task with a result and a join | 10,000 tasks |
 | steal | One compute child | 32 parents with 512 children each |
+| chain | One task in a dependency chain | 24 chains of 4,096 tasks |
+| idle | One empty pump call | 500,000 calls |
 | remote, remote-delay | One cross-pool completion | 4,000 completions with two participants |
 | fanin | One task with eight pending inputs | Five batches of 8,192 tasks |
 | burst0 | One empty scope | 131,072 scopes |
 | burst1, burst8, burst128 | One scope with the specified task count | 131,072 tasks |
+
+The [chain client](chain.crs) holds the first task until all tasks have
+their input events. It completes the first input, joins the scope and
+checks the final result. The interval includes submission and cleanup.
+Compare widths one, four and eight to measure the cost of a chain with
+and without competition from other workers.
+
+The [idle client](idle.crs) calls `pool_pump` on an empty pool. Each call
+must return false. Widths seven and eight test the cost of a full search
+at two adjacent pool sizes. Width one gives the host cost without peers.
 
 The [burst client](burst.crs) submits tasks from the host, closes the
 scope and joins its finish event. Each callback returns success
@@ -203,7 +215,7 @@ waiter registration, final status check and final queue check in place.
    of 0, 1,024 and 4,096. Check short cross-pool waits with one and two
    CPUs. A long poll can delay the producer when both threads share a CPU.
 2. In [ts_worker_polls](../../lib/tasks/queues.crs), compare native limits
-   of 12,288, 65,536 and 131,072. Keep the same host wait policy. Check
+   of 12,288, 65,536, 98,304 and 131,072. Keep the same host wait policy. Check
    the compute case after each change. An increase in sleep frequency
    can delay the next batch.
 

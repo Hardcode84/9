@@ -51,32 +51,46 @@ fn ts_cancel_shard(shard: *TsShard) -> unit {
     }
     ts_unlock(&shard -> lock);
 }
-fn ts_notify(e: *TsEvent, w: *TsWorker) -> unit {
+fn ts_deliver(n: *TsNode, delivered: usize, status: usize) -> *TsNode {
+    var shard: *TsShard = n -> shard;
+    // Unlinked edges keep the node pending until the shard accepts delivery.
+    ts_lock(&shard -> lock);
+    n -> pending = n -> pending - delivered;
+    if status != TASK_OK {
+        ts_abort_wait(n, status);
+    }
+    var ready: *TsNode = null(*TsNode);
+    if n -> pending == 0usize {
+        ts_remove_wait(n);
+        ready = n;
+    }
+    ts_unlock(&shard -> lock);
+    return ready;
+}
+fn ts_notify(e: *TsEvent, w: *TsWorker) -> *TsNode {
     var status: usize = ts_status(e);
     ts_lock(&e -> lock);
     while e -> head != null(*TsEdge) {
-        var edge: *TsEdge = e -> head;
-        var n: *TsNode = edge -> target;
-        var shard: *TsShard = n -> shard;
-        ts_unlink(edge);
+        var n: *TsNode = e -> head -> target;
+        var delivered: usize = 0usize;
+        while e -> head != null(*TsEdge) && e -> head -> target == n {
+            ts_unlink(e -> head);
+            delivered = delivered + 1usize;
+        }
+        var last: bool = e -> head == null(*TsEdge);
         ts_unlock(&e -> lock);
-        // The detached link keeps its pending count until delivery.
-        ts_lock(&shard -> lock);
-        n -> pending = n -> pending - 1usize;
-        if status != TASK_OK {
-            ts_abort_wait(n, status);
+        var ready: *TsNode = ts_deliver(n, delivered, status);
+        // Once the event is terminal, ts_link rejects any new waiter.
+        if last {
+            return ready;
         }
-        var ready: bool = n -> pending == 0usize;
-        if ready {
-            ts_remove_wait(n);
-        }
-        ts_unlock(&shard -> lock);
-        if ready {
-            ts_enqueue(n, w);
+        if ready != null(*TsNode) {
+            ts_enqueue(ready, w);
         }
         ts_lock(&e -> lock);
     }
     ts_unlock(&e -> lock);
+    return null(*TsNode);
 }
 fn ts_clear_edges(n: *TsNode, w: *TsWorker) -> unit {
     while n -> edges != null(*TsEdge) {

@@ -179,6 +179,13 @@ iteration so that a task that yields often cannot delay device service.
 When one pool depends on a second pool, make sure that the second pool
 can run while the host waits in the first pool.
 
+When a task or external notification makes a successor ready, a worker
+can run that successor directly. A host in `event_join` can do the same
+while the target event is pending. After at most three direct steps,
+the participant checks the queues again. This gives inbox entries and
+tasks that yield a turn during a long chain. A pump always puts a ready
+successor in a queue.
+
 ## Worker notification
 
 The first task in a deque requests a worker. If a worker is already
@@ -192,17 +199,19 @@ inbox needs only an atomic read. The first entry requests a search.
 Each participant that takes an entry requests another search if more
 entries remain.
 
-Workers search the queues outside the parking lock. A worker records
+Workers search the queues outside the parking lock. The search starts
+at a random participant and wraps at the pool width. An empty search
+checks all participants, including the host. A worker records
 the notification counter before the search. With native atomics it checks
 the counter before it takes the parking lock. After useful work it can
-repeat this check up to 256 times. A change starts another search.
+repeat this check up to 512 times. A change starts another search.
 Otherwise the worker registers as idle and checks the counter again
 under the lock. This last check covers arrivals during registration.
 A producer releases the parking lock before it calls the operating
 system to wake a worker.
 After useful work, a worker polls its own wait word for a short time
 before it sleeps. Each failed search reduces the poll count by a factor
-of four. The initial limit is 131,072 native loads or 12,288 calls to
+of four. The initial limit is 98,304 native loads or 12,288 calls to
 `libatomic`. The host uses at most 1,024 native status checks and skips
 the poll with `libatomic`. See [the benchmark procedure](../../benchmarks/tasks/README.md#separate-host-waits-from-worker-polling)
 to test these limits on your system.
@@ -225,8 +234,10 @@ slot storage. A dependency list stores its first eight event references
 inline. For each additional group of up to eight references, the list
 allocates one block. The list releases these blocks when you drop it.
 
-Workers reuse local slots directly. A worker can return up to 16 slots to
-one remote free list with one lock acquisition. It sends a partial batch
+Workers reuse local slots directly. A worker uses an atomic compare
+and exchange to add up to 16 slots to a remote free list. When the
+local list is empty, the owner takes the entire remote list with one
+atomic exchange. A worker sends a partial batch
 when the destination changes, before it parks, and before it exits.
 Releases without a worker context return slots immediately. The pool
 frees its slabs when the last pool reference expires.

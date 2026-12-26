@@ -175,7 +175,8 @@ fn ts_claim(peer: *TsWorker) -> *TsNode {
 fn ts_search(w: *TsWorker) -> *TsNode {
     var pool: *TsPool = w -> pool;
     w -> random = w -> random * 6364136223846793005usize + 1usize;
-    var victim: usize = (w -> random >> 32usize) % pool -> width;
+    // Pool width is a u32. Scale the high random word into [0, width).
+    var victim: usize = ((w -> random >> 32usize) * pool -> width) >> 32usize;
     var i: usize = 0usize;
     while i < pool -> width {
         var peer: *TsWorker = &pool -> workers[victim];
@@ -187,7 +188,10 @@ fn ts_search(w: *TsWorker) -> *TsNode {
             return n;
         }
         i = i + 1usize;
-        victim = (victim + 1usize) % pool -> width;
+        victim = victim + 1usize;
+        if victim == pool -> width {
+            victim = 0usize;
+        }
     }
     return null(*TsNode);
 }
@@ -217,8 +221,8 @@ fn ts_retry_search(pool: *TsPool, epoch: usize, budget: usize) -> bool {
     if !ts_native_atomics() {
         return false;
     }
-    if budget > 256usize {
-        budget = 256usize;
+    if budget > 512usize {
+        budget = 512usize;
     }
     while ts_read(&pool -> epoch) == epoch {
         if budget == 0usize {
@@ -271,7 +275,7 @@ fn ts_park(w: *TsWorker, epoch: usize, spins: usize) -> *TsNode {
 // A native load costs less than a call to libatomic.
 fn ts_worker_polls() -> usize {
     if ts_native_atomics() {
-        return 131072usize;
+        return 98304usize;
     }
     return 12288usize;
 }
@@ -293,7 +297,7 @@ fn ts_entry(data: *u8) -> *u8 {
         }
         if n != null(*TsNode) {
             budget = ts_worker_polls();
-            ts_run(n, w);
+            ts_dispatch(n, w, null(*TsEvent));
         }
     }
     ts_flush_worker(w);

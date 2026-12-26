@@ -93,7 +93,7 @@ fn event_join(host: read TaskHost, event: read Event) -> usize {
             n = ts_wait_host(w, e, epoch);
         }
         if n != null(*TsNode) {
-            ts_run(n, w);
+            ts_dispatch(n, w, e);
         }
         status = ts_status(e);
     }

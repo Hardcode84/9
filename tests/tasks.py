@@ -218,7 +218,9 @@ def main():
         path.write_text(source)
         result = command([*root, "--library", "--check", path], expected=1)
         assert message in result.stderr.decode(), result.stderr
-    print(f"Tasks passed at widths 1, 2, 4 and 8, one contract trap and {len(CASES)+1} rejections")
+    print(
+        f"Tasks passed at widths 1, 2, 4, 7 and 8, one contract trap and {len(CASES)+1} rejections"
+    )
 
 
 if __name__ == "__main__":

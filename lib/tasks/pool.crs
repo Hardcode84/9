@@ -68,7 +68,10 @@ fn pool_pump(host: read TaskHost, pool: read Pool) -> bool {
     if n == null(*TsNode) {
         return false;
     }
-    ts_run(n, w);
+    var ready: *TsNode = ts_run(n, w);
+    if ready != null(*TsNode) {
+        ts_enqueue(ready, w);
+    }
     ts_flush_worker(w);
     return true;
 }

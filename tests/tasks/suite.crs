@@ -425,13 +425,25 @@ fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
     if sizeof(TsScope) + sizeof(TsBlock) > sizeof(TsSlot) {
         trap;
     }
+    if sizeof(TsWorker) % 64usize != 0usize || offsetof(TsWorker, bottom) - offsetof(
+        TsWorker,
+        top
+    ) < 64usize {
+        trap;
+    }
     if offsetof(TsDepBlock, next) != TS_DEPS_PER_BLOCK * sizeof(*TsEvent) {
         trap;
     }
     pump_steps(read host);
+    join_boundary(read host);
+    scope_link(read host);
+    yield_during_chain(read host);
     external_wake(read host);
     exercise(read host, 1u32);
     exercise(read host, 4u32);
+    var odd: Pool = open_pool(read host, 7u32);
+    worker_bursts(read odd);
+    pool_shutdown(read host, mut odd);
     var pool: Pool = open_pool(read host, 8u32);
     worker_bursts(read pool);
     shared_batch(read host, read pool, 2048usize);
@@ -540,6 +552,75 @@ fn pump_steps(host: read TaskHost) -> unit {
     if pool_pump(read host, read pool) || event_join(read host, read finish) != TASK_OK {
         trap;
     }
+}
+// A join that completes its target must leave the successor available to a pump.
+fn join_boundary(host: read TaskHost) -> unit {
+    var pool: Pool = open_pool(read host, 1u32);
+    var scope: Scope = open_scope(read pool);
+    var first: Task!(usize) = wait_for(read scope, deps_new());
+    var target: Event = task_event!(usize)(read first);
+    var next: Task!(usize) = wait_for(read scope, one_dep(event_clone(read target)));
+    var finish: Event = scope_finish(mut scope);
+    if event_join(read host, read target) != TASK_OK || event_poll(read finish) != TASK_PENDING {
+        trap;
+    }
+    if !pool_pump(read host, read pool) || event_poll(read finish) != TASK_OK || task_take!(usize)(
+        mut next
+    ) != 42usize {
+        trap;
+    }
+    pool_shutdown(read host, mut pool);
+}
+fn scope_link(host: read TaskHost) -> unit {
+    var pool: Pool = open_pool(read host, 1u32);
+    var producer: Scope = open_scope(read pool);
+    var start: ExternalPair = gate(read producer);
+    var input: Event = scope_finish(mut producer);
+    var consumer: Scope = open_scope(read pool);
+    var next: Task!(usize) = wait_for(read consumer, one_dep(move input));
+    var finish: Event = scope_finish(mut consumer);
+    complete(external_completion(move start), TASK_OK);
+    if !pool_pump(read host, read pool) || event_poll(read finish) != TASK_PENDING {
+        trap;
+    }
+    if !pool_pump(read host, read pool) || event_poll(read finish) != TASK_OK {
+        trap;
+    }
+    if task_take!(usize)(mut next) != 42usize {
+        trap;
+    }
+    pool_shutdown(read host, mut pool);
+}
+fn yield_during_chain(host: read TaskHost) -> unit {
+    var pool: Pool = open_pool(read host, 1u32);
+    var scope: Scope = open_scope(read pool);
+    var yielded: Task!(usize) = task_empty!(usize)();
+    {
+        var ctx: Context = scope_context(read scope);
+        let value(t) = spawn!(usize)(read ctx, 0usize, twice, deps_new()) else error(e) {
+            trap;
+        }
+        task_replace!(usize)(mut yielded, move t);
+    }
+    if !pool_pump(read host, read pool) {
+        trap;
+    }
+    var first: Task!(usize) = wait_for(read scope, deps_new());
+    var link: Event = task_event!(usize)(read first);
+    var i: usize = 0usize;
+    while i < 32usize {
+        var next: Task!(usize) = wait_for(read scope, one_dep(move link));
+        link = task_event!(usize)(read next);
+        i = i + 1usize;
+    }
+    var finish: Event = scope_finish(mut scope);
+    // The queued chain must give the suspended task a turn before the join returns.
+    if event_join(read host, read link) != TASK_OK || event_poll(read finish) != TASK_OK || task_take!(
+        usize
+    )(mut yielded) != 2usize {
+        trap;
+    }
+    pool_shutdown(read host, mut pool);
 }
 fn forward(token: mut Completion, ctx: read Context) -> Step {
     return done();

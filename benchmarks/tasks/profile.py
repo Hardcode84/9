@@ -37,6 +37,10 @@ def cases():
         for wait in (0, 1):
             yield ("wait8" if wait else "yield"), "series", width, 2 * (width == 4) + wait, 1000000
         yield "steal", "steal", width, int(width == 4), 512 * 32
+    for width in (1, 4, 8):
+        yield "chain", "chain", width, width - 1, 24 * 4096
+    for width in (1, 7, 8):
+        yield "idle", "idle", width, width - 1, 500000
     yield "remote", "remote", 2, 0, 4000
     yield "remote-delay", "remote", 2, 1, 4000
     yield "fanin", "fanin", 4, 4, 8192 * 5

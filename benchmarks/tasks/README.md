@@ -142,7 +142,8 @@ taskset -c 16-23 python3 benchmarks/tasks/profile.py --trials 10 \
 ### Attribute context switches on Linux x64
 
 Set `OUT` to the profile directory. For eight threads, use 30 arguments
-for eight tasks or 31 for 128 tasks. Add 32 for detached submission.
+for eight tasks or 31 for 128 tasks. Add 32 for detached submission
+or 64 for batch submission.
 
 ```sh
 taskset -c 16-23 perf record -e context-switches -c 1 --call-graph dwarf,128 \
@@ -230,7 +231,7 @@ acquisitions. Divide totals by six to include the warm-up flight.
 
 ### Separate host waits from worker polling
 
-Use separate builds for these two experiments. Keep the queue scan,
+Use separate builds for these experiments. Keep the queue scan,
 waiter registration, final status check and final queue check in place.
 
 1. In [ts_host_polls](../../lib/tasks/event.crs), compare native limits
@@ -240,6 +241,19 @@ waiter registration, final status check and final queue check in place.
    of 12,288, 65,536, 98,304, 131,072 and 163,840. Keep the same host wait
    policy. Check the compute case after each change. An increase in
    sleep frequency can delay the next batch.
+3. In [ts_park_spins](../../lib/tasks/queues.crs), compare 16 and
+   2,048 native attempts. Keep the same limit for registration and
+   notification. Keep all other lock limits at 16. Compare the number
+   of waits for the parking lock with the number of waits on a private
+   word. Use the [switch traces](#attribute-context-switches-on-linux-x64)
+   for attribution and separate runs for timing.
+4. In [ts_entry](../../lib/tasks/queues.crs), divide the native poll
+   count by four, six or eight after a miss. Keep the same initial
+   limit. Compare each divisor with both parking lock limits. Check
+   eight and 128 tasks with host joins and with worker execution alone.
+   Repeat the compute cases and the flight replay. For a test with
+   fewer CPUs than participants, run the same burst and worker commands
+   from the report under `taskset -c 0,1` without thread pinning.
 
 The [cross-pool client](remote.crs) uses a pool of width one and a
 service pool of width two. It alternates direct event joins and joins

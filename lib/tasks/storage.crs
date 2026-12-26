@@ -7,7 +7,9 @@ const TS_LOCKED: usize = 1usize;
 const TS_CONTENDED: usize = 2usize;
 
 fn ts_lock(addr: *usize) -> unit {
-    var spins: usize = 16usize;
+    ts_lock_with_spins(addr, 16usize);
+}
+fn ts_lock_with_spins(addr: *usize, spins: usize) -> unit {
     while spins != 0usize {
         var state: usize = ts_load_relaxed(addr);
         if state == 0usize && ts_cas(addr, 0usize, TS_LOCKED) {

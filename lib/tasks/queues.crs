@@ -85,8 +85,16 @@ fn ts_signal_host(pool: *TsPool) -> unit {
 const TS_POLLING: usize = 1usize;
 const TS_SLEEPING: usize = 2usize;
 
+// Workers often register together after a burst. The critical section
+// is short because the OS wake runs after unlock.
+fn ts_park_spins() -> usize {
+    if ts_native_atomics() {
+        return 2048usize;
+    }
+    return 16usize;
+}
 fn ts_wake_idle(pool: *TsPool, source: *TsWorker) -> unit {
-    ts_lock(&pool -> park_lock);
+    ts_lock_with_spins(&pool -> park_lock, ts_park_spins());
     var w: *TsWorker = ts_read(&pool -> idle) as *TsWorker;
     if w != null(*TsWorker) {
         ts_store_release(&pool -> idle, w -> idle_next as usize);
@@ -263,7 +271,7 @@ fn ts_park(w: *TsWorker, epoch: usize, spins: usize) -> *TsNode {
     if ts_retry_search(pool, epoch, spins) {
         return null(*TsNode);
     }
-    ts_lock(&pool -> park_lock);
+    ts_lock_with_spins(&pool -> park_lock, ts_park_spins());
     if ts_read(&pool -> phase) != TS_RUNNING {
         ts_unlock(&pool -> park_lock);
         return null(*TsNode);
@@ -322,7 +330,11 @@ fn ts_entry(data: *u8) -> *u8 {
         if n == null(*TsNode) {
             ts_flush_worker(w);
             n = ts_park(w, epoch, budget);
-            budget = budget >> 2usize;
+            if ts_native_atomics() {
+                budget = budget / 6usize;
+            } else {
+                budget = budget >> 2usize;
+            }
         }
         if n != null(*TsNode) {
             budget = ts_worker_polls();

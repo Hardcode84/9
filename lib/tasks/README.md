@@ -255,15 +255,24 @@ the counter before it takes the parking lock. After useful work it can
 repeat this check up to 512 times. A change starts another search.
 Otherwise the worker registers as idle and checks the counter again
 under the lock. This last check covers arrivals during registration.
+
+Several workers can finish a burst together. During registration or
+notification, a thread tries to acquire the parking lock up to 2,048
+times with native atomics or 16 times with `libatomic`. If the lock
+state shows that a thread can be asleep, the caller stops polling
+and uses the wait protocol immediately.
 A producer releases the parking lock before it calls the operating
 system to wake a worker.
+
 After useful work, a worker polls its own wait word for a short time
 before it sleeps. A notification during this poll starts the search
 immediately. A longer poll reduces the risk of a late wake between
 compute batches, but can use more CPU time when the host only observes
-completion. Each failed search reduces the poll count by a factor of
-four. The initial limit is 163,840 native loads or 12,288 calls to
-`libatomic`. The host uses at most 1,024 native status checks and skips
+completion. With native atomics, the initial limit is 163,840 loads.
+Each miss divides the limit by six. With `libatomic`, the initial limit
+is 12,288 calls. Each miss divides the limit by four. A task resets the
+limit.
+The host uses at most 1,024 native status checks and skips
 the poll with `libatomic`. See [the benchmark procedure](../../benchmarks/tasks/README.md#separate-host-waits-from-worker-polling)
 to test these limits on your system.
 

@@ -387,6 +387,37 @@ def sqlite(suite):
         suite.count += 2
 
 
+def task_atomics(suite):
+    ir = suite.work / "tasks.ll"
+    backend = [
+        "--backend",
+        "lib/tasks/llvm-package.crs",
+        "tasks_llvm_build",
+        "--emit",
+        "--symbols",
+        str(ir) + ".symbols",
+        "-o",
+        ir,
+    ]
+    wrong = suite.work / "wrong-atomic.crs"
+    wrong.write_text("fn ts_load_relaxed(addr:usize)->usize{return addr;}")
+    result = check(
+        [suite.build / "crust", "examples/ownership-basics/main.crs", *backend, "--library", wrong],
+        expected=1,
+    )
+    assert b"incompatible task operation ts_load_relaxed" in result.stderr, result.stderr
+    check([suite.build / "crust", "examples/tasks/main.crs", *backend, "tests/tasks/suite.crs"])
+    check([suite.llvm / "bin/llvm-as", ir, "-o", suite.work / "tasks.bc"])
+    code = ir.read_text()
+    assert "cmpxchg ptr %p0, i64 %p1, i64 %p2 seq_cst acquire, align 8" in code
+    assert "load atomic volatile i64, ptr %p0 acquire, align 8" in code
+    assert "atomicrmw sub ptr %p0, i64 %p1 acq_rel, align 8" in code
+    # Link without libatomic to catch any operation left as a foreign call.
+    for level in (0, 2):
+        check([suite.binary(ir, level, ["-lsynchronization" if WINDOWS else "-pthread"])])
+        suite.count += 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, default=Path("build"))
@@ -419,6 +450,7 @@ def main():
 
     check_syscall(check, [suite.driver, "raw", "--emit"], suite.work, syscall_binaries)
     registered_bodies(suite)
+    task_atomics(suite)
     raw(suite)
     exits(suite)
     native_contracts(suite)

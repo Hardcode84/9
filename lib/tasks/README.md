@@ -50,11 +50,37 @@ or to join an event. The checker rejects attempts to create a `TaskHost`
 or transfer it to a task. Library builds and executables with a different
 entry point omit this startup code.
 
-The scheduler uses Crust, the system thread library, and `libatomic`.
 The [Linux provider](linux.crs) uses pthreads and the
 [syscall library](../../lib/syscall/README.md)
 for futex waits and wakes. Windows uses the UCRT and address waits.
-The example uses the standard Crust C backend.
+
+### Atomic operations
+
+The example root uses [the C adapter](c.crs) by default. To use
+[the LLVM adapter](llvm.crs), select its package before the target options.
+
+```sh
+build/crust examples/tasks/main.crs --backend lib/tasks/llvm-package.crs tasks_llvm_build \
+  --cflag=-O2 -o build/tasks-llvm tests/tasks/suite.crs
+build/tasks-llvm
+```
+
+For a custom backend package, include [the operation table](register.crs)
+and the adapter for your backend. Call `tasks_c_register` or
+`tasks_llvm_register` after stage initialization and before emission.
+Use these functions only with the trusted [task operations](atomic.crs).
+They require a 64-bit target and all the task operation signatures.
+If registration fails, discard the stage and report the error.
+
+Each memory operation has a fixed memory order and requires a word-aligned
+address. `ts_cas` uses strong compare-and-exchange. It uses sequential
+consistency on success and acquire ordering on failure. The caller's
+expected value stays unchanged.
+
+Without registration, the [task operations](atomic.crs) call
+`libatomic`. The builder supplies the link argument. To use these
+functions with the stock C backend, select
+`--backend stages/c/package.crs c_backend_build` in the example root.
 
 ## Submit work
 
@@ -112,8 +138,11 @@ task in the pool during a join, a pump call, or shutdown. Release locks
 that these tasks need before you call these functions.
 
 - `event_join(read host, read event)` runs work in the event's pool until
-  the event has a terminal status. If the host finds no work, it can sleep
-  until the event completes or work arrives.
+  the event has a terminal status. With native atomics, an empty search
+  starts a short poll of the event. An inbox entry or a change in the
+  notification counter ends the poll early. Before sleep, the host
+  registers for wakeup and checks the event and queues again. Either
+  completion or new work can wake the host.
 - `pool_pump(read host, read pool)` runs at most one ready task step or
   external notification. It returns true if it ran one. It returns false
   if it finds no work or the pool has stopped. It never waits for work
@@ -145,7 +174,11 @@ the notification counter before the search. It registers as idle, then
 checks the counter again. A change makes it retry. A producer releases
 the parking lock before it calls the operating system to wake a worker.
 After useful work, a worker polls its own wait word for a short time
-before it sleeps. Each failed search reduces the polling time.
+before it sleeps. Each failed search reduces the poll count by a factor
+of four. The initial limit is 131,072 native loads or 12,288 calls to
+`libatomic`. The host uses at most 1,024 native status checks and skips
+the poll with `libatomic`. See [the benchmark procedure](../../benchmarks/tasks/README.md#separate-host-waits-from-worker-polling)
+to test these limits on your system.
 
 ## Task storage
 

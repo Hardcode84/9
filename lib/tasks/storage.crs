@@ -1,39 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-const TS_RELAXED: i32 = 0i32;
-const TS_ACQUIRE: i32 = 2i32;
-const TS_RELEASE: i32 = 3i32;
-const TS_ACQ_REL: i32 = 4i32;
-const TS_SEQ_CST: i32 = 5i32;
-
 extern fn ts_alloc(count: usize, bytes: usize) -> *u8 = "calloc";
 extern fn ts_free(data: *u8) -> unit = "free";
 extern fn ts_clear(data: *u8, value: i32, len: usize) -> *u8 = "memset";
-extern fn ts_load(addr: *usize, order: i32) -> usize = "__atomic_load_8";
-extern fn ts_store(addr: *usize, value: usize, order: i32) -> unit = "__atomic_store_8";
-extern fn ts_change(addr: *usize, value: usize, order: i32) -> usize = "__atomic_exchange_8";
-extern fn ts_add(addr: *usize, value: usize, order: i32) -> usize = "__atomic_fetch_add_8";
-extern fn ts_sub(addr: *usize, value: usize, order: i32) -> usize = "__atomic_fetch_sub_8";
-extern fn ts_compare(
-    addr: *usize,
-    expected: *usize,
-    value: usize,
-    order: i32,
-    miss: i32
-) -> bool = "__atomic_compare_exchange_8";
-fn ts_read(addr: *usize) -> usize {
-    return ts_load(addr, TS_ACQUIRE);
-}
-fn ts_cas(addr: *usize, expected: usize, value: usize) -> bool {
-    return ts_compare(addr, &expected, value, TS_SEQ_CST, TS_ACQUIRE);
-}
 const TS_LOCKED: usize = 1usize;
 const TS_CONTENDED: usize = 2usize;
 
 fn ts_lock(addr: *usize) -> unit {
     var spins: usize = 16usize;
     while spins != 0usize {
-        var state: usize = ts_load(addr, TS_RELAXED);
+        var state: usize = ts_load_relaxed(addr);
         if state == 0usize && ts_cas(addr, 0usize, TS_LOCKED) {
             return;
         }
@@ -44,23 +20,23 @@ fn ts_lock(addr: *usize) -> unit {
     }
     // Keep the wake obligation when a sleeper acquires the lock. Other
     // waiters can still be asleep on this address.
-    while ts_change(addr, TS_CONTENDED, TS_ACQUIRE) != 0usize {
+    while ts_change_acquire(addr, TS_CONTENDED) != 0usize {
         ts_sleep(addr, TS_CONTENDED);
     }
 }
 fn ts_unlock(addr: *usize) -> unit {
     // Inbox publication must precede the idle check in ts_signal.
-    if ts_change(addr, 0usize, TS_SEQ_CST) == TS_CONTENDED {
+    if ts_change_seq_cst(addr, 0usize) == TS_CONTENDED {
         ts_wake(addr, false);
     }
 }
 fn ts_retain(addr: *usize) -> unit {
-    if ts_add(addr, 1usize, TS_RELAXED) == ~0usize {
+    if ts_add_relaxed(addr, 1usize) == ~0usize {
         trap;
     }
 }
 fn ts_last(addr: *usize) -> bool {
-    return ts_sub(addr, 1usize, TS_ACQ_REL) == 1usize;
+    return ts_sub_acq_rel(addr, 1usize) == 1usize;
 }
 fn ts_participant(ctx: *Context) -> *TsWorker {
     if ctx -> worker != null(*TsWorker) {

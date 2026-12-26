@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn tasks_c_register(stage: *CStage) -> bool {
+    var i: usize = 0usize;
+    while i < countof(TS_OPERATIONS) {
+        var op: *TsOperation = &TS_OPERATIONS[i];
+        var d: *CrustDecl = ts_operation_decl(stage -> status.context, op);
+        if d == null(*CrustDecl) || !c_register_body(stage, d, op -> c) {
+            return false;
+        }
+        i = i + 1usize;
+    }
+    return true;
+}
+
+fn tasks_c_build(ctx: *CrustContext, entry: *CrustDecl, options: *BackendOptions) -> i32 {
+    var stage: CStage = uninit;
+    c_stage_init(&stage, ctx);
+    var result: i32 = 1i32;
+    if tasks_c_register(&stage) {
+        result = c_stage_build(
+            &stage,
+            entry,
+            options,
+            null(fn(*CStage, *CrustDecl, *u8) -> bool),
+            null(*u8)
+        );
+    }
+    c_stage_destroy(&stage);
+    return result;
+}

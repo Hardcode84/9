@@ -53,7 +53,7 @@ fn ts_retire(s: *TsScope, outcome: usize, w: *TsWorker) -> unit {
     }
 }
 fn ts_close_scope(s: *TsScope) -> unit {
-    if ts_change(&s -> closed, 1usize, TS_ACQ_REL) == 0usize {
+    if ts_change_acq_rel(&s -> closed, 1usize) == 0usize {
         ts_retire(s, TASK_OK, null(*TsWorker));
     }
 }
@@ -63,7 +63,7 @@ fn scope_finish(scope: mut Scope) -> Event {
 }
 fn scope_cancel(scope: read Scope) -> unit {
     var s: *TsScope = scope.state;
-    if ts_change(&s -> cancel, 1usize, TS_ACQ_REL) == 0usize {
+    if ts_change_acq_rel(&s -> cancel, 1usize) == 0usize {
         ts_cas(&s -> outcome, TASK_OK, TASK_CANCELLED);
         var i: usize = 0usize;
         while i < 8usize {

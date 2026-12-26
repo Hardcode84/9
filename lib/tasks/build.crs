@@ -13,6 +13,7 @@ fn tasks_build(
     }
     var paths: [*u8; _] = {
         "types.crs",
+        "atomic.crs",
         "storage.crs",
         "queues.crs",
         "pool.crs",

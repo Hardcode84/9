@@ -54,6 +54,7 @@ The operating system assigns a CPU to each thread.
 | yield, wait8 | One callback return | 1,000,000 returns, plus ten final calls |
 | join | One task with a result and a join | 10,000 tasks |
 | steal | One compute child | 32 parents with 512 children each |
+| remote, remote-delay | One cross-pool completion | 4,000 completions with two participants |
 | fanin | One task with eight pending inputs | Five batches of 8,192 tasks |
 | burst0 | One empty scope | 131,072 scopes |
 | burst1, burst8, burst128 | One scope with the specified task count | 131,072 tasks |
@@ -71,12 +72,12 @@ files contain user cycles, instructions, branches, branch misses and
 context switches. Divide the counts by `units` in the report. Keep these
 runs separate from the timing samples.
 
-With `--inline`, the driver compiles the emitted C twice with GCC at
-`-O2`. The second build uses GCC atomic operations in place of the six
-external word operations. Both builds use the same symbol map and syscall
-adapter. Each operation receives the original memory order. Check the
-generated instructions before you interpret the results. A faster load
-can shorten the time that a worker polls before sleep.
+The default build uses the task library's native C operations. With
+`--inline`, the driver compares the stock C backend and the native task
+adapter. The case without a suffix uses `libatomic`. The `.inline` case
+uses GCC builtins. Both use the same task source and compiler flags.
+The two providers have different poll limits. The comparison includes
+the cost of these wait policies.
 
 ### Compare oneTBB
 
@@ -126,6 +127,13 @@ build `build/scheduling-bench` with each scheduler. Keep the same compiler,
 controller, game sources and build options. Force a rebuild after you
 change the task sources. Save both executables in the game build directory.
 
+If the game root lists provider files directly, include
+`lib/tasks/atomic.crs` and `lib/syscall/api.crs` with the Linux task
+sources. For the native build, add `lib/tasks/register.crs` and
+`lib/tasks/llvm.crs` to the game LLVM package. Export and select
+`tasks_llvm_build`. Use `llvm_backend_build` for the external operations.
+Keep `-latomic` after objects that use external operations.
+
 Run the driver from the game directory. Set `DRIVER` to the path of
 `benchmarks/tasks/flight.py` in this repository. Select eight physical
 cores that share an L3 cache.
@@ -153,28 +161,35 @@ acquisitions. Divide totals by six to include the warm-up flight.
 Use separate builds for these two experiments. Keep the queue scan,
 waiter registration, final status check and final queue check in place.
 
-1. In [ts_wait_host](../../lib/tasks/event.crs), after `ts_flush_worker`,
-   call `ts_status(e)` up to 128, 1,024 or 4,096 times. Return
-   `null(*TsNode)` if the status changes from `TASK_PENDING`. Compare each
-   build with the original. Check the [external wake test](../../tests/tasks/suite.crs)
-   as well. A host that polls only the status can delay new work in an inbox.
-2. In [ts_park](../../lib/tasks/queues.crs), compare worker poll limits
-   of 0, 1,024 and 12,288. Keep the same host wait policy. Check the
-   compute case after each change. An increase in sleep frequency can
-   delay the next batch.
+1. In [ts_host_polls](../../lib/tasks/event.crs), compare native limits
+   of 0, 1,024 and 4,096. Check short cross-pool waits with one and two
+   CPUs. A long poll can delay the producer when both threads share a CPU.
+2. In [ts_worker_polls](../../lib/tasks/queues.crs), compare native limits
+   of 12,288, 65,536 and 131,072. Keep the same host wait policy. Check
+   the compute case after each change. An increase in sleep frequency
+   can delay the next batch.
 
-For a cross-pool control, copy [the task suite](../../tests/tasks/suite.crs)
-to `build/`. Make `task_main` call only `external_wake(read host)` and
-return zero. Increase the loop count in `external_wake` to 4,000. Keep
-both join paths. For a second case, put the [compute loop](steal.crs)
-before `complete` in `deliver`. Start the seed at one, run 32,768 iterations
-and trap if the result is zero. Compile both clients with the example
-root. Select two cores and alternate the builds over eight trials.
+The [cross-pool client](remote.crs) uses a pool of width one and a
+service pool of width two. It alternates direct event joins and joins
+that need new work in the host inbox. An extra argument adds 32,768
+compute iterations before each completion. For the single-CPU control,
+use the same executables as the profile driver. Set `OUT` to its output
+directory. Alternate the order over an even number of trials.
+
+```sh
+taskset -c 32 "$OUT/remote"
+taskset -c 32 "$OUT/remote.inline"
+taskset -c 32,33 "$OUT/remote" delay
+taskset -c 32,33 "$OUT/remote.inline" delay
+```
+
 Compare elapsed time, total CPU time and voluntary switches per operation.
+For the flight replay, also compare the update times at maximum warp.
 
 For a separate CPU profile, run the replay under
-`perf record -e cycles:u -F 399 --call-graph dwarf,256`. Use the caller
-of `__atomic_load_8` to distinguish the private wait word from other
+`perf record -e cycles:u -F 399 --call-graph dwarf,256`. For the native build, inspect
+the load instructions in the worker loop. For the external build, use
+the caller of `__atomic_load_8` to distinguish the private wait word from other
 atomic loads. If stack decoding fails on x64, check the return address at
 the top of the sampled stack against the call in the worker loop. Check
 the disassembly of the load function first. The return address is at the

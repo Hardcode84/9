@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Measure Linux x64 task costs and test inline atomics on emitted C."""
+"""Measure Linux x64 task costs and compare task atomic providers."""
 
 import argparse
 import hashlib
 import json
 import os
 import platform
-import re
 import resource
 import shutil
 import statistics
@@ -25,59 +24,10 @@ def commands(output, name, inline):
     target = output / name
     source = CLIENTS / (name + ".crs")
     args = [COMPILER, ROOT]
-    if not inline:
-        yield [*args, "-o", target, source]
-        return
-
-    # Compile both versions through the same assembler and symbol map.
-    code = target.with_suffix(".c")
-    symbols = target.with_suffix(".rsp")
-    yield [*args, "--emit", "--symbols", symbols, "-o", code, source]
-    adapter = target.with_suffix(".s")
-    yield ["gcc", "-E", "-P", "-x", "assembler-with-cpp", code, "-o", adapter]
-    for binary in (target, target.with_suffix(".inline")):
-        if binary != target:
-            code = inline_atomics(code, symbols)
-        obj = Path(str(binary) + ".o")
-        yield [
-            "gcc",
-            "-std=c99",
-            "-pedantic-errors",
-            "-O2",
-            "-g0",
-            "-fstack-clash-protection",
-            "-Wno-overlength-strings",
-            "-Xassembler",
-            adapter,
-            "-c",
-            code,
-            "-o",
-            obj,
-        ]
-        yield ["objcopy", "@" + str(symbols), obj]
-        yield ["gcc", "-no-pie", obj, "-latomic", "-pthread", "-o", binary]
-
-
-def inline_atomics(code, symbols):
-    replacements = {
-        "load": "(p,o) __atomic_load_n((uintptr_t *)(p),o)",
-        "store": "(p,v,o) __atomic_store_n((uintptr_t *)(p),v,o)",
-        "exchange": "(p,v,o) __atomic_exchange_n((uintptr_t *)(p),v,o)",
-        "fetch_add": "(p,v,o) __atomic_fetch_add((uintptr_t *)(p),v,o)",
-        "fetch_sub": "(p,v,o) __atomic_fetch_sub((uintptr_t *)(p),v,o)",
-        "compare_exchange": "(p,e,v,o,m) __atomic_compare_exchange_n((uintptr_t *)(p),(uintptr_t *)(e),v,0,o,m)",
-    }
-    text = code.read_text()
-    for op, body in replacements.items():
-        (symbol,) = re.findall(r'"(\w+)=__atomic_' + op + r'_8"', symbols.read_text())
-        text, count = re.subn(
-            rf"^extern .* {symbol}\(.*\);$", f"#define {symbol}{body}", text, flags=re.M
-        )
-        if count != 1:
-            raise ValueError(f"Expected one declaration for {symbol}, found {count}")
-    path = code.with_suffix(".inline.c")
-    path.write_text(text)
-    return path
+    if inline:
+        yield [*args, "--backend", "stages/c/package.crs", "c_backend_build", "-o", target, source]
+        target = target.with_suffix(".inline")
+    yield [*args, "-o", target, source]
 
 
 def cases():
@@ -85,6 +35,8 @@ def cases():
         for wait in (0, 1):
             yield ("wait8" if wait else "yield"), "series", width, 2 * (width == 4) + wait, 1000000
         yield "steal", "steal", width, int(width == 4), 512 * 32
+    yield "remote", "remote", 2, 0, 4000
+    yield "remote-delay", "remote", 2, 1, 4000
     yield "fanin", "fanin", 4, 4, 8192 * 5
     for width in (1, 2, 4, 8):
         yield "join", "join", width, width - 1, 10000

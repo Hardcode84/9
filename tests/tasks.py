@@ -9,7 +9,9 @@ from pathlib import Path
 from host import WINDOWS, disable_core_dumps
 from ownership_support import command
 
+FALLBACK = ["--backend", "stages/c/package.crs", "c_backend_build"]
 CASES = [
+    ("fn bad()->usize{return ts_read(null(*usize));}", "pointer argument"),
     ("fn bad(t:Completion)->unit{complete(move t,1usize);complete(move t,1usize);}", "moved"),
     ("fn bad(t:Task!(usize))->unit{drop t;task_event!(usize)(read t);}", "moved"),
     ("fn bad()->Event{return make Event{state:null(*TsEvent)};}", "opaque values"),
@@ -81,6 +83,7 @@ def steal_checks(root, work):
     command(
         [
             *root,
+            *FALLBACK,
             "--library",
             "--object",
             "-o",
@@ -117,7 +120,6 @@ def steal_checks(root, work):
 
 
 def thread_checks(root, work, compiler):
-    raw = work / "instrumented.o"
     obj = work / "thread.o"
     exe = work / "thread"
     command(
@@ -131,17 +133,14 @@ def thread_checks(root, work, compiler):
             "--cflag",
             "-O1",
             "-o",
-            raw,
+            obj,
             "tests/tasks/suite.crs",
         ]
     )
-    # The backend emits foreign calls. Route them to the sanitizer's atomic
-    # operations so the race detector sees the same synchronization.
-    rename = []
-    for op in ("load", "store", "exchange", "fetch_add", "fetch_sub", "compare_exchange"):
-        name = "compare_exchange_strong" if op == "compare_exchange" else op
-        rename.extend(["--redefine-sym", f"__atomic_{op}_8=__tsan_atomic64_{name}"])
-    command(["objcopy", *rename, raw, obj])
+    symbols = command(["nm", "-u", obj]).stdout
+    assert b"__atomic_" not in symbols, symbols
+    for op in ("load", "store", "exchange", "fetch_add", "fetch_sub", "compare_exchange_strong"):
+        assert f"__tsan_atomic64_{op}".encode() in symbols, symbols
     command([compiler, "-no-pie", "-fsanitize=thread", obj, "-pthread", "-o", exe])
     os.environ["TSAN_OPTIONS"] = "halt_on_error=1"
     command([exe])
@@ -170,11 +169,12 @@ def main():
 
     def compile_program(name, source, *options):
         exe = work / (name + (".exe" if WINDOWS else ""))
-        command([*root, "-o", exe, source, *options])
+        command([*root, *options, "-o", exe, source])
         return exe
 
     command([compile_program("example", "examples/tasks/program.crs")])
     command([compile_program("suite", "tests/tasks/suite.crs")])
+    command([compile_program("fallback", "tests/tasks/suite.crs", *FALLBACK)])
     contracts = compile_program("contracts", "tests/tasks/contracts.crs")
     command([contracts], expected=-4)
     client = work / "client.crs"

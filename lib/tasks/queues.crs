@@ -28,8 +28,8 @@ fn ts_push(w: *TsWorker, n: *TsNode) -> bool {
     if b - ts_read(&w -> top) >= 1024usize {
         return false;
     }
-    ts_store(&w -> slots[b & 1023usize], n as usize, TS_RELAXED);
-    ts_store(&w -> bottom, b + 1usize, TS_SEQ_CST);
+    ts_store_relaxed(&w -> slots[b & 1023usize], n as usize);
+    ts_store_seq_cst(&w -> bottom, b + 1usize);
     return true;
 }
 fn ts_pop(w: *TsWorker) -> *TsNode {
@@ -38,8 +38,8 @@ fn ts_pop(w: *TsWorker) -> *TsNode {
         return null(*TsNode);
     }
     b = b - 1usize;
-    ts_store(&w -> bottom, b, TS_SEQ_CST);
-    var t: usize = ts_load(&w -> top, TS_SEQ_CST);
+    ts_store_seq_cst(&w -> bottom, b);
+    var t: usize = ts_load_seq_cst(&w -> top);
     var ptr: usize = 0usize;
     if b - t < 1024usize {
         ptr = ts_read(&w -> slots[b & 1023usize]);
@@ -50,20 +50,20 @@ fn ts_pop(w: *TsWorker) -> *TsNode {
             ptr = 0usize;
         }
     }
-    ts_store(&w -> bottom, b + 1usize, TS_RELEASE);
+    ts_store_release(&w -> bottom, b + 1usize);
     return ptr as *TsNode;
 }
 fn ts_steal(w: *TsWorker) -> *TsNode {
     while true {
-        var t: usize = ts_load(&w -> top, TS_SEQ_CST);
-        var count: usize = ts_load(&w -> bottom, TS_SEQ_CST) - t;
+        var t: usize = ts_load_seq_cst(&w -> top);
+        var count: usize = ts_load_seq_cst(&w -> bottom) - t;
         if count == 0usize {
             break;
         }
         if count > 1024usize {
             // An empty owner pop can put bottom below top. A stale top
             // can also span more than one full deque.
-            if ts_load(&w -> top, TS_SEQ_CST) == t {
+            if ts_load_seq_cst(&w -> top) == t {
                 break;
             }
             continue;
@@ -78,27 +78,26 @@ fn ts_steal(w: *TsWorker) -> *TsNode {
 }
 fn ts_signal_host(pool: *TsPool) -> unit {
     var word: *usize = &pool -> workers[0usize].sleeping;
-    if ts_load(word, TS_SEQ_CST) != 0usize && ts_change(word, 0usize, TS_RELEASE) != 0usize {
+    if ts_load_seq_cst(word) != 0usize && ts_change_release(word, 0usize) != 0usize {
         ts_wake(word, false);
     }
 }
 const TS_POLLING: usize = 1usize;
 const TS_SLEEPING: usize = 2usize;
-const TS_POLL_LIMIT: usize = 12288usize;
 
 fn ts_wake_idle(pool: *TsPool, source: *TsWorker) -> unit {
     ts_lock(&pool -> park_lock);
     var w: *TsWorker = ts_read(&pool -> idle) as *TsWorker;
     if w != null(*TsWorker) {
-        ts_store(&pool -> idle, w -> idle_next as usize, TS_RELEASE);
+        ts_store_release(&pool -> idle, w -> idle_next as usize);
         w -> source = source;
         if source != null(*TsWorker) {
-            ts_add(&source -> waking, 1usize, TS_SEQ_CST);
+            ts_add_seq_cst(&source -> waking, 1usize);
         }
     }
     ts_unlock(&pool -> park_lock);
     if w != null(*TsWorker) {
-        if ts_change(&w -> sleeping, 0usize, TS_RELEASE) == TS_SLEEPING {
+        if ts_change_release(&w -> sleeping, 0usize) == TS_SLEEPING {
             ts_wake(&w -> sleeping, false);
         }
     } else {
@@ -108,11 +107,11 @@ fn ts_wake_idle(pool: *TsPool, source: *TsWorker) -> unit {
 fn ts_signal(pool: *TsPool, source: *TsWorker, demand: usize) -> unit {
     // A worker clears its reservation before it searches. A publication
     // that uses the reservation must precede that search.
-    if source != null(*TsWorker) && ts_load(&source -> waking, TS_SEQ_CST) >= demand {
+    if source != null(*TsWorker) && ts_load_seq_cst(&source -> waking) >= demand {
         return;
     }
-    ts_add(&pool -> epoch, 1usize, TS_SEQ_CST);
-    if ts_load(&pool -> idle, TS_SEQ_CST) == 0usize {
+    ts_add_seq_cst(&pool -> epoch, 1usize);
+    if ts_load_seq_cst(&pool -> idle) == 0usize {
         ts_signal_host(pool);
     } else {
         ts_wake_idle(pool, source);
@@ -126,17 +125,17 @@ fn ts_enqueue(n: *TsNode, w: *TsWorker) -> unit {
         }
         // Start one search on the first item. Each successful steal can
         // start another search before the callback runs.
-        var pending: usize = ts_read(&w -> bottom) - ts_load(&w -> top, TS_SEQ_CST);
+        var pending: usize = ts_read(&w -> bottom) - ts_load_seq_cst(&w -> top);
         if pending == 1usize {
             ts_signal(pool, w, 1usize);
         }
         return;
     }
-    var index: usize = ts_add(&pool -> next, 1usize, TS_RELAXED) % pool -> width;
+    var index: usize = ts_add_relaxed(&pool -> next, 1usize) % pool -> width;
     var q: *TsInbox = &pool -> workers[index].inbox;
     ts_lock(&q -> lock);
     var tail: *TsNode = ts_read(&q -> tail) as *TsNode;
-    ts_store(&q -> tail, ts_append(tail, n) as usize, TS_RELEASE);
+    ts_store_release(&q -> tail, ts_append(tail, n) as usize);
     ts_unlock(&q -> lock);
     if tail == null(*TsNode) && (w == null(*TsWorker) || pool -> width > 1usize) {
         ts_signal(pool, null(*TsWorker), 1usize);
@@ -146,14 +145,14 @@ fn ts_inbox(w: *TsWorker) -> *TsNode {
     var q: *TsInbox = &w -> inbox;
     // The unlocked probe can only skip an empty queue. Reload the tail
     // under the lock before following any link.
-    if ts_load(&q -> tail, TS_SEQ_CST) == 0usize {
+    if ts_load_seq_cst(&q -> tail) == 0usize {
         return null(*TsNode);
     }
     ts_lock(&q -> lock);
     var tail: *TsNode = ts_read(&q -> tail) as *TsNode;
     var n: *TsNode = ts_take_front(&tail);
     if tail == null(*TsNode) {
-        ts_store(&q -> tail, 0usize, TS_RELEASE);
+        ts_store_release(&q -> tail, 0usize);
     }
     ts_unlock(&q -> lock);
     if tail != null(*TsNode) {
@@ -166,7 +165,7 @@ fn ts_claim(peer: *TsWorker) -> *TsNode {
     if n != null(*TsNode) {
         // Pair this check with the owner's top check after publication.
         // Exclude the transient negative depth during an empty pop.
-        var more: usize = ts_load(&peer -> bottom, TS_SEQ_CST) - ts_read(&peer -> top);
+        var more: usize = ts_load_seq_cst(&peer -> bottom) - ts_read(&peer -> top);
         if more != 0usize && more <= 1024usize {
             ts_signal(peer -> pool, peer, more);
         }
@@ -222,13 +221,13 @@ fn ts_park(w: *TsWorker, epoch: usize, spins: usize) -> *TsNode {
     w -> idle_next = ts_read(&pool -> idle) as *TsWorker;
     // Publish the waiter before validating the scan. A signal either
     // changes the epoch or observes a registered worker.
-    ts_store(&pool -> idle, w as usize, TS_SEQ_CST);
-    if ts_load(&pool -> epoch, TS_SEQ_CST) != epoch {
-        ts_store(&pool -> idle, w -> idle_next as usize, TS_RELEASE);
+    ts_store_seq_cst(&pool -> idle, w as usize);
+    if ts_load_seq_cst(&pool -> epoch) != epoch {
+        ts_store_release(&pool -> idle, w -> idle_next as usize);
         ts_unlock(&pool -> park_lock);
         return null(*TsNode);
     }
-    ts_store(&w -> sleeping, TS_POLLING, TS_RELEASE);
+    ts_store_release(&w -> sleeping, TS_POLLING);
     ts_unlock(&pool -> park_lock);
 
     while spins != 0usize {
@@ -246,8 +245,15 @@ fn ts_park(w: *TsWorker, epoch: usize, spins: usize) -> *TsNode {
     if source == null(*TsWorker) {
         return null(*TsNode);
     }
-    ts_sub(&source -> waking, 1usize, TS_SEQ_CST);
+    ts_sub_seq_cst(&source -> waking, 1usize);
     return ts_claim(source);
+}
+// A native load costs less than a call to libatomic.
+fn ts_worker_polls() -> usize {
+    if ts_native_atomics() {
+        return 131072usize;
+    }
+    return 12288usize;
 }
 fn ts_entry(data: *u8) -> *u8 {
     var w: *TsWorker = data as *TsWorker;
@@ -266,7 +272,7 @@ fn ts_entry(data: *u8) -> *u8 {
             budget = budget >> 2usize;
         }
         if n != null(*TsNode) {
-            budget = TS_POLL_LIMIT;
+            budget = ts_worker_polls();
             ts_run(n, w);
         }
     }

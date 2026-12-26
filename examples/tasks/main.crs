@@ -4,12 +4,16 @@ host_source(run, "../../stages/build/load.crs");
 if !application_setup(run, "../..") {
     return 1i32;
 };
+host_source(run, "../../stages/c/model.crs");
+host_source(run, "../../stages/c/extension.crs");
+host_source(run, "../../lib/tasks/register.crs");
+host_source(run, "../../lib/tasks/c.crs");
 var stages: *StageSession = stage_open(run, "../..", "../../build/stage-cache");
 if stages == null(*StageSession) {
     return 1i32;
 };
 var backend: ApplicationBackend = uninit;
-if !application_backend(run, stages, &backend, c_backend_build) {
+if !application_backend(run, stages, &backend, tasks_c_build) {
     return 1i32;
 };
 host_source(run, "../../lib/ir/model.crs");

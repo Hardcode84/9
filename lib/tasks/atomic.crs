@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const TS_RELAXED: i32 = 0i32;
+const TS_ACQUIRE: i32 = 2i32;
+const TS_RELEASE: i32 = 3i32;
+const TS_ACQ_REL: i32 = 4i32;
+const TS_SEQ_CST: i32 = 5i32;
+
+extern fn ts_load(addr: *usize, order: i32) -> usize = "__atomic_load_8";
+extern fn ts_store(addr: *usize, value: usize, order: i32) -> unit = "__atomic_store_8";
+extern fn ts_change(addr: *usize, value: usize, order: i32) -> usize = "__atomic_exchange_8";
+extern fn ts_add(addr: *usize, value: usize, order: i32) -> usize = "__atomic_fetch_add_8";
+extern fn ts_sub(addr: *usize, value: usize, order: i32) -> usize = "__atomic_fetch_sub_8";
+extern fn ts_compare(
+    addr: *usize,
+    expected: *usize,
+    value: usize,
+    order: i32,
+    miss: i32
+) -> bool = "__atomic_compare_exchange_8";
+
+fn ts_load_relaxed(addr: *usize) -> usize {
+    return ts_load(addr, TS_RELAXED);
+}
+
+fn ts_read(addr: *usize) -> usize {
+    return ts_load(addr, TS_ACQUIRE);
+}
+
+fn ts_load_seq_cst(addr: *usize) -> usize {
+    return ts_load(addr, TS_SEQ_CST);
+}
+
+fn ts_store_relaxed(addr: *usize, value: usize) -> unit {
+    ts_store(addr, value, TS_RELAXED);
+}
+
+fn ts_store_release(addr: *usize, value: usize) -> unit {
+    ts_store(addr, value, TS_RELEASE);
+}
+
+fn ts_store_seq_cst(addr: *usize, value: usize) -> unit {
+    ts_store(addr, value, TS_SEQ_CST);
+}
+
+fn ts_change_acquire(addr: *usize, value: usize) -> usize {
+    return ts_change(addr, value, TS_ACQUIRE);
+}
+
+fn ts_change_release(addr: *usize, value: usize) -> usize {
+    return ts_change(addr, value, TS_RELEASE);
+}
+
+fn ts_change_acq_rel(addr: *usize, value: usize) -> usize {
+    return ts_change(addr, value, TS_ACQ_REL);
+}
+
+fn ts_change_seq_cst(addr: *usize, value: usize) -> usize {
+    return ts_change(addr, value, TS_SEQ_CST);
+}
+
+fn ts_add_relaxed(addr: *usize, value: usize) -> usize {
+    return ts_add(addr, value, TS_RELAXED);
+}
+
+fn ts_add_seq_cst(addr: *usize, value: usize) -> usize {
+    return ts_add(addr, value, TS_SEQ_CST);
+}
+
+fn ts_sub_acq_rel(addr: *usize, value: usize) -> usize {
+    return ts_sub(addr, value, TS_ACQ_REL);
+}
+
+fn ts_sub_seq_cst(addr: *usize, value: usize) -> usize {
+    return ts_sub(addr, value, TS_SEQ_CST);
+}
+
+fn ts_cas(addr: *usize, expected: usize, value: usize) -> bool {
+    return ts_compare(addr, &expected, value, TS_SEQ_CST, TS_ACQUIRE);
+}
+
+fn ts_native_atomics() -> bool {
+    return false;
+}

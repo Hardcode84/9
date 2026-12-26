@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record TsOperation {
+    name: *u8;
+    c: *u8;
+    ir: *u8;
+    params: usize;
+    store: bool;
+}
+const TS_OPERATIONS: [TsOperation; _] = {
+    make TsOperation {
+        name: "ts_load_relaxed",
+        c: "return __atomic_load_n((uintptr_t *)p0, __ATOMIC_RELAXED);",
+        ir: "  %v = load atomic volatile i64, ptr %p0 monotonic, align 8\n  ret i64 %v",
+        params: 1usize,
+        store: false
+    },
+    make TsOperation {
+        name: "ts_read",
+        c: "return __atomic_load_n((uintptr_t *)p0, __ATOMIC_ACQUIRE);",
+        ir: "  %v = load atomic volatile i64, ptr %p0 acquire, align 8\n  ret i64 %v",
+        params: 1usize,
+        store: false
+    },
+    make TsOperation {
+        name: "ts_load_seq_cst",
+        c: "return __atomic_load_n((uintptr_t *)p0, __ATOMIC_SEQ_CST);",
+        ir: "  %v = load atomic volatile i64, ptr %p0 seq_cst, align 8\n  ret i64 %v",
+        params: 1usize,
+        store: false
+    },
+    make TsOperation {
+        name: "ts_store_relaxed",
+        c: "__atomic_store_n((uintptr_t *)p0, p1, __ATOMIC_RELAXED);",
+        ir: "  store atomic i64 %p1, ptr %p0 monotonic, align 8\n  ret void",
+        params: 2usize,
+        store: true
+    },
+    make TsOperation {
+        name: "ts_store_release",
+        c: "__atomic_store_n((uintptr_t *)p0, p1, __ATOMIC_RELEASE);",
+        ir: "  store atomic i64 %p1, ptr %p0 release, align 8\n  ret void",
+        params: 2usize,
+        store: true
+    },
+    make TsOperation {
+        name: "ts_store_seq_cst",
+        c: "__atomic_store_n((uintptr_t *)p0, p1, __ATOMIC_SEQ_CST);",
+        ir: "  store atomic i64 %p1, ptr %p0 seq_cst, align 8\n  ret void",
+        params: 2usize,
+        store: true
+    },
+    make TsOperation {
+        name: "ts_change_acquire",
+        c: "return __atomic_exchange_n((uintptr_t *)p0, p1, __ATOMIC_ACQUIRE);",
+        ir: "  %v = atomicrmw xchg ptr %p0, i64 %p1 acquire, align 8\n  ret i64 %v",
+        params: 2usize,
+        store: false
+    },
+    make TsOperation {
+        name: "ts_change_release",
+        c: "return __atomic_exchange_n((uintptr_t *)p0, p1, __ATOMIC_RELEASE);",
+        ir: "  %v = atomicrmw xchg ptr %p0, i64 %p1 release, align 8\n  ret i64 %v",
+        params: 2usize,
+        store: false
+    },
+    make TsOperation {
+        name: "ts_change_acq_rel",
+        c: "return __atomic_exchange_n((uintptr_t *)p0, p1, __ATOMIC_ACQ_REL);",
+        ir: "  %v = atomicrmw xchg ptr %p0, i64 %p1 acq_rel, align 8\n  ret i64 %v",
+        params: 2usize,
+        store: false
+    },
+    make TsOperation {
+        name: "ts_change_seq_cst",
+        c: "return __atomic_exchange_n((uintptr_t *)p0, p1, __ATOMIC_SEQ_CST);",
+        ir: "  %v = atomicrmw xchg ptr %p0, i64 %p1 seq_cst, align 8\n  ret i64 %v",
+        params: 2usize,
+        store: false
+    },
+    make TsOperation {
+        name: "ts_add_relaxed",
+        c: "return __atomic_fetch_add((uintptr_t *)p0, p1, __ATOMIC_RELAXED);",
+        ir: "  %v = atomicrmw add ptr %p0, i64 %p1 monotonic, align 8\n  ret i64 %v",
+        params: 2usize,
+        store: false
+    },
+    make TsOperation {
+        name: "ts_add_seq_cst",
+        c: "return __atomic_fetch_add((uintptr_t *)p0, p1, __ATOMIC_SEQ_CST);",
+        ir: "  %v = atomicrmw add ptr %p0, i64 %p1 seq_cst, align 8\n  ret i64 %v",
+        params: 2usize,
+        store: false
+    },
+    make TsOperation {
+        name: "ts_sub_acq_rel",
+        c: "return __atomic_fetch_sub((uintptr_t *)p0, p1, __ATOMIC_ACQ_REL);",
+        ir: "  %v = atomicrmw sub ptr %p0, i64 %p1 acq_rel, align 8\n  ret i64 %v",
+        params: 2usize,
+        store: false
+    },
+    make TsOperation {
+        name: "ts_sub_seq_cst",
+        c: "return __atomic_fetch_sub((uintptr_t *)p0, p1, __ATOMIC_SEQ_CST);",
+        ir: "  %v = atomicrmw sub ptr %p0, i64 %p1 seq_cst, align 8\n  ret i64 %v",
+        params: 2usize,
+        store: false
+    },
+    make TsOperation {
+        name: "ts_cas",
+        c: "return __atomic_compare_exchange_n((uintptr_t *)p0, &p1, p2, false, __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE);",
+        ir: "  %pair = cmpxchg ptr %p0, i64 %p1, i64 %p2 seq_cst acquire, align 8\n  %ok = extractvalue { i64, i1 } %pair, 1\n  ret i1 %ok",
+        params: 3usize,
+        store: false
+    },
+    make TsOperation {
+        name: "ts_native_atomics",
+        c: "return true;",
+        ir: "  ret i1 true",
+        params: 0usize,
+        store: false
+    }
+};
+
+fn ts_operation_signature(d: *CrustDecl, op: *TsOperation) -> bool {
+    if d == null(*CrustDecl) || d -> kind != CRUST_D_FUNCTION {
+        return false;
+    }
+    var sig: *CrustType = d -> type;
+    var result: u32 = CRUST_T_USIZE;
+    if op -> store {
+        result = CRUST_T_UNIT;
+    } else if op -> params == 3usize || op -> params == 0usize {
+        result = CRUST_T_BOOL;
+    }
+    if sig -> param_count != op -> params || sig -> base -> kind != result {
+        return false;
+    }
+    if op -> params == 0usize {
+        return true;
+    }
+    if sig -> params[0usize] -> kind != CRUST_T_POINTER || sig -> params[0usize] -> base -> kind != CRUST_T_USIZE {
+        return false;
+    }
+    var i: usize = 1usize;
+    while i < op -> params {
+        if sig -> params[i] -> kind != CRUST_T_USIZE {
+            return false;
+        }
+        i = i + 1usize;
+    }
+    return true;
+}
+fn ts_operation_decl(ctx: *CrustContext, op: *TsOperation) -> *CrustDecl {
+    if ctx -> builtins[CRUST_T_USIZE as usize].size != 8u64 {
+        crust_set_error(
+            ctx,
+            null(*CrustSource),
+            0usize,
+            "task atomics require 64-bit words"
+        );
+        return null(*CrustDecl);
+    }
+    var name: *CrustName = crust_try_intern(ctx, op -> name, native_strlen(op -> name));
+    if name == null(*CrustName) {
+        return null(*CrustDecl);
+    }
+    var sym: *CrustSymbol = crust_map_get(&ctx -> globals, name as usize) as *CrustSymbol;
+    if sym == null(*CrustSymbol) || !ts_operation_signature(sym -> decl, op) {
+        var message: *u8 = native_join(
+            ctx,
+            "missing or incompatible task operation ",
+            op -> name
+        );
+        if message != null(*u8) {
+            crust_set_error(ctx, null(*CrustSource), 0usize, message);
+        }
+        return null(*CrustDecl);
+    }
+    return sym -> decl;
+}

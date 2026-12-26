@@ -36,11 +36,32 @@ fn ts_status(e: *TsEvent) -> usize {
 fn event_poll(event: read Event) -> usize {
     return ts_status(event.state);
 }
-fn ts_wait_host(w: *TsWorker, e: *TsEvent) -> *TsNode {
+
+fn ts_host_polls() -> usize {
+    if ts_native_atomics() {
+        return 1024usize;
+    }
+    return 0usize;
+}
+
+fn ts_wait_host(w: *TsWorker, e: *TsEvent, epoch: usize) -> *TsNode {
     ts_flush_worker(w);
+    // A cross-pool completion can publish work that only this host can run.
+    var spins: usize = ts_host_polls();
+    while spins != 0usize {
+        if ts_status(e) != TASK_PENDING {
+            return null(*TsNode);
+        }
+        if (spins & 15usize) == 0usize && (
+            ts_read(&w -> inbox.tail) != 0usize || ts_read(&w -> pool -> epoch) != epoch
+        ) {
+            break;
+        }
+        spins = spins - 1usize;
+    }
     // Register before the final status and queue checks. Work and completion
     // both clear the same word, including when either arrives before sleep.
-    ts_store(&w -> sleeping, 1usize, TS_SEQ_CST);
+    ts_store_seq_cst(&w -> sleeping, 1usize);
     ts_cas(&e -> status, TASK_PENDING, ~0usize);
     var n: *TsNode = null(*TsNode);
     if ts_status(e) == TASK_PENDING {
@@ -52,7 +73,7 @@ fn ts_wait_host(w: *TsWorker, e: *TsEvent) -> *TsNode {
             return n;
         }
     }
-    ts_store(&w -> sleeping, 0usize, TS_RELEASE);
+    ts_store_release(&w -> sleeping, 0usize);
     return n;
 }
 fn event_join(host: read TaskHost, event: read Event) -> usize {
@@ -63,9 +84,13 @@ fn event_join(host: read TaskHost, event: read Event) -> usize {
     }
     var w: *TsWorker = &e -> pool -> workers[0usize];
     while status == TASK_PENDING {
+        var epoch: usize = 0usize;
+        if ts_native_atomics() {
+            epoch = ts_read(&w -> pool -> epoch);
+        }
         var n: *TsNode = ts_next(w);
         if n == null(*TsNode) {
-            n = ts_wait_host(w, e);
+            n = ts_wait_host(w, e, epoch);
         }
         if n != null(*TsNode) {
             ts_run(n, w);
@@ -76,7 +101,7 @@ fn event_join(host: read TaskHost, event: read Event) -> usize {
     return status;
 }
 fn ts_publish(e: *TsEvent, status: usize) -> unit {
-    if ts_change(&e -> status, status, TS_ACQ_REL) == ~0usize {
+    if ts_change_acq_rel(&e -> status, status) == ~0usize {
         ts_signal_host(e -> pool);
     }
 }

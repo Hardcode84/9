@@ -99,9 +99,17 @@ fn ts_new_node(
         ts_recycle(n as *u8, w, false);
         return null(*TsNode);
     }
-    ts_event_init(&n -> event, p, 1usize);
-    n -> owners = 2usize;
     return n;
+}
+fn ts_set_payload!(S)(n: *TsNode, state: S, callback: fn(mut S, read Context) -> Step) -> unit {
+    var payload: *TsPayload!(S) = n -> payload as *TsPayload!(S);
+    *payload = make TsPayload!(S) {
+        callback: callback,
+        taken: false,
+        state: move state
+    };
+    n -> execute = ts_callback!(S);
+    n -> release = ts_release!(S);
 }
 fn spawn!(S)(
     ctx: read Context,
@@ -124,25 +132,51 @@ fn spawn!(S)(
             }
         );
     }
-    var payload: *TsPayload!(S) = n -> payload as *TsPayload!(S);
-    *payload = make TsPayload!(S) {
-        callback: callback,
-        taken: false,
-        state: move state
-    };
-    n -> execute = ts_callback!(S);
-    n -> release = ts_release!(S);
+    ts_set_payload!(S)(n, move state, callback);
+    ts_event_init(&n -> event, ctx.scope.finish.pool, 1usize);
+    n -> owners = 2usize;
     var task: Task!(S) = make Task!(S) {
         node: n
     };
     ts_register(n, ts_participant(&ctx));
     return ok!(Task!(S), Rejected!(S))(move task);
 }
+fn spawn_detached!(S)(
+    ctx: read Context,
+    state: S,
+    callback: fn(mut S, read Context) -> Step,
+    prerequisites: Dependencies
+) -> Result!(bool, Rejected!(S)) transfers(state) {
+    var fault: usize = 0usize;
+    var n: *TsNode = ts_new_node(
+        read ctx,
+        read prerequisites,
+        sizeof(TsPayload!(S)),
+        &fault
+    );
+    if n == null(*TsNode) {
+        return err!(bool, Rejected!(S))(
+            make Rejected!(S) {
+                error: fault,
+                state: move state
+            }
+        );
+    }
+    ts_set_payload!(S)(n, move state, callback);
+    ts_register(n, ts_participant(&ctx));
+    return ok!(bool, Rejected!(S))(true);
+}
 fn ts_finish(n: *TsNode, status: usize, w: *TsWorker) -> unit {
     var scope: *TsScope = n -> scope;
-    ts_publish(&n -> event, status);
-    ts_notify(&n -> event, w);
-    ts_owner_release(n, w);
+    // Only observed tasks have a result event. Outstanding work keeps the scope and pool live.
+    if n -> event.pool == null(*TsPool) {
+        n -> release(n -> payload);
+        ts_recycle(n as *u8, w, false);
+    } else {
+        ts_publish(&n -> event, status);
+        ts_notify(&n -> event, w);
+        ts_owner_release(n, w);
+    }
     ts_retire(scope, status, w);
 }
 fn ts_yield(n: *TsNode, w: *TsWorker) -> unit {

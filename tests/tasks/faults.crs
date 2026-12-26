@@ -175,6 +175,46 @@ fn check_scope(host: read TaskHost, pool: read Pool) -> unit {
         trap;
     }
 }
+fn check_detached(host: read TaskHost, pool: read Pool, cancel: bool) -> unit {
+    let value(scope) = scope_open(read pool) else error(code) {
+        trap;
+    }
+    {
+        var ctx: Context = scope_context(read scope);
+        fail_allocation(1usize);
+        let error(r) = spawn_detached!(Large)(
+            read ctx,
+            make_large(),
+            large_step,
+            deps_new()
+        ) else value(t) {
+            trap;
+        }
+        if r.error != TASK_CAPACITY || r.state.a != 65u64 {
+            trap;
+        }
+        drop r;
+        let value(accepted) = spawn_detached!(Large)(
+            read ctx,
+            make_large(),
+            large_step,
+            deps_new()
+        ) else error(e) {
+            trap;
+        }
+        if !accepted {
+            trap;
+        }
+    }
+    if cancel {
+        scope_cancel(read scope);
+    }
+    var finish: Event = scope_finish(mut scope);
+    var result: usize = event_join(read host, read finish);
+    if (cancel && result != TASK_CANCELLED) || (!cancel && result != TASK_OK) {
+        trap;
+    }
+}
 fn check_reuse(pool: read Pool) -> Event {
     // Keep one finish event live across two full slabs of scope opens.
     fail_allocation(1usize);
@@ -216,6 +256,8 @@ fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
         trap;
     }
     check_scope(read host, read pool);
+    check_detached(read host, read pool, false);
+    check_detached(read host, read pool, true);
     var retained: Event = check_reuse(read pool);
     pool_shutdown(read host, mut pool);
     drop pool;

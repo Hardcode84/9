@@ -302,6 +302,17 @@ fn cancelled_external(host: read TaskHost, pool: read Pool) -> unit {
 }
 fn rejected(scope: read Scope, event: Event, code: usize) -> unit {
     var ctx: Context = scope_context(read scope);
+    let error(reject) = spawn_detached!(usize)(
+        read ctx,
+        42usize,
+        increment,
+        one_dep(event_clone(read event))
+    ) else value(accepted) {
+        trap;
+    }
+    if reject.error != code || reject.state != 42usize {
+        trap;
+    }
     let error(e) = spawn!(usize)(read ctx, 42usize, increment, one_dep(move event)) else value(t) {
         trap;
     }
@@ -327,9 +338,68 @@ fn reject_and_retain(host: read TaskHost, pool: read Pool) -> unit {
     var finish: Event = scope_finish(mut source);
     event_join(read host, read finish);
 }
+fn detached_child(phase: mut usize, ctx: read Context) -> Step {
+    if phase == 0usize {
+        phase = 1usize;
+        return yield_task();
+    }
+    return fail(32usize);
+}
+fn detached_parent(input: mut Event, ctx: read Context) -> Step {
+    let value(accepted) = spawn_detached!(usize)(
+        read ctx,
+        0usize,
+        detached_child,
+        one_dep(event_clone(read input))
+    ) else error(e) {
+        trap;
+    }
+    return done();
+}
+fn detached(host: read TaskHost, pool: read Pool, code: usize) -> unit {
+    var control: Scope = open_scope(read pool);
+    var gate1: ExternalPair = gate(read control);
+    var gate2: ExternalPair = gate(read control);
+    var scope: Scope = open_scope(read pool);
+    {
+        var ctx: Context = scope_context(read scope);
+        let value(accepted) = spawn_detached!(Event)(
+            read ctx,
+            external_event(read gate2),
+            detached_parent,
+            one_dep(external_event(read gate1))
+        ) else error(e) {
+            trap;
+        }
+    }
+    var finish: Event = scope_finish(mut scope);
+    if code == TASK_CANCELLED {
+        scope_cancel(read scope);
+    }
+    drop scope;
+    if code == TASK_CANCELLED && event_join(read host, read finish) != TASK_CANCELLED {
+        trap;
+    }
+    complete(external_completion(move gate1), TASK_OK);
+    complete(external_completion(move gate2), code);
+    var expected: usize = code;
+    if code == TASK_OK {
+        expected = 32usize;
+    }
+    if event_join(read host, read finish) != expected {
+        trap;
+    }
+    var end: Event = scope_finish(mut control);
+    if event_join(read host, read end) != code {
+        trap;
+    }
+}
 fn exercise(host: read TaskHost, width: u32) -> unit {
     var pool: Pool = open_pool(read host, width);
     nested(read host, read pool);
+    detached(read host, read pool, TASK_OK);
+    detached(read host, read pool, TASK_CANCELLED);
+    detached(read host, read pool, 33usize);
     chain(read host, read pool, TASK_OK);
     chain(read host, read pool, 42usize);
     inline_completion(read host, read pool);

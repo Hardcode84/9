@@ -103,6 +103,29 @@ functions with the stock C backend, select
    children with its own `Context`. A child can start before `spawn` returns.
    The parent can finish independently or await the child event.
 
+### Submit a task without a result handle
+
+Use `spawn_detached!(S)` when the caller only needs the outcome of the
+scope. It takes the same arguments as `spawn!(S)`. On success, the
+`Result` contains `true`. On rejection, it contains `Rejected!(S)` with
+the error code and the original state. Both paths consume the dependencies.
+
+```text
+let value(accepted) = spawn_detached!(S)(read ctx, move state, callback, move deps) else error(e) {
+    return fail(e.error);
+}
+```
+
+The task stays in its scope. It can yield, wait for inputs and submit
+children. The scheduler destroys its state once before it retires the
+task. This also applies if cancellation or input failure prevents the
+first callback. Join the finish event to observe the scope outcome.
+Use `spawn` if you need a separate completion event or the final state.
+
+See the [burst client](../../benchmarks/tasks/burst.crs) for both forms.
+
+### Callback requirements
+
 A [checked callback](../../docs/ownership-model.md#transfer-and-sharing-capabilities)
 has the type `fn(mut S, read Context) -> Step`. Move all necessary data into
 `S`. The checker requires closed ownership, transfer permission, and
@@ -170,9 +193,13 @@ Each participant that takes an entry requests another search if more
 entries remain.
 
 Workers search the queues outside the parking lock. A worker records
-the notification counter before the search. It registers as idle, then
-checks the counter again. A change makes it retry. A producer releases
-the parking lock before it calls the operating system to wake a worker.
+the notification counter before the search. With native atomics it checks
+the counter before it takes the parking lock. After useful work it can
+repeat this check up to 256 times. A change starts another search.
+Otherwise the worker registers as idle and checks the counter again
+under the lock. This last check covers arrivals during registration.
+A producer releases the parking lock before it calls the operating
+system to wake a worker.
 After useful work, a worker polls its own wait word for a short time
 before it sleeps. Each failed search reduces the poll count by a factor
 of four. The initial limit is 131,072 native loads or 12,288 calls to

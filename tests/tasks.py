@@ -66,14 +66,17 @@ for field, message in [
     ("TaskHost", "transfers contract"),
     ("Context", "transfers contract"),
 ]:
-    CASES.append(
-        (
-            "record Bad{p:" + field + ";}"
-            "fn step(state:mut Bad,ctx:read Context)->Step{return done();}"
-            "fn bad(ctx:read Context,v:Bad)->unit{spawn!(Bad)(read ctx,move v,step,deps_new());}",
-            message,
+    for submit in ("spawn", "spawn_detached"):
+        CASES.append(
+            (
+                "record Bad{p:" + field + ";}"
+                "fn step(state:mut Bad,ctx:read Context)->Step{return done();}"
+                "fn bad(ctx:read Context,v:Bad)->unit{"
+                + submit
+                + "!(Bad)(read ctx,move v,step,deps_new());}",
+                message,
+            )
         )
-    )
 
 
 def steal_checks(root, work):
@@ -208,7 +211,8 @@ def main():
             "-Wl,--wrap=calloc,--wrap=pthread_create",
         )
         result = command([faults])
-        assert result.stdout == b"AB", result.stdout
+        # Each pair is rejection followed by completion or cancellation.
+        assert result.stdout == b"ABABAA", result.stdout
     for index, (source, message) in enumerate(CASES):
         path = work / f"reject-{index}.crs"
         path.write_text(source)

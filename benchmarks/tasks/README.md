@@ -59,15 +59,26 @@ The operating system assigns a CPU to each thread.
 | burst0 | One empty scope | 131,072 scopes |
 | burst1, burst8, burst128 | One scope with the specified task count | 131,072 tasks |
 
-The [burst client](burst.crs) submits tasks from the host, drops each
-result handle, closes the scope, and joins its finish event. Each callback
-returns success immediately. The number of extra arguments is
-`4 * (width - 1) + mode`. Modes 0 through 3 select 0, 1, 8 and 128 tasks.
-Divide the scope time by the number of tasks to include the share of the
-scope cost for each task. The steal case includes the compute loop. Use it
-to check parallel progress.
+The [burst client](burst.crs) submits tasks from the host, closes the
+scope and joins its finish event. Each callback returns success
+immediately. The driver tests each nonempty burst twice. The first
+case drops each result handle immediately. The `.detached` case uses
+`spawn_detached` to submit the same work without individual results.
 
-With `--perf`, the driver runs each case again under `perf stat`. The CSV
+The number of extra arguments is `4 * (width - 1) + mode`. Modes 0
+through 3 select 0, 1, 8 and 128 tasks. Add 32 extra arguments for
+detached submission. Divide the time for a nonempty scope by its task
+count to include the share of the scope cost for each task. The steal
+case includes the compute loop. Use it to check parallel progress.
+
+For a second timing series, add `--pin-bursts`. During startup the
+driver assigns each thread in a nonempty burst to a different CPU.
+It uses the first CPUs in the selected set. Compare the same widths
+with and without this option. Check process CPU time as well as elapsed
+time. A short burst can finish on the host while the workers sleep.
+
+With `--perf`, the driver runs each case again under `perf stat`. These
+separate runs use the shared CPU set, including with `--pin-bursts`. The CSV
 files contain user cycles, instructions, branches, branch misses and
 context switches. Divide the counts by `units` in the report. Keep these
 runs separate from the timing samples.
@@ -99,6 +110,28 @@ cmake --install build/onetbb-build
 taskset -c 16-23 python3 benchmarks/tasks/profile.py --trials 10 \
   --inline --perf --tbb build/onetbb-install
 ```
+
+### Attribute context switches on Linux x64
+
+Set `OUT` to the profile directory. For eight threads, use 30 arguments
+for eight tasks or 31 for 128 tasks. Add 32 for detached submission.
+
+```sh
+taskset -c 16-23 perf record -e context-switches -c 1 --call-graph dwarf,128 \
+  -o "$OUT/switches.perf" -- "$OUT/burst" $(printf 'x %.0s' $(seq 30))
+perf script -D -i "$OUT/switches.perf" > "$OUT/switches.txt"
+objdump -d "$OUT/burst" > "$OUT/burst.asm"
+```
+
+Use the return addresses in the user stack to identify the call to
+`ts_sleep` and its caller. Check the stack offsets in the disassembly
+of that executable. The syscall adapter can stop automatic stack
+decoding. Verify that the syscall is a private futex wait. Separate
+host joins, worker startup, worker parking and lock contention. For
+a contended lock, identify the caller of `ts_lock` as well. A worker
+and a lock can both wait for the value two. Count samples outside
+the wait paths separately. Use the profile driver for timing because
+stack capture changes the schedule.
 
 ## Host joins on Linux
 
@@ -133,6 +166,11 @@ sources. For the native build, add `lib/tasks/register.crs` and
 `lib/tasks/llvm.crs` to the game LLVM package. Export and select
 `tasks_llvm_build`. Use `llvm_backend_build` for the external operations.
 Keep `-latomic` after objects that use external operations.
+
+For a separate submission comparison, keep the same scheduler in
+both builds. In the second build, change `launchLanes` in
+`src/native/jobs.crs` to use `spawn_detached!(Lane)` and remove
+`drop handle`. Keep rejection handling and the scope join in place.
 
 Run the driver from the game directory. Set `DRIVER` to the path of
 `benchmarks/tasks/flight.py` in this repository. Select eight physical
@@ -185,6 +223,10 @@ taskset -c 32,33 "$OUT/remote.inline" delay
 
 Compare elapsed time, total CPU time and voluntary switches per operation.
 For the flight replay, also compare the update times at maximum warp.
+To measure the cost of the check before the parking lock, compare
+`ts_retry_search` with an immediate return of `false`. Keep the check
+under the lock in both builds. A long poll before registration can
+delay a worker that needs a direct notification for a compute task.
 
 For a separate CPU profile, run the replay under
 `perf record -e cycles:u -F 399 --call-graph dwarf,256`. For the native build, inspect

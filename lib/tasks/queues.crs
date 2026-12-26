@@ -118,7 +118,7 @@ fn ts_signal(pool: *TsPool, source: *TsWorker, demand: usize) -> unit {
     }
 }
 fn ts_enqueue(n: *TsNode, w: *TsWorker) -> unit {
-    var pool: *TsPool = n -> event.pool;
+    var pool: *TsPool = n -> scope -> finish.pool;
     if w != null(*TsWorker) && ts_push(w, n) {
         if pool -> width == 1usize {
             return;
@@ -211,8 +211,28 @@ fn ts_next(w: *TsWorker) -> *TsNode {
     }
     return n;
 }
+// A publication during the search makes registration unnecessary.
+// The check under park_lock still covers the race with registration.
+fn ts_retry_search(pool: *TsPool, epoch: usize, budget: usize) -> bool {
+    if !ts_native_atomics() {
+        return false;
+    }
+    if budget > 256usize {
+        budget = 256usize;
+    }
+    while ts_read(&pool -> epoch) == epoch {
+        if budget == 0usize {
+            return false;
+        }
+        budget = budget - 1usize;
+    }
+    return true;
+}
 fn ts_park(w: *TsWorker, epoch: usize, spins: usize) -> *TsNode {
     var pool: *TsPool = w -> pool;
+    if ts_retry_search(pool, epoch, spins) {
+        return null(*TsNode);
+    }
     ts_lock(&pool -> park_lock);
     if ts_read(&pool -> phase) != TS_RUNNING {
         ts_unlock(&pool -> park_lock);
@@ -260,7 +280,7 @@ fn ts_entry(data: *u8) -> *u8 {
     while ts_read(&w -> pool -> phase) == TS_STARTING {
         ts_sleep(&w -> pool -> phase, TS_STARTING);
     }
-    // Poll only the private wait word after useful work. Cut the
+    // Reserve most of the polling budget for the private wait word. Cut the
     // budget on each miss so an idle thread soon returns to the OS.
     var budget: usize = 0usize;
     while ts_read(&w -> pool -> phase) == TS_RUNNING {

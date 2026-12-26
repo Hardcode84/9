@@ -62,6 +62,8 @@ The operating system assigns a CPU to each thread.
 | burst1, burst8, burst128 | One scope with the specified task count | 131,072 tasks |
 | observe1, observe8, observe128 | One scope with the specified task count | 131,072 tasks, workers only |
 | compute1, compute8, compute128 | One scope with the specified task count | 32,768 tasks, 2,048 iterations each |
+| pair32-224, pair8-248 | Two successive batches | 128 pairs of 256 tasks, 2,048 iterations per task |
+| short1024 | One batch of 1,024 tasks | 256 batches, 128 iterations per task |
 
 The [chain client](chain.crs) holds the first task until all tasks have
 their input events. It completes the first input, joins the scope and
@@ -98,6 +100,11 @@ either count for batch submission. Compare the same task counts and
 callbacks. The batch interval includes the time to prepare all tasks
 before the first callback can start.
 
+Use 12 extra arguments for alternating batches of 32 and 224 tasks.
+Use 13 for batches of 8 and 248 tasks. The host joins each batch before
+it submits the next one. Use 14 extra arguments for the short compute
+loop with 1,024 tasks. These three cases always use batch submission.
+
 ### Measure contention on a batch
 
 For the control, return `1usize` from
@@ -117,8 +124,8 @@ for timing. On AMD CPUs that support the event, use
 `perf stat -e ls_dmnd_fills_from_sys.local_ccx:u` on the timing build
 to count demand fills from the local L3 or another local L2.
 
-For a third build, remove only the turn count condition that returns
-`1usize` in `ts_group_size`. This keeps the usual group size even when
+For a third build, remove the entire `if` block that starts with
+`excess > 0isize` in `ts_group_size`. This keeps the usual group size even when
 the participant that submits the batch did most of the work.
 
 To check oversubscription, run the [worker client](worker.crs) with 11
@@ -130,6 +137,12 @@ participant. Also run the two-CPU test with a pool width of two.
 Set the width in the call to `pool_open`. Keep the task count, compute
 loop and CPU set fixed when you compare builds.
 
+For the alternating cases, count how often the scheduler switches
+between individual tasks and groups. Divide by the number of batches.
+A decision based on the new batch size can attribute the work of a
+large batch to the small batch that follows it. Compare each pair with
+two batches of 128 tasks.
+
 For a separate delay measurement, read the monotonic clock after a
 successful pop or steal, before notification. Read it again after the
 participant publishes the remaining tasks in the group. Count intervals
@@ -137,10 +150,32 @@ over 10 microseconds and worker wakes per batch. These intervals include
 time off the CPU. Intervals on different workers can overlap. Use a
 build without the clock calls for the time comparison.
 
-To check the cost of overflow, change the 128-task count to 8,192
-and the compute loop to 128 iterations in all three builds. Keep the
-total number of tasks a multiple of 8,192. Compare the time per batch
+To check the cost of overflow, change the count for the short compute
+loop from 1,024 to 8,192 in all three builds. Keep the total number of
+tasks a multiple of 8,192. Compare the time per batch
 and the number of tasks that go to inboxes.
+
+### Check the effect of code alignment on Linux x64
+
+With the default C backend and GNU linker, build the same client at
+four code addresses. Check the addresses in the disassembly. Select a
+range that leaves space for the startup sections on your system.
+
+```sh
+for offset in 00 10 20 30; do
+    out="build/worker-$offset"
+    build/crust examples/tasks/main.crs --ldflag="-Wl,-Ttext=0x4011$offset" \
+        -o "$out" benchmarks/tasks/worker.crs
+    objdump -d "$out" > "$out.asm"
+done
+```
+
+Run the four files on the same four CPUs with 11, 12 and 14 extra
+arguments. Rotate the file order between trials. Keep the pool width
+at eight. Compare the range of median times. Use a separate run with
+`perf record -e cycles:u` to locate the samples in the worker poll
+loop. Check whether the loop crosses a 64-byte boundary. Moving all
+code can also change the alignment of the callback.
 
 ### Pin the participants
 
@@ -292,7 +327,7 @@ waiter registration, final status check and final queue check in place.
    of 0, 1,024, 1,536 and 4,096. Check short cross-pool waits with one and two
    CPUs. A long poll can delay the producer when both threads share a CPU.
 2. In [ts_worker_polls](../../lib/tasks/queues.crs), compare native limits
-   of 12,288, 65,536, 98,304, 131,072 and 163,840. Keep the same host wait
+   of 12,288, 65,536, 81,920, 98,304, 131,072 and 163,840. Keep the same host wait
    policy. Check the compute case after each change. An increase in
    sleep frequency can delay the next batch.
 3. In [ts_park_spins](../../lib/tasks/queues.crs), compare 16 and

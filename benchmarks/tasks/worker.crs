@@ -3,9 +3,9 @@
 fn empty_step(state: mut usize, ctx: read Context) -> Step {
     return done();
 }
-fn compute_step(state: mut usize, ctx: read Context) -> Step {
+fn compute_loop(state: mut usize, iterations: usize) -> Step {
     var i: usize = 0usize;
-    while i < 2048usize {
+    while i < iterations {
         state = (state ^ (state >> 13usize)) * 1099511628211usize;
         i = i + 1usize;
     }
@@ -13,6 +13,12 @@ fn compute_step(state: mut usize, ctx: read Context) -> Step {
         trap;
     }
     return done();
+}
+fn compute_step(state: mut usize, ctx: read Context) -> Step {
+    return compute_loop(mut state, 2048usize);
+}
+fn short_step(state: mut usize, ctx: read Context) -> Step {
+    return compute_loop(mut state, 128usize);
 }
 fn launch(scope: read Scope, count: usize, step: fn(mut usize, read Context) -> Step) -> unit {
     var ctx: Context = scope_context(read scope);
@@ -44,24 +50,42 @@ fn launch_batch(
         trap;
     }
 }
-fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
-    if argc < 1i32 || argc > 12i32 {
-        return 1i32;
+fn task_count(mode: i32, remaining: usize) -> usize {
+    if mode == 7i32 || mode == 8i32 {
+        var first: usize = 32usize;
+        if mode == 8i32 {
+            first = 8usize;
+        }
+        if remaining % 256usize == 0usize {
+            return first;
+        }
+        return 256usize - first;
     }
-    var grouped: bool = argc > 6i32;
-    if grouped {
-        argc = argc - 6i32;
+    if mode == 9i32 {
+        return 1024usize;
     }
     var counts: [usize; _] = {
         1usize,
         8usize,
         128usize
     };
-    var count: usize = counts[(argc - 1i32) as usize % countof(counts)];
+    return counts[(mode - 1i32) as usize % countof(counts)];
+}
+fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
+    if argc < 1i32 || argc > 15i32 {
+        return 1i32;
+    }
+    var grouped: bool = argc > 6i32;
+    if grouped {
+        argc = argc - 6i32;
+    }
     var compute: bool = argc > 3i32;
     var step: fn(mut usize, read Context) -> Step = empty_step;
     var remaining: usize = 131072usize;
-    if compute {
+    if argc == 9i32 {
+        remaining = 262144usize;
+        step = short_step;
+    } else if compute {
         remaining = 32768usize;
         step = compute_step;
     }
@@ -69,6 +93,7 @@ fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
         trap;
     }
     while remaining != 0usize {
+        var count: usize = task_count(argc, remaining);
         let value(scope) = scope_open(read pool) else error(code) {
             trap;
         }

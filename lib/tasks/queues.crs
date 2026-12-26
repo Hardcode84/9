@@ -268,6 +268,17 @@ fn ts_wait_after_missed_wake(source: *TsWorker) -> unit {
         rounds = rounds - 1usize;
     }
 }
+fn ts_poll_limit_reached(word: *usize, remaining: usize) -> bool {
+    var polling: usize = TS_POLLING;
+    while remaining != 0usize {
+        polling = ts_read(word);
+        // Only this worker can enter TS_SLEEPING. Until then the word
+        // is either TS_POLLING (1) or zero. Mask the counter to keep one
+        // loop branch and preserve a wake on the last poll.
+        remaining = (remaining - 1usize) & (0usize - polling);
+    }
+    return polling != 0usize;
+}
 fn ts_park(w: *TsWorker, epoch: usize, spins: usize) -> *TsNode {
     var pool: *TsPool = w -> pool;
     if ts_retry_search(pool, epoch, spins) {
@@ -290,13 +301,8 @@ fn ts_park(w: *TsWorker, epoch: usize, spins: usize) -> *TsNode {
     ts_store_release(&w -> sleeping, TS_POLLING);
     ts_unlock(&pool -> park_lock);
 
-    while spins != 0usize {
-        if ts_read(&w -> sleeping) == 0usize {
-            break;
-        }
-        spins = spins - 1usize;
-    }
-    if spins == 0usize && ts_cas(&w -> sleeping, TS_POLLING, TS_SLEEPING) {
+    var exhausted: bool = ts_poll_limit_reached(&w -> sleeping, spins);
+    if exhausted && ts_cas(&w -> sleeping, TS_POLLING, TS_SLEEPING) {
         while ts_read(&w -> sleeping) != 0usize {
             ts_sleep(&w -> sleeping, TS_SLEEPING);
         }
@@ -305,7 +311,7 @@ fn ts_park(w: *TsWorker, epoch: usize, spins: usize) -> *TsNode {
     if source == null(*TsWorker) {
         return null(*TsNode);
     }
-    if ts_native_atomics() && spins == 0usize {
+    if ts_native_atomics() && exhausted {
         ts_wait_after_missed_wake(source);
     }
     ts_sub_seq_cst(&source -> waking, 1usize);
@@ -314,7 +320,7 @@ fn ts_park(w: *TsWorker, epoch: usize, spins: usize) -> *TsNode {
 // A native load costs less than a call to libatomic.
 fn ts_worker_polls() -> usize {
     if ts_native_atomics() {
-        return 163840usize;
+        return 81920usize;
     }
     return 12288usize;
 }
@@ -351,15 +357,24 @@ fn ts_entry(data: *u8) -> *u8 {
 // on a claim, even when the batch is much larger than the pool.
 fn ts_group_size(w: *TsWorker, count: usize) -> usize {
     var width: usize = w -> pool -> width;
-    var steps: usize = w -> turns - w -> batch_turn;
-    w -> batch_turn = w -> turns;
-    if width == 1usize || count < 4usize * width {
+    // Compare the turns since submission with the share for that batch.
+    // Carry about three quarters of the signed error into the next target.
+    // Subtract before the cast so the comparison spans counter wrap.
+    var excess: isize = (w -> turns - w -> batch_target) as isize;
+    var share: usize = count / width;
+    // A batch smaller than the pool cannot show how many peers can help.
+    // Allow one turn per participant and discard the previous estimate.
+    if share == 0usize {
+        w -> batch_target = w -> turns + width;
         return 1usize;
     }
-    var share: usize = count / width;
-    // A high turn count suggests that few peers helped between submissions.
+    var carry: isize = excess / 4isize * 3isize;
+    w -> batch_target = w -> turns + share * 3usize - carry as usize;
+    if width == 1usize || share < 4usize {
+        return 1usize;
+    }
     // Leave tasks individually available only if they fit without inbox spills.
-    if steps > share * 2usize + share / 2usize && count <= 1024usize - (
+    if excess > 0isize && count <= 1024usize - (
         ts_read(&w -> bottom) - ts_read(&w -> top)
     ) {
         return 1usize;

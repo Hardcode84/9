@@ -47,6 +47,9 @@ def cases():
     for mode, count in enumerate([1, 8, 128]):
         yield f"observe{count}", "worker", 8, mode, 131072 // count
         yield f"compute{count}", "worker", 8, mode + 3, 32768 // count
+    yield "pair32-224", "worker", 8, 12, 128
+    yield "pair8-248", "worker", 8, 13, 128
+    yield "short1024", "worker", 8, 14, 256
     for width in (1, 2, 4, 8):
         yield "join", "join", width, width - 1, 10000
         for mode, count in enumerate([0, 1, 8, 128]):
@@ -141,7 +144,7 @@ def main():
         for label, name, width, count, units in jobs:
             choices = [(suffix, "", 0) for suffix in variants]
             pins = cpus[:width] if args.pin_bursts and name == "worker" else []
-            if name == "worker":
+            if name == "worker" and count < 6:
                 choices.extend((suffix, ".batch", 6) for suffix in variants)
             if name == "burst":
                 if label != "burst0":

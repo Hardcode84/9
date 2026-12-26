@@ -164,15 +164,27 @@ batch count by the pool width and round down to get the share per
 participant. The usual group size is this share, up to 16 tasks. The
 last group can be smaller. Each group uses one deque slot.
 
-To estimate how much help is available, the scheduler counts the turns
-of the participant that submits the batch. Each queue search or direct
-successor counts as one turn. This includes searches that find no task.
-The count starts at pool creation and resets at each successful nonempty
-submission by that participant. If the count exceeds 2.5 times the share
-for the new batch, the scheduler uses one slot per task when all tasks
-fit. This lets a second worker take a task while the first worker waits
-for CPU time. If there are too few slots, the usual group size applies.
-Tasks that do not fit in the deque go to inboxes individually.
+The scheduler estimates how much help each participant gets. Each queue
+search or direct successor counts as one turn. This includes searches
+that find no task. At each successful nonempty submission, the scheduler
+compares the turn counter with the target from the previous submission.
+The initial target is zero.
+
+If the counter exceeds the target, the scheduler uses one slot per task
+when all tasks fit. This lets a second worker take a task while the first
+worker waits for CPU time. If there are too few slots, the usual group
+size applies. Tasks that do not fit in the deque go to inboxes individually.
+
+If the new batch has fewer tasks than participants, it cannot show how
+many participants can help. The scheduler sets the next target to the
+current counter plus the pool width. It discards the previous adjustment.
+
+For other batches, the next target is the current counter plus three
+times the share for the new batch, with an adjustment for recent work.
+Subtract the old target from the current counter. Divide this signed
+difference by four, round toward zero and multiply by three. Subtract
+the result from the next target. This reduces changes between individual
+tasks and groups when successive batches have different sizes.
 
 The participant that takes a group puts the remaining tasks in its
 own deque or in shared inboxes before it runs the first callback.
@@ -292,7 +304,7 @@ After useful work, a worker polls its own wait word for a short time
 before it sleeps. A notification during this poll starts the search
 immediately. A longer poll reduces the risk of a late wake between
 compute batches, but can use more CPU time when the host only observes
-completion. With native atomics, the initial limit is 163,840 loads.
+completion. With native atomics, the initial limit is 81,920 loads.
 Each miss divides the limit by six. With `libatomic`, the initial limit
 is 12,288 calls. Each miss divides the limit by four. A task resets the
 limit.

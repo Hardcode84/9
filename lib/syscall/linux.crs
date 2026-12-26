@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// System V passes the last argument above the return address. The kernel
+// takes argument four in r10 because syscall overwrites rcx and r11.
+const LINUX_X64_SYSCALL6_BODY: *u8 = "\tendbr64\n\tmovq %rdi, %rax\n\tmovq %rsi, %rdi\n\tmovq %rdx, %rsi\n\tmovq %rcx, %rdx\n\tmovq %r8, %r10\n\tmovq %r9, %r8\n\tmovq 8(%rsp), %r9\n\tsyscall\n\tret\n";
+
+const LINUX_X64_SYSCALL6_IR: *u8 = "  %result = call i64 asm sideeffect \"syscall\", \"={rax},0,{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory},~{dirflag},~{fpsr},~{flags}\"(i64 %p0, i64 %p1, i64 %p2, i64 %p3, i64 %p4, i64 %p5, i64 %p6)\n  ret i64 %result\n";
+
+fn syscall6_body(width: u64, llvm: bool) -> *u8 {
+    if width != 8u64 {
+        return null(*u8);
+    }
+    if llvm {
+        return LINUX_X64_SYSCALL6_IR;
+    }
+    return LINUX_X64_SYSCALL6_BODY;
+}

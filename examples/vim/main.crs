@@ -95,6 +95,7 @@ var native: [*u8; _] = {
 };
 if embedded {
     var providers: [*u8; _] = {
+        "../../lib/syscall/api.crs",
         "start.crs",
         "document.crs"
     };
@@ -110,6 +111,7 @@ if embedded {
     );
 };
 var providers: [*u8; _] = {
+    "../../lib/syscall/api.crs",
     "start.crs",
     "linux.crs",
     "input.crs",

@@ -657,9 +657,11 @@ native bridge or another frontend's ABI adapter.
 
 ### Linux x86-64 native syscall
 
-The C, ASM, and LLVM stages reserve the link name
-`crust_linux_x64_syscall6` for a native intrinsic. Use this declaration
-in a trusted Linux x86-64 provider.
+The standard C, ASM, and LLVM packages include the
+[syscall library](../lib/syscall/README.md). Its provider selects the
+link name `crust_linux_x64_syscall6`. Include
+[api.crs](../lib/syscall/api.crs) in a trusted Linux x86-64 provider
+to get this declaration.
 
 ```crs
 extern fn syscall6(
@@ -674,12 +676,12 @@ Use only operations that return to the caller with the same stack and
 native calling convention. The caller must supply valid addresses and
 keep each buffer live for the full duration of kernel access.
 
-The native stages check this declaration during backend preparation.
-They reject definitions with this link name, other signatures, and
+The library checks this declaration during backend preparation.
+It rejects definitions with this link name, other signatures, and
 other targets. Declarations with this link name in one output share a
 local function. Its address can differ between outputs. The seed evaluator
 uses ordinary foreign symbol lookup. Use a native stage to run this code.
-The [task provider](../lib/tasks/linux.crs) uses the intrinsic for futex
+The [task provider](../lib/tasks/linux.crs) uses the library for futex
 wait and wake operations.
 
 ### Native link identities

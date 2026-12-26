@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const NATIVE_SYSCALL6: *u8 = "crust_linux_x64_syscall6";
+const NATIVE_SYSCALL6_SIGNATURE: *u8 = "crust_linux_x64_syscall6 requires an extern with seven usize parameters and an isize result";
+
+fn native_syscall6_error(decl: *CrustDecl, supported: bool) -> *u8 {
+    if !supported {
+        return "crust_linux_x64_syscall6 requires a Linux x86-64 target";
+    }
+    var signature: *CrustType = decl -> type;
+    if decl -> kind != CRUST_D_EXTERN || signature -> param_count != 7usize || signature -> base -> kind != CRUST_T_ISIZE {
+        return NATIVE_SYSCALL6_SIGNATURE;
+    }
+    var i: usize = 0usize;
+    while i < 7usize {
+        if signature -> params[i] -> kind != CRUST_T_USIZE {
+            return NATIVE_SYSCALL6_SIGNATURE;
+        }
+        i = i + 1usize;
+    }
+    return null(*u8);
+}
+
+// Supply the stock native packages with the platform implementation.
+fn native_default(decl: *CrustDecl, width: u64, llvm: bool, body: **u8) -> *u8 {
+    if !native_same_text(decl -> link_name, NATIVE_SYSCALL6) {
+        return null(*u8);
+    }
+    * body = syscall6_body(width, llvm);
+    return native_syscall6_error(decl, *body != null(*u8));
+}

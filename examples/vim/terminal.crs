@@ -309,7 +309,7 @@ fn terminal_drop(tty: mut Terminal) -> unit {
     if tty.signals >= 0i32 && sys(3usize, tty.signals as usize, 0usize, 0usize) != 0isize {
         tty.restored = false;
     }
-    if syscall(14usize, 2usize, &tty.mask as usize, 0usize, 8usize, 0usize, 0usize) != 0isize {
+    if syscall6(14usize, 2usize, &tty.mask as usize, 0usize, 8usize, 0usize, 0usize) != 0isize {
         tty.restored = false;
     }
 }
@@ -333,7 +333,7 @@ fn terminal(editor: mut Editor) -> bool {
     // Observe HUP, INT, QUIT, PIPE, TERM and WINCH in the input loop.
     var mask: usize = 0x08005007usize;
     var previous: usize = uninit;
-    if syscall(
+    if syscall6(
         14usize,
         0usize,
         &mask as usize,

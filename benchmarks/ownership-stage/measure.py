@@ -197,7 +197,7 @@ def compile_driver(experiment):
     )
     driver = experiment.output / "driver"
     # Resolve relative imports and the bootstrap compiler from the same snapshot.
-    for folder in ("api", "stages", "lib/ir"):
+    for folder in ("api", "stages", "lib/ir", "lib/syscall"):
         for path in sorted((ROOT / folder).rglob("*.crs")):
             experiment.capture(path)
     experiment.capture(HERE / "driver.crs")

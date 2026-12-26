@@ -14,7 +14,7 @@ declarations before emission. A build with no registrations uses ordinary
 scalar calls. Run `make check-simd` for direct comparisons.
 
 The Linux stage emits an internal function for the
-[native syscall intrinsic](../../docs/crust0-spec.md#linux-x86-64-native-syscall).
+[syscall library](../../lib/syscall/README.md).
 The call can read and write memory. LLVM must preserve its side effects.
 
 Start with the [LLVM tutorial](../../examples/llvm/README.md). Fetch the
@@ -52,6 +52,58 @@ bytes before cache lookup. It also captures its linker and
 symbol tools. Source, optimization, or tool changes select a different artifact.
 LLVM package compilation accepts no source options. Put checks and source
 transformations in a compiler callback before emission.
+
+## Replace selected functions
+
+Check the program and assign native names first. Get the `*CrustDecl` for
+a function in the output. Use the concrete instance for a generic function.
+An ordinary body or an external declaration supplies the fallback.
+Each stage has its own registrations.
+
+Use [api.crs](api.crs) for IR emission. The compiler and wasm32 packages
+also export [extension.crs](extension.crs) for driver output.
+For a checked `fn(u64) -> u64` declaration, this code selects a population
+count implementation.
+
+```crs
+fn build_count(ctx: *CrustContext, count: *CrustDecl, options: *BackendOptions) -> i32 {
+    var stage: LlStage = uninit;
+    ll_init(&stage, ctx);
+    var result: i32 = 1i32;
+    if ll_declare(&stage, "llvm.ctpop.i64", "i64", "i64") && ll_register_body(
+        &stage, count, "  %n = call i64 @llvm.ctpop.i64(i64 %p0)\n  ret i64 %n", true
+    ) {
+        result = llvm_stage_build(&stage, null(*CrustDecl), options);
+    }
+    ll_destroy(&stage);
+    return result;
+}
+```
+
+The backend supplies the signature, braces, and `entry` label. Use
+`%p0`, `%p1`, and so on for the ABI parameters. Supply all instructions
+and terminators. The last argument requests `alwaysinline`.
+`ll_declare` accepts an `llvm.*` name, result type, and parameter list
+without parentheses. Equal declarations share one entry. Different
+signatures for the same name cause an error.
+
+Use `ll_register_emitter` to generate the body with a callback. The callback
+receives a live `*LlFunction`, the registered declaration, and user data.
+Use `ll_text` and the instruction helpers to write the body. Use
+`ll_global` for a reference to another function. Return false on failure.
+Keep all strings, callbacks, and user data live through emission.
+
+Register before `ll_emit` or `llvm_stage_build`. Use the stage once.
+An external function gets a local implementation. A definition keeps its
+visibility. All aliases, calls, and function pointers use one implementation.
+Conflicting bodies stop emission. To combine replacements with SIMD, use
+[llvm_simd_attach](simd/extension.crs) before emission. A registered
+body takes precedence over SIMD call emission for that function.
+
+The provider is trusted. It must preserve the checked ABI, effects, and
+ownership contract. Text emission passes the supplied IR to the output.
+Use `llvm-as` to verify the IR. See the [registration tests](../../tests/intrinsics.crs)
+and run `make check-llvm`.
 
 ## Frontend output interface
 
@@ -104,7 +156,7 @@ application context before you check the sources. Pointers, `usize` and
 Pass `--library --emit` to `c_program` with `llvm_backend_build`. Use a null
 entry and omit the symbol map. Use ASCII identifiers for imports and
 exports. The provider emits their names directly in the IR. It rejects the
-Linux syscall intrinsic.
+Linux syscall provider.
 
 The [build helper](wasm32-build.crs) creates and destroys the application
 context. See the [editor build](../../examples/vim/main.crs) and

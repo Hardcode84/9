@@ -1,22 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
-const NATIVE_SYSCALL6: *u8 = "crust_linux_x64_syscall6";
-const NATIVE_SYSCALL6_SIGNATURE: *u8 = "crust_linux_x64_syscall6 requires an extern with seven usize parameters and an isize result";
-
-fn native_syscall6_error(decl: *CrustDecl, supported: bool) -> *u8 {
-    if !supported {
-        return "crust_linux_x64_syscall6 requires a Linux x86-64 target";
-    }
-    var signature: *CrustType = decl -> type;
-    if decl -> kind != CRUST_D_EXTERN || signature -> param_count != 7usize || signature -> base -> kind != CRUST_T_ISIZE {
-        return NATIVE_SYSCALL6_SIGNATURE;
+fn native_function(d: *CrustDecl) -> bool {
+    return d != null(*CrustDecl) && (d -> kind == CRUST_D_FUNCTION || d -> kind == CRUST_D_EXTERN) && d -> type != null(
+        *CrustType
+    ) && d -> type -> kind == CRUST_T_FUNCTION && d -> link_name != null(*u8);
+}
+fn native_same_text(a: *u8, b: *u8) -> bool {
+    if a == b {
+        return true;
     }
     var i: usize = 0usize;
-    while i < 7usize {
-        if signature -> params[i] -> kind != CRUST_T_USIZE {
-            return NATIVE_SYSCALL6_SIGNATURE;
+    while a[i] == b[i] {
+        if a[i] == 0u8 {
+            return true;
         }
         i = i + 1usize;
     }
-    return null(*u8);
+    return false;
 }

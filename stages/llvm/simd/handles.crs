@@ -99,6 +99,12 @@ fn sv_expression(f: *LlFunction, e: *CrustExpr) -> *u8 {
         &table -> operations,
         e -> left -> symbol -> decl as usize
     ) as *SvOperation;
+    if op != null(*SvOperation) && f -> stage -> bodies != null(*LlBody) {
+        var binding: *LlBinding = ll_bind(f -> stage, e -> left -> symbol -> decl, false);
+        if binding == null(*LlBinding) || binding -> replacement != null(*LlBody) {
+            return ll_expression(f, e);
+        }
+    }
     if op == null(*SvOperation) || !sv_native(
         op -> code,
         op -> shape -> base -> kind,

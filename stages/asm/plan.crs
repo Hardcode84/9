@@ -221,12 +221,6 @@ fn x64_link_name(
     if text == null(*u8) {
         return x64_error(ctx, &(*declaration).loc, "backend declaration has no link name");
     }
-    if x64_strcmp(text, NATIVE_SYSCALL6) == 0i32 {
-        var problem: *u8 = native_syscall6_error(declaration, NATIVE_LINUX_X64);
-        if problem != null(*u8) {
-            return x64_error(ctx, &declaration -> loc, problem);
-        }
-    }
     if *text == 0u8 {
         if !definition || (*declaration).kind == CRUST_D_EXTERN {
             return x64_error(
@@ -295,6 +289,96 @@ fn x64_check_alias(
     return true;
 }
 
+fn x64_set_body(ctx: *CrustContext, alias: *CrustX64Alias, assembly: *u8) -> bool {
+    var binding: *CrustX64Alias = alias -> canonical;
+    if binding -> assembly != null(*u8) && !native_same_text(binding -> assembly, assembly) {
+        return x64_error(
+            ctx,
+            &alias -> declaration -> loc,
+            "conflicting assembly function bodies"
+        );
+    }
+    binding -> assembly = assembly;
+    return true;
+}
+fn x64_default_body(ctx: *CrustContext, alias: *CrustX64Alias) -> bool {
+    var text: *u8 = null(*u8);
+    var problem: *u8 = native_default(alias -> declaration, 8u64, false, &text);
+    if problem != null(*u8) {
+        return x64_error(ctx, &alias -> declaration -> loc, problem);
+    }
+    return text == null(*u8) || x64_set_body(ctx, alias, text);
+}
+fn x64_register_bodies(program: *CrustX64Program, bodies: *CrustX64Body, count: usize) -> bool {
+    var ctx: *CrustContext = program -> context;
+    var i: usize = 0usize;
+    while i < count {
+        if bodies == null(*CrustX64Body) {
+            crust_set_error(
+                ctx,
+                null(*CrustSource),
+                0usize,
+                "missing assembly function bodies"
+            );
+            return false;
+        }
+        var d: *CrustDecl = bodies[i].declaration;
+        var text: *u8 = bodies[i].assembly;
+        if !native_function(d) || text == null(*u8) || *text == 0u8 {
+            crust_set_error(
+                ctx,
+                null(*CrustSource),
+                0usize,
+                "invalid assembly function body registration"
+            );
+            return false;
+        }
+        var alias: *CrustX64Alias = crust_map_get(&program -> alias_map, d as usize) as *CrustX64Alias;
+        if alias == null(*CrustX64Alias) {
+            return x64_error(ctx, &d -> loc, "assembly function is outside this output");
+        }
+        if !x64_set_body(ctx, alias, text) {
+            return false;
+        }
+        i = i + 1usize;
+    }
+    return true;
+}
+fn x64_new_alias(
+    program: *CrustX64Program,
+    declaration: *CrustDecl,
+    previous: *CrustX64Alias
+) -> *CrustX64Alias {
+    var ctx: *CrustContext = program -> context;
+    var alias: *CrustX64Alias = crust_try_alloc(
+        ctx,
+        sizeof(CrustX64Alias),
+        alignof(CrustX64Alias)
+    ) as *CrustX64Alias;
+    if alias == null(*CrustX64Alias) {
+        return null(*CrustX64Alias);
+    }
+    alias -> canonical = alias;
+    if previous != null(*CrustX64Alias) {
+        alias -> canonical = previous -> canonical;
+    }
+    (*alias).declaration = declaration;
+    (*alias).identity = (*program).next_identity;
+    (*program).next_identity = (*program).next_identity + 1u64;
+    (*alias).next = (*program).aliases;
+    (*program).aliases = alias;
+    (*program).alias_count = (*program).alias_count + 1usize;
+    if !crust_try_map_set(
+        ctx,
+        &(*program).alias_map,
+        declaration as usize,
+        alias as *u8
+    ) {
+        return null(*CrustX64Alias);
+    }
+    return alias;
+}
+
 fn x64_prepare_alias(program: *CrustX64Program, declaration: *CrustDecl, definition: bool) -> bool {
     var ctx: *CrustContext = (*program).context;
     var alias: *CrustX64Alias = crust_map_get(&(*program).alias_map, declaration as usize) as *CrustX64Alias;
@@ -322,24 +406,13 @@ fn x64_prepare_alias(program: *CrustX64Program, declaration: *CrustDecl, definit
         return false;
     }
     if alias == null(*CrustX64Alias) {
-        alias = crust_try_alloc(ctx, sizeof(CrustX64Alias), alignof(CrustX64Alias)) as *CrustX64Alias;
+        alias = x64_new_alias(program, declaration, previous);
         if alias == null(*CrustX64Alias) {
             return false;
         }
-        (*alias).declaration = declaration;
-        (*alias).identity = (*program).next_identity;
-        (*program).next_identity = (*program).next_identity + 1u64;
-        (*alias).next = (*program).aliases;
-        (*program).aliases = alias;
-        (*program).alias_count = (*program).alias_count + 1usize;
-        if !crust_try_map_set(
-            ctx,
-            &(*program).alias_map,
-            declaration as usize,
-            alias as *u8
-        ) {
-            return false;
-        }
+    }
+    if !x64_default_body(ctx, alias) {
+        return false;
     }
     (*alias).definition = definition;
     if name != null(*CrustName) && (previous == null(*CrustX64Alias) || definition) {
@@ -700,6 +773,10 @@ fn x64_prepare_declaration(program: *CrustX64Program, declaration: *CrustDecl) -
     if (*declaration).kind != CRUST_D_FUNCTION {
         return true;
     }
+    var alias: *CrustX64Alias = crust_map_get(&program -> alias_map, declaration as usize) as *CrustX64Alias;
+    if alias -> canonical -> assembly != null(*u8) {
+        return true;
+    }
     var function: *CrustX64Function = crust_try_alloc(
         (*program).context,
         sizeof(CrustX64Function),
@@ -746,6 +823,15 @@ fn x64_prepare_units(program: *CrustX64Program, aliases: bool) -> bool {
 }
 
 fn crust_x64_prepare(ctx: *CrustContext, result: **CrustX64Program, entry: *CrustDecl) -> bool {
+    return crust_x64_prepare_with_bodies(ctx, result, entry, null(*CrustX64Body), 0usize);
+}
+fn crust_x64_prepare_with_bodies(
+    ctx: *CrustContext,
+    result: **CrustX64Program,
+    entry: *CrustDecl,
+    bodies: *CrustX64Body,
+    count: usize
+) -> bool {
     if (*ctx).builtins[CRUST_T_USIZE as usize].size != 8u64 {
         crust_set_error(
             ctx,
@@ -771,6 +857,9 @@ fn crust_x64_prepare(ctx: *CrustContext, result: **CrustX64Program, entry: *Crus
         return false;
     }
     if entry != null(*CrustDecl) && !x64_prepare_alias(program, entry, false) {
+        return false;
+    }
+    if !x64_register_bodies(program, bodies, count) {
         return false;
     }
     if !x64_prepare_units(program, false) || !x64_choose_prefix(program) {

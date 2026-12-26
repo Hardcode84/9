@@ -219,23 +219,19 @@ fn ll_function(stage: *LlStage, binding: *LlBinding) -> unit {
     function.identity = 1u64;
     function.depth = 0usize;
     function.terminated = false;
-    ll_return_setup(&function, binding -> definition -> type -> base);
-    ll_parameters(&function, binding -> definition);
-    ll_statement(&function, binding -> definition -> body);
-    if !function.terminated {
-        if binding -> definition -> type -> base -> kind == CRUST_T_UNIT {
-            if function.return_block != null(*u8) {
-                ll_jump(&function, function.return_block);
-            } else {
-                ll_return_value(&function, function.return_type, null(*u8));
-            }
-        } else {
-            ll_text(&function, "  unreachable\n");
-            function.terminated = true;
+    var item: *LlBody = binding -> replacement;
+    if item == null(*LlBody) {
+        ll_raw_body(&function, binding);
+    } else if item -> ir != null(*u8) {
+        ll_text(&function, item -> ir);
+        ll_text(&function, "\n");
+    } else {
+        function.return_type = item -> declaration -> type -> base;
+        function.return_block = null(*u8);
+        function.return_slot = null(*u8);
+        if !item -> emit(&function, item -> declaration, item -> user) && ll_ok(stage) {
+            ll_error(stage, "LLVM function emitter failed");
         }
-    }
-    if function.return_block != null(*u8) {
-        ll_return_block(&function);
     }
     var out: *CBuffer = &stage -> memory.body;
     ll_signature(stage, binding, out);
@@ -243,4 +239,24 @@ fn ll_function(stage: *LlStage, binding: *LlBinding) -> unit {
     c_buffer_bytes(out, function.slots.data, function.slots.size);
     c_buffer_bytes(out, function.body.data, function.body.size);
     c_buffer_text(out, "}\n");
+}
+fn ll_raw_body(function: *LlFunction, binding: *LlBinding) -> unit {
+    ll_return_setup(function, binding -> definition -> type -> base);
+    ll_parameters(function, binding -> definition);
+    ll_statement(function, binding -> definition -> body);
+    if !function -> terminated {
+        if binding -> definition -> type -> base -> kind == CRUST_T_UNIT {
+            if function -> return_block != null(*u8) {
+                ll_jump(function, function -> return_block);
+            } else {
+                ll_return_value(function, function -> return_type, null(*u8));
+            }
+        } else {
+            ll_text(function, "  unreachable\n");
+            function -> terminated = true;
+        }
+    }
+    if function -> return_block != null(*u8) {
+        ll_return_block(function);
+    }
 }

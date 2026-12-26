@@ -21,7 +21,7 @@ The [cache tutorial](../../examples/cached-backend/README.md) also shows how to
 interpret the assembly stage directly for a first native library.
 
 The Linux stage emits one local function for the
-[native syscall intrinsic](../../docs/crust0-spec.md#linux-x86-64-native-syscall).
+[syscall library](../../lib/syscall/README.md).
 Use the standard assembler and linker commands above.
 
 ## Interface
@@ -46,6 +46,14 @@ provider rejects floating-point operations and call signatures. See the
 An empty name selects an owned private definition. External declarations need
 a nonempty name. The plan exposes stack slots, expressions, aliases, and
 functions. A caller can edit the plan while it keeps these invariants valid.
+
+To replace selected functions, call `crust_x64_prepare_with_bodies` with
+an array of `CrustX64Body` and its count. Each item contains a checked
+function declaration and a complete assembly body. Supply instructions
+after the label, including the return. Follow the target ABI. Keep the
+text live through emission. A replacement applies to all aliases.
+An external function gets a local body. A definition keeps its visibility.
+Preparation rejects conflicting bodies and declarations outside the output.
 
 `crust_x64_emit_program_with_ops` accepts optional expression, place, and
 statement callbacks. A null callback selects the default operation. Public

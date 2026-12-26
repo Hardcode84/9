@@ -7,3 +7,6 @@ stage_source_with_option(stage, "check.crs", "");
 stage_source_with_option(stage, "emit.crs", "");
 stage_compiler(stage, "../../conditional/compiler-package.crs", "cf_stage_compile");
 stage_interface(stage, "api.crs");
+stage_interface(stage, "../api.crs");
+stage_interface(stage, "../extension.crs");
+stage_interface(stage, "extension.crs");

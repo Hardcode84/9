@@ -193,7 +193,7 @@ def check_large(suite, commands):
 
 def check_tutorial(suite):
     copy = suite.work / "copied project"
-    for path in ("api", "stages", "examples/ccn"):
+    for path in ("api", "stages", "lib/syscall", "examples/ccn"):
         shutil.copytree(ROOT / path, copy / path, dirs_exist_ok=True)
 
     (copy / "build").mkdir(exist_ok=True)

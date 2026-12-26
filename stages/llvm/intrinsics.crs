@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn ll_register_body(stage: *LlStage, d: *CrustDecl, ir: *u8, inline: bool) -> bool {
+    if ir == null(*u8) || *ir == 0u8 {
+        ll_error(stage, "empty LLVM function body");
+        return false;
+    }
+    return ll_add_body(
+        stage,
+        d,
+        ir,
+        null(fn(*LlFunction, *CrustDecl, *u8) -> bool),
+        null(*u8),
+        inline
+    );
+}
+fn ll_register_emitter(
+    stage: *LlStage,
+    d: *CrustDecl,
+    emit: fn(*LlFunction, *CrustDecl, *u8) -> bool,
+    user: *u8,
+    inline: bool
+) -> bool {
+    if emit == null(fn(*LlFunction, *CrustDecl, *u8) -> bool) {
+        ll_error(stage, "missing LLVM function emitter");
+        return false;
+    }
+    return ll_add_body(stage, d, null(*u8), emit, user, inline);
+}
+fn ll_add_body(
+    stage: *LlStage,
+    d: *CrustDecl,
+    ir: *u8,
+    emit: fn(*LlFunction, *CrustDecl, *u8) -> bool,
+    user: *u8,
+    inline: bool
+) -> bool {
+    if stage -> memory.frozen || !native_function(d) {
+        ll_error(stage, "invalid or late LLVM function body registration");
+        return false;
+    }
+    var item: *LlBody = c_alloc(
+        &stage -> memory.status,
+        sizeof(LlBody),
+        alignof(LlBody)
+    ) as *LlBody;
+    if item == null(*LlBody) {
+        return false;
+    }
+    * item = make LlBody {
+        declaration: d,
+        ir: ir,
+        emit: emit,
+        user: user,
+        next: stage -> bodies,
+        inline: inline
+    };
+    stage -> bodies = item;
+    return true;
+}
+fn ll_default_body(stage: *LlStage, d: *CrustDecl) -> bool {
+    var ir: *u8 = null(*u8);
+    var problem: *u8 = native_default(d, LLVM_ADDRESS_BYTES, true, &ir);
+    if problem != null(*u8) {
+        ll_error(stage, problem);
+        return false;
+    }
+    return ir == null(*u8) || ll_register_body(stage, d, ir, false);
+}
+fn ll_same_body(left: *LlBody, right: *LlBody) -> bool {
+    if left -> inline != right -> inline {
+        return false;
+    }
+    if left -> ir != null(*u8) {
+        return right -> ir != null(*u8) && c_equal(left -> ir, right -> ir);
+    }
+    return left -> emit == right -> emit && left -> user == right -> user && left -> declaration == right -> declaration;
+}
+fn ll_resolve_bodies(stage: *LlStage) -> bool {
+    var item: *LlBody = stage -> bodies;
+    while item != null(*LlBody) {
+        var binding: *LlBinding = crust_map_get(
+            &stage -> bindings,
+            item -> declaration as usize
+        ) as *LlBinding;
+        if binding == null(*LlBinding) {
+            ll_error(stage, "LLVM function is outside this output");
+            return false;
+        }
+        if binding -> replacement != null(*LlBody) && !ll_same_body(binding -> replacement, item) {
+            ll_error(stage, "conflicting LLVM function bodies");
+            return false;
+        }
+        binding -> replacement = item;
+        item = item -> next;
+    }
+    return true;
+}
+fn ll_intrinsic_name(name: *u8) -> bool {
+    var prefix: *u8 = "llvm.";
+    var i: usize = 0usize;
+    while i < 5usize {
+        if name[i] != prefix[i] {
+            return false;
+        }
+        i = i + 1usize;
+    }
+    if name[i] == 0u8 {
+        return false;
+    }
+    while name[i] != 0u8 {
+        var ch: u8 = name[i];
+        var lower: u8 = ch | 32u8;
+        if!(lower >= 97u8 && lower <= 122u8) &&!(ch >= 48u8 && ch <= 57u8) && ch != *"." && ch != *"_" {
+            return false;
+        }
+        i = i + 1usize;
+    }
+    return true;
+}
+fn ll_declare(stage: *LlStage, name: *u8, result: *u8, params: *u8) -> bool {
+    if stage -> memory.frozen || name == null(*u8) || !ll_intrinsic_name(name) || result == null(
+        *u8
+    ) || *result == 0u8 || params == null(*u8) {
+        ll_error(stage, "invalid or late LLVM intrinsic declaration");
+        return false;
+    }
+    var key: *CrustName = crust_try_intern(ll_context(stage), name, c_length(name));
+    if key == null(*CrustName) {
+        return false;
+    }
+    var old: *LlIntrinsic = crust_map_get(&stage -> intrinsics, key as usize) as *LlIntrinsic;
+    if old != null(*LlIntrinsic) {
+        if c_equal(old -> result, result) && c_equal(old -> params, params) {
+            return true;
+        }
+        ll_error(stage, "conflicting LLVM intrinsic declarations");
+        return false;
+    }
+    var item: *LlIntrinsic = c_alloc(
+        &stage -> memory.status,
+        sizeof(LlIntrinsic),
+        alignof(LlIntrinsic)
+    ) as *LlIntrinsic;
+    if item == null(*LlIntrinsic) {
+        return false;
+    }
+    * item = make LlIntrinsic {
+        result: result,
+        params: params
+    };
+    if !crust_try_map_set(
+        ll_context(stage),
+        &stage -> intrinsics,
+        key as usize,
+        item as *u8
+    ) {
+        return false;
+    }
+    ll_write_intrinsic(&stage -> declarations, name, result, params);
+    return ll_ok(stage);
+}
+fn ll_builtin(stage: *LlStage, name: *u8, result: *u8, params: *u8) -> bool {
+    if stage -> intrinsics.count != 0usize {
+        return ll_declare(stage, name, result, params);
+    }
+    ll_write_intrinsic(&stage -> memory.header, name, result, params);
+    return ll_ok(stage);
+}
+fn ll_write_intrinsic(out: *CBuffer, name: *u8, result: *u8, params: *u8) -> unit {
+    c_buffer_text(out, "declare ");
+    c_buffer_text(out, result);
+    c_buffer_text(out, " @");
+    c_buffer_text(out, name);
+    c_buffer_text(out, "(");
+    c_buffer_text(out, params);
+    c_buffer_text(out, ")\n");
+}

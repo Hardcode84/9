@@ -44,10 +44,17 @@ struct CrustX64String {
     CrustX64String *next;
 };
 
+typedef struct CrustX64Body {
+    CrustDecl *declaration;
+    const char *assembly;
+} CrustX64Body;
+
 struct CrustX64Alias {
     CrustDecl *declaration;
     uint64_t identity;
     CrustX64Alias *next;
+    CrustX64Alias *canonical;
+    const char *assembly;
     bool definition;
 };
 
@@ -98,6 +105,10 @@ extern const CrustX64Ops crust_x64_default_ops;
    through emission.
    Expression and statement nodes must form trees of distinct occurrences. */
 bool crust_x64_prepare(CrustContext *context, CrustX64Program **result, CrustDecl *entry);
+/* Each body supplies the complete target ABI implementation, including return.
+   Keep the assembly strings live through emission. */
+bool crust_x64_prepare_with_bodies(CrustContext *context, CrustX64Program **result,
+                                   CrustDecl *entry, const CrustX64Body *bodies, size_t count);
 bool crust_x64_emit_program(CrustX64Program *program, FILE *output);
 /* Null operations select direct calls to the default emitter operations. */
 bool crust_x64_emit_program_with_ops(CrustX64Program *program, FILE *output,

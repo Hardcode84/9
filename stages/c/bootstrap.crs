@@ -2,7 +2,8 @@
 
 host_source(run, "../ascii.crs");
 host_source(run, "../native/intrinsics.crs");
-host_source(run, "../native/syscall_linux.crs");
+host_source(run, "../../lib/syscall/linux.crs");
+host_source(run, "../../lib/syscall/register.crs");
 host_source(run, "../../api/crust0_stage.crs");
 host_source(run, "model.crs");
 host_source(run, "base.crs");

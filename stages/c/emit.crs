@@ -599,50 +599,39 @@ fn c_emit_with_body(
     body: fn(*CStage, *CrustDecl, *u8) -> bool,
     user: *u8
 ) -> bool {
-    (*stage).entry = entry;
-    (*stage).sink = &(*stage).body;
-    var context: *CrustContext = (*stage).status.context;
-    var parsed: *CrustUnit = (*context).units;
-    while parsed != null(*CrustUnit) {
-        var declaration: *CrustDecl = (*parsed).declarations;
-        while declaration != null(*CrustDecl) {
-            if (*declaration).kind != CRUST_D_RECORD {
-                c_bind(stage, declaration, (*declaration).kind != CRUST_D_EXTERN);
-            }
-            declaration = (*declaration).next;
-        }
-        parsed = (*parsed).next;
-    }
-    if (*stage).status.failed {
+    if stage -> frozen {
+        c_error(&stage -> status, null(*CrustSource), 0usize, "C stage already emitted");
         return false;
     }
-    parsed = (*context).units;
-    while parsed != null(*CrustUnit) {
-        var declaration: *CrustDecl = (*parsed).declarations;
-        while declaration != null(*CrustDecl) {
-            if (*declaration).kind == CRUST_D_FUNCTION {
+    stage -> frozen = true;
+    (*stage).entry = entry;
+    (*stage).sink = &(*stage).body;
+    if !c_prepare_bindings(stage) {
+        return false;
+    }
+    var binding: *CBinding = stage -> first_binding;
+    while binding != null(*CBinding) && !stage -> status.failed {
+        if binding -> replacement != null(*CBody) {
+            c_emit_replacement(stage, binding);
+        } else if binding -> definition != null(*CrustDecl) {
+            var declaration: *CrustDecl = binding -> definition;
+            if declaration -> kind == CRUST_D_FUNCTION {
                 if !c_function_body(stage, declaration, body, user) {
                     return false;
                 }
-            }
-            if (*declaration).kind == CRUST_D_CONST {
-                var binding: *CBinding = c_binding(stage, declaration);
-                if binding == null(*CBinding) {
-                    return false;
-                }
+            } else {
                 if c_private(binding) {
                     c_text(stage, "static ");
                 }
-                c_type_name(stage, (*declaration).type);
+                c_type_name(stage, declaration -> type);
                 c_text(stage, " const ");
                 c_global(stage, declaration);
                 c_text(stage, "=");
-                c_constant(stage, (*declaration).init);
+                c_constant(stage, declaration -> init);
                 c_text(stage, ";\n");
             }
-            declaration = (*declaration).next;
         }
-        parsed = (*parsed).next;
+        binding = binding -> next;
     }
     if entry != null(*CrustDecl) {
         c_text(stage, "int main(int argc,char **argv){return ");
@@ -1026,4 +1015,90 @@ fn c_float_cast(stage: *CStage, target: *CrustType, operand: usize) -> unit {
     c_text(stage, ")");
     c_value(stage, operand);
     c_text(stage, ")");
+}
+
+fn c_emit_replacement(stage: *CStage, binding: *CBinding) -> unit {
+    var item: *CBody = binding -> replacement;
+    if item -> assembly {
+        c_assembly_body(stage, binding);
+        return;
+    }
+    var signature: *CrustType = item -> declaration -> type;
+    c_type_name(stage, signature -> base);
+    c_text(stage, " ");
+    c_global(stage, item -> declaration);
+    c_text(stage, "(");
+    if signature -> param_count == 0usize {
+        c_text(stage, "void");
+    }
+    var i: usize = 0usize;
+    while i < signature -> param_count {
+        if i != 0usize {
+            c_text(stage, ",");
+        }
+        c_type_name(stage, signature -> params[i]);
+        c_text(stage, " p");
+        c_number(stage, i as u64);
+        i = i + 1usize;
+    }
+    c_text(stage, "){\n");
+    c_text(stage, item -> text);
+    c_text(stage, "\n}\n");
+}
+
+fn c_add_body(stage: *CStage, d: *CrustDecl, text: *u8, assembly: bool) -> bool {
+    if stage -> frozen || !native_function(d) || text == null(*u8) || *text == 0u8 {
+        c_error(
+            &stage -> status,
+            null(*CrustSource),
+            0usize,
+            "invalid or late C function body registration"
+        );
+        return false;
+    }
+    if assembly && (
+        stage -> status.context -> builtins[CRUST_T_USIZE as usize].size != 8u64 || !C_ASSEMBLY_SUPPORTED
+    ) {
+        c_error(
+            &stage -> status,
+            null(*CrustSource),
+            0usize,
+            "C assembly bodies require Linux x86-64"
+        );
+        return false;
+    }
+    var item: *CBody = c_alloc(&stage -> status, sizeof(CBody), alignof(CBody)) as *CBody;
+    if item == null(*CBody) {
+        return false;
+    }
+    * item = make CBody {
+        declaration: d,
+        text: text,
+        next: stage -> bodies,
+        assembly: assembly
+    };
+    stage -> bodies = item;
+    return true;
+}
+fn c_register_body(stage: *CStage, d: *CrustDecl, text: *u8) -> bool {
+    return c_add_body(stage, d, text, false);
+}
+fn c_register_assembly(stage: *CStage, d: *CrustDecl, text: *u8) -> bool {
+    return c_add_body(stage, d, text, true);
+}
+
+fn c_prepare_bindings(stage: *CStage) -> bool {
+    var context: *CrustContext = (*stage).status.context;
+    var parsed: *CrustUnit = (*context).units;
+    while parsed != null(*CrustUnit) {
+        var declaration: *CrustDecl = (*parsed).declarations;
+        while declaration != null(*CrustDecl) {
+            if (*declaration).kind != CRUST_D_RECORD {
+                c_bind(stage, declaration, (*declaration).kind != CRUST_D_EXTERN);
+            }
+            declaration = (*declaration).next;
+        }
+        parsed = (*parsed).next;
+    }
+    return !stage -> status.failed && c_resolve_bodies(stage);
 }

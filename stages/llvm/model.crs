@@ -1,6 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
+record LlBody {
+    declaration: *CrustDecl;
+    ir: *u8;
+    emit: fn(*LlFunction, *CrustDecl, *u8) -> bool;
+    user: *u8;
+    next: *LlBody;
+    inline: bool;
+}
+record LlIntrinsic {
+    result: *u8;
+    params: *u8;
+}
 record LlBinding {
+    replacement: *LlBody;
     declaration: *CrustDecl;
     definition: *CrustDecl;
     name: *u8;
@@ -8,10 +21,13 @@ record LlBinding {
 }
 record LlStage {
     memory: CStage;
+    declarations: CBuffer;
+    intrinsics: CrustMap;
     bindings: CrustMap;
     native_names: CrustMap;
     types: CrustMap;
     strings: CrustMap;
+    bodies: *LlBody;
     first: *LlBinding;
     last: *LlBinding;
     entry: *CrustDecl;

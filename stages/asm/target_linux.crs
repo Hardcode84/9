@@ -274,45 +274,6 @@ fn x64_default_constant(emitter: *CrustX64Emitter, declaration: *CrustDecl) -> u
     x64_definition_binding(emitter, declaration, "data", identity);
 }
 
-fn x64_emit_aliases(emitter: *CrustX64Emitter) -> unit {
-    var program: *CrustX64Program = (*emitter).program;
-    var syscall_emitted: bool = false;
-    var alias: *CrustX64Alias = (*program).aliases;
-    while alias != null(*CrustX64Alias) &&!(*emitter).failed {
-        var name: *u8 = (*(*alias).declaration).link_name;
-        if x64_strcmp(name, NATIVE_SYSCALL6) == 0i32 {
-            if !syscall_emitted {
-                x64_output_text(
-                    emitter,
-                    "\t.text\n\t.type crust_linux_x64_syscall6, @function\ncrust_linux_x64_syscall6:\n"
-                );
-                x64_output_text(emitter, LINUX_X64_SYSCALL6_BODY);
-                x64_output_text(
-                    emitter,
-                    "\t.size crust_linux_x64_syscall6, .-crust_linux_x64_syscall6\n"
-                );
-                syscall_emitted = true;
-            }
-            x64_output_text(emitter, "\t.set ");
-            x64_output_text(emitter, &program -> label_prefix[0usize]);
-            x64_output_text(emitter, "alias_");
-            x64_output_number(emitter, alias -> identity, 10u64, 0usize);
-            x64_output_text(emitter, ", crust_linux_x64_syscall6\n");
-        } else if name[0usize] != 0u8 {
-            x64_output_text(emitter, "\t.globl ");
-            x64_symbol_name(emitter, name);
-            x64_output_text(emitter, "\n\t.weakref ");
-            x64_output_text(emitter, &(*program).label_prefix[0usize]);
-            x64_output_text(emitter, "alias_");
-            x64_output_number(emitter, (*alias).identity, 10u64, 0usize);
-            x64_output_text(emitter, ", ");
-            x64_symbol_name(emitter, name);
-            x64_output_text(emitter, "\n");
-        }
-        alias = (*alias).next;
-    }
-}
-
 fn x64_hosted_entry(emitter: *CrustX64Emitter) -> unit {
     x64_output_text(emitter, "\t.text\n\t.globl main\n\t.type main, @function\nmain:\n");
     x64_symbol_address(emitter, emitter -> program -> entry);

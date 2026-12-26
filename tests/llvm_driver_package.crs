@@ -2,6 +2,8 @@
 
 stage_include(stage, "../stages/c/sources.crs");
 stage_include(stage, "../stages/llvm/sources.crs");
+stage_include(stage, "../stages/asm/sources.crs");
+stage_source(stage, "intrinsics.crs");
 stage_source(stage, "llvm_driver.crs");
 stage_source(stage, "llvm_alloc.crs");
 stage_export(stage, "main");

@@ -52,7 +52,8 @@ var seed_sources: [*u8; _] = {
     "../../stages/asm/emit.crs",
     "../../stages/asm/program.crs",
     "../../stages/native/intrinsics.crs",
-    "../../stages/native/syscall_linux.crs"
+    "../../lib/syscall/register.crs",
+    "../../lib/syscall/linux.crs"
 };
 var backend_sources: [*u8; _] = {
     "../../stages/c/model.crs",

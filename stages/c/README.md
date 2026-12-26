@@ -209,7 +209,19 @@ parallel emission within a shared `CStage`.
 
 ## 5. Supply another stage's function bodies
 
-[extension.crs](extension.crs) exposes a complete body callback:
+To replace selected functions, initialize a `CStage` and call
+`c_register_body(stage, declaration, text)` for each checked definition or
+external function. Supply C statements without braces. Use parameter names
+`p0`, `p1`, and so on. On Linux x86-64, `c_register_assembly` accepts
+assembly instructions after the label, including the return.
+Keep all inputs live through emission. Check each registration result.
+
+Call `c_emit` for buffers or `c_stage_build` for driver output. Destroy the
+stage after use. All aliases share one body. An external function gets a
+local body. A definition keeps its visibility. Conflicting registrations
+stop emission. The provider must preserve the ABI and the function contract.
+
+[extension.crs](extension.crs) also exposes a callback for the remaining definitions:
 
 ```crust
 fn(*CStage, *CrustDecl, *u8) -> bool

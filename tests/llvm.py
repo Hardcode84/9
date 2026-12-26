@@ -93,6 +93,79 @@ class Suite:
             self.count += 1
 
 
+def registered_bodies(suite):
+    source = """const constant: usize = 1usize;
+fn plus(x: usize) -> usize { return x + 1usize; }
+extern fn raw(x: usize) -> usize = "fallback";
+extern fn alias(x: usize) -> usize = "fallback";
+fn apply(f: fn(usize) -> usize, x: usize) -> usize {return f(x);}
+fn main(argc:i32, argv:**u8)->i32 {
+ if raw != alias {return 100i32;}
+ return (plus(1usize) + apply(plus,2usize) + raw(3usize) + apply(alias,4usize)) as i32;
+}
+"""
+    path = suite.work / "body.crs"
+    path.write_text(source)
+    provider = suite.work / "body-provider.crs"
+    provider.write_text("fn fallback(x:usize)->usize{return x + 2usize;}")
+    obj = provider.with_suffix(".o")
+    check(
+        [
+            suite.build / "crust-c",
+            "--object",
+            "--library",
+            "--export",
+            "fallback",
+            "-o",
+            obj,
+            provider,
+        ]
+    )
+    original = suite.emit("original", paths=[path], exports=["plus"])
+    suite.execute(original, 16, libraries=[obj])
+    ir = suite.emit("replacement", paths=[path], exports=["plus"], mode="body-llvm")
+    assert ir.read_text().count("declare i64 @llvm.ctpop.i64(i64)") == 1
+    assert "alwaysinline" in ir.read_text()
+    assert "fallback" not in Path(str(ir) + ".symbols").read_text()
+    for level in (0, 2, 3):
+        binary = suite.binary(ir, level)
+        check([binary], 69)
+        symbols = check(["nm", "-g", binary]).stdout.splitlines()
+        assert any(line.endswith(b" T plus") for line in symbols)
+        assert not any(line.endswith(b" fallback") for line in symbols)
+        if level != 3:
+            suite.count += 1
+    for mode in ["body-c", "body-asm", *([] if WINDOWS else ["body-c-asm"])]:
+        for export in ([], ["--export", "plus"]):
+            binary = suite.work / (mode + ".exe")
+            args = [suite.driver, mode, *export, path]
+            if mode == "body-asm":
+                asm = binary.with_suffix(".s")
+                check([*args, "--emit", "-o", asm])
+                check(["gcc", asm, "-o", binary])
+            else:
+                check([*args, "-o", binary])
+            check([binary], 70)
+            symbols = check(["nm", "-g", binary]).stdout.splitlines()
+            assert any(line.endswith(b" T plus") for line in symbols) == bool(export)
+            assert not any(line.endswith(b" fallback") for line in symbols)
+    for mode, reason in [
+        ("body-conflict", b"conflicting LLVM function bodies"),
+        ("body-c-conflict", b"conflicting C function bodies"),
+        ("body-asm-conflict", b"conflicting assembly function bodies"),
+        ("body-declare", b"conflicting LLVM intrinsic declarations"),
+        ("body-builtin", b"conflicting LLVM intrinsic declarations"),
+        ("body-invalid", b"invalid or late LLVM function body"),
+        ("body-fail", b"LLVM function emitter failed"),
+        ("body-late", b"invalid or late LLVM function body"),
+    ]:
+        output = suite.work / "preserved"
+        output.write_bytes(b"original")
+        failed = check([suite.driver, mode, "--emit", "-o", output, path], 1)
+        assert reason in failed.stderr, failed.stderr
+        assert output.read_bytes() == b"original"
+
+
 def exits(suite):
     source = """
 fn constant()->i32{return 42i32;}
@@ -345,6 +418,7 @@ def main():
             yield [suite.binary(ir, level)]
 
     check_syscall(check, [suite.driver, "raw", "--emit"], suite.work, syscall_binaries)
+    registered_bodies(suite)
     raw(suite)
     exits(suite)
     native_contracts(suite)

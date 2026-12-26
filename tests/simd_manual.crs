@@ -22,6 +22,10 @@ fn simd_add(d: *Other, a: *Other, b: *Other) -> unit {
     d -> items[0usize] = a -> items[0usize] - b -> items[0usize];
 }
 
+fn marker() -> i32 {
+    return 1i32;
+}
+
 fn main(argc: i32, argv: **u8) -> i32 {
     var a: Block!(8) = uninit;
     var i: usize = 0usize;
@@ -36,5 +40,5 @@ fn main(argc: i32, argv: **u8) -> i32 {
     if b.items[0usize] != 0u32 || a.items[7usize] != 14u32 {
         return 1i32;
     }
-    return 0i32;
+    return marker() - 42i32;
 }

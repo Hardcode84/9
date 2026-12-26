@@ -2,7 +2,8 @@
 
 stage_source(stage, "../ascii.crs");
 stage_source(stage, "../native/intrinsics.crs");
-stage_source(stage, stage_provider(stage -> root, "../native/syscall_", ".crs"));
+stage_source(stage, "../../lib/syscall/register.crs");
+stage_source(stage, stage_provider(stage -> root, "../../lib/syscall/", ".crs"));
 stage_api(stage, "crust0.crs");
 stage_api(stage, "../stages/asm/model.crs");
 stage_source(stage, stage_provider(stage -> root, "target_", ".crs"));

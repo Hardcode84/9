@@ -132,6 +132,7 @@ def main():
         Path(shutil.which("gcc")),
         Path("lib/result.crs"),
         Path(__file__),
+        *Path("lib/syscall").glob("*.crs"),
         *Path("lib/tasks").glob("*.crs"),
         *CLIENTS.glob("*.crs"),
         *output.iterdir(),

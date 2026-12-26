@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn body_open(path: *u8, mode: *u8) -> *u8 = "fopen";
+extern fn body_close(file: *u8) -> i32 = "fclose";
+
+fn body_find(ctx: *CrustContext, name: *u8) -> *CrustDecl {
+    var d: *CrustDecl = ctx -> units -> declarations;
+    while d != null(*CrustDecl) && !c_equal(d -> name -> text, name) {
+        d = d -> next;
+    }
+    return d;
+}
+fn body_emit(f: *LlFunction, d: *CrustDecl, user: *u8) -> bool {
+    if c_equal(user, "body-fail") {
+        return false;
+    }
+    if c_equal(user, "body-late") {
+        return ll_register_body(f -> stage, d, "  ret i64 0", false);
+    }
+    var sum: *u8 = ll_instruction(f, "add", "i64", "%p0", "20");
+    ll_text(f, "  ret i64 ");
+    ll_text(f, sum);
+    ll_text(f, "\n");
+    return true;
+}
+fn body_llvm(stage: *LlStage, mode: *u8) -> bool {
+    var ctx: *CrustContext = ll_context(stage);
+    var plus: *CrustDecl = body_find(ctx, "plus");
+    var alias: *CrustDecl = body_find(ctx, "alias");
+    if !ll_declare(stage, "llvm.ctpop.i64", "i64", "i64") || !ll_declare(
+        stage,
+        "llvm.ctpop.i64",
+        "i64",
+        "i64"
+    ) {
+        return false;
+    }
+    if c_equal(mode, "body-builtin") {
+        return ll_declare(stage, "llvm.trap", "i32", "");
+    }
+    if c_equal(mode, "body-declare") {
+        return ll_declare(stage, "llvm.ctpop.i64", "i32", "i64");
+    }
+    if c_equal(mode, "body-invalid") {
+        return ll_register_body(stage, body_find(ctx, "constant"), "  ret i64 0", false);
+    }
+    if c_equal(mode, "body-conflict") && !ll_register_body(
+        stage,
+        body_find(ctx, "raw"),
+        "  ret i64 1",
+        false
+    ) {
+        return false;
+    }
+    return ll_register_emitter(stage, alias, body_emit, mode, false) && ll_register_body(
+        stage,
+        plus,
+        "  %bits = call i64 @llvm.ctpop.i64(i64 %p0)\n  %r = add i64 %bits, 10\n  ret i64 %r",
+        true
+    );
+}
+fn body_c(cli: *CCli, entry: *CrustDecl, mode: *u8) -> bool {
+    var stage: *CStage = &cli -> stage;
+    var ctx: *CrustContext = stage -> status.context;
+    if c_equal(mode, "body-c-conflict") && !c_register_body(
+        stage,
+        body_find(ctx, "raw"),
+        "return 1;"
+    ) {
+        return false;
+    }
+    var plus: *CrustDecl = body_find(ctx, "plus");
+    if c_equal(mode, "body-c-asm") {
+        if !c_register_assembly(stage, plus, "\tleaq 10(%rdi), %rax\n\tret") {
+            return false;
+        }
+    } else if !c_register_body(stage, plus, "return p0 + 10;") {
+        return false;
+    }
+    if !c_register_body(stage, body_find(ctx, "alias"), "return p0 + 20;") {
+        return false;
+    }
+    return c_stage_build(
+        stage,
+        entry,
+        &cli -> options,
+        null(fn(*CStage, *CrustDecl, *u8) -> bool),
+        null(*u8)
+    ) == 0i32;
+}
+fn body_asm(cli: *CCli, entry: *CrustDecl, mode: *u8) -> bool {
+    var ctx: *CrustContext = cli -> stage.status.context;
+    var first: *u8 = "\tleaq 10(%rdi), %rax\n\tret";
+    var second: *u8 = "\tleaq 20(%rdi), %rax\n\tret";
+    if c_equal(LLVM_TRIPLE, "x86_64-w64-windows-gnu") {
+        first = "\tleaq 10(%rcx), %rax\n\tret";
+        second = "\tleaq 20(%rcx), %rax\n\tret";
+    }
+    var items: [CrustX64Body; _] = {
+        make CrustX64Body {
+            declaration: body_find(ctx, "plus"),
+            assembly: first
+        },
+        make CrustX64Body {
+            declaration: body_find(ctx, "alias"),
+            assembly: second
+        },
+        make CrustX64Body {
+            declaration: body_find(ctx, "raw"),
+            assembly: second
+        }
+    };
+    if c_equal(mode, "body-asm-conflict") {
+        items[2usize].assembly = first;
+    }
+    var program: *CrustX64Program = null(*CrustX64Program);
+    if !crust_x64_prepare_with_bodies(
+        ctx,
+        &program,
+        entry,
+        &items[0usize],
+        countof(items)
+    ) {
+        return false;
+    }
+    var file: *u8 = body_open(cli -> options.output, "wb");
+    if file == null(*u8) {
+        return false;
+    }
+    var ok: bool = crust_x64_emit_program(program, file);
+    return body_close(file) == 0i32 && ok;
+}

@@ -31,14 +31,12 @@ fn sv_build(
     compile: fn(*CDriver, *u8, *u8, u32) -> bool
 ) -> i32 {
     var table: *SvTable = backend -> user as *SvTable;
-    table -> frozen = true;
     var stage: LlStage = uninit;
     ll_init(&stage, table -> context);
-    if table -> operations.count != 0usize {
-        stage.expression = sv_expression;
-        stage.user = backend -> user;
+    var result: i32 = 1i32;
+    if llvm_simd_attach(backend, &stage) {
+        result = llvm_emit_stage(&stage, entry, options, compile);
     }
-    var result: i32 = llvm_emit_stage(&stage, entry, options, compile);
     ll_destroy(&stage);
     return result;
 }
@@ -108,4 +106,20 @@ fn sv_type(t: *SvTable, fn_type: *CrustType, i: usize) -> *CrustType {
         return null(*CrustType);
     }
     return crust_map_get(&t -> types, p -> base -> record_decl as usize) as *CrustType;
+}
+
+fn llvm_simd_attach(backend: *SimdBackend, stage: *LlStage) -> bool {
+    var table: *SvTable = backend -> user as *SvTable;
+    if table -> context != ll_context(stage) || stage -> memory.frozen || stage -> expression != ll_expression || stage -> user != null(
+        *u8
+    ) {
+        ll_error(stage, "SIMD requires an unconfigured expression emitter in the same context");
+        return false;
+    }
+    table -> frozen = true;
+    if table -> operations.count != 0usize {
+        stage -> expression = sv_expression;
+        stage -> user = backend -> user;
+    }
+    return true;
 }

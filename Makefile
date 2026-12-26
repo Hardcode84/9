@@ -464,7 +464,7 @@ check-simd: all test-tools
 $(BUILD)/llvm-alloc-wrap.o: tests/c_stage_alloc.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(STRICT) -c $< -o $@
 
-$(BUILD)/llvm-test-driver$(EXE): $(BUILD)/crust-c$(EXE) tests/llvm_driver.crs tests/llvm_alloc.crs tests/llvm_driver_package.crs $(BUILD)/llvm-alloc-wrap.o test-tools
+$(BUILD)/llvm-test-driver$(EXE): $(BUILD)/crust-c$(EXE) tests/llvm_driver.crs tests/intrinsics.crs tests/llvm_alloc.crs tests/llvm_driver_package.crs $(BUILD)/llvm-alloc-wrap.o test-tools
 	python3 tests/prepare.py --build $(BUILD) --compile-package tests/llvm_driver_package.crs --output $@ --cflags='$(CFLAGS)' --ldflags='$(BUILD)/llvm-alloc-wrap.o -Wl,--wrap=crust0_host_alloc -Wl,--wrap=crust0_host_free $(BUILD)/libcrust0.a $(BUILD)/libcrust0_host.a $(LDFLAGS)'
 
 check-llvm: all test-tools check-simd $(BUILD)/llvm-test-driver$(EXE) $(BUILD)/resource-backends$(EXE)

@@ -45,7 +45,11 @@ fn llvm_test_sweep(source: *CrustSource, single_exit: bool) -> i32 {
         var stage: LlStage = uninit;
         ll_init(&stage, &context);
         stage.single_exit = single_exit;
-        var success: bool = ll_emit(&stage, null(*CrustDecl));
+        var success: bool = true;
+        if single_exit {
+            success = ll_declare(&stage, "llvm.ctpop.i64", "i64", "i64");
+        }
+        success = success && ll_emit(&stage, null(*CrustDecl));
         var calls: usize = llvm_test_calls();
         var valid: bool = success == (calls < limit) && (
             success || context.error_count != 0usize

@@ -30,3 +30,7 @@ fn llvm_driver_object(driver: *CDriver, source: *u8, output: *u8, mode: u32) -> 
     arguments[count + 5usize] = output;
     return c_driver_run(driver, count + 6usize, mode);
 }
+
+fn llvm_stage_build(stage: *LlStage, entry: *CrustDecl, options: *BackendOptions) -> i32 {
+    return llvm_emit_stage(stage, entry, options, llvm_driver_object);
+}

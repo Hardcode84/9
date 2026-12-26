@@ -20,18 +20,25 @@ fn tasks_build(
         "event.crs",
         "wait.crs",
         "task.crs",
-        native
+        native,
+        "../syscall/api.crs"
     };
+    var thread_library: *u8 = "-pthread";
+    var provider_count: usize = countof(paths);
+    if cache_strcmp(host_platform_name(), "windows") == 0i32 {
+        thread_library = "-lsynchronization";
+        provider_count = provider_count - 1usize;
+    }
     var providers: *CrustSource = crust_try_alloc(
         root -> context,
-        countof(paths) * sizeof(CrustSource),
+        provider_count * sizeof(CrustSource),
         alignof(CrustSource)
     ) as *CrustSource;
     if providers == null(*CrustSource) {
         return 1i32;
     }
     var i: usize = 0usize;
-    while i < countof(paths) {
+    while i < provider_count {
         var path: *u8 = stage_path(root, base, paths[i]);
         if path == null(*u8) {
             return 1i32;
@@ -47,13 +54,9 @@ fn tasks_build(
     if entry_path == null(*u8) {
         return 1i32;
     }
-    var entry: *CrustSource = host_input(root, entry_path, 100u64 + countof(paths) as u64);
+    var entry: *CrustSource = host_input(root, entry_path, 100u64 + provider_count as u64);
     if entry == null(*CrustSource) {
         return 1i32;
-    }
-    var thread_library: *u8 = "-pthread";
-    if cache_strcmp(host_platform_name(), "windows") == 0i32 {
-        thread_library = "-lsynchronization";
     }
     var result: *u8 = stage_path(root, base, "../result.crs");
     if result == null(*u8) {
@@ -97,7 +100,7 @@ fn tasks_build(
     var rc: i32 = conditional_trusted_program(
         &request,
         providers,
-        countof(paths),
+        provider_count,
         entry,
         ul_read_layout,
         emit

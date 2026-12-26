@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Attach a complete SIMD table to a fresh LLVM stage for the same context.
+extern fn llvm_simd_attach(backend: *SimdBackend, stage: *LlStage) -> bool = "llvm_simd_attach";

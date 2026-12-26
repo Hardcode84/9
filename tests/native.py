@@ -65,7 +65,7 @@ def check_output(suite):
 
     # Use the unchanged tutorial in another checkout path and working directory.
     copied = suite.work / "copy with spaces"
-    for directory in ("api", "stages", "examples/native"):
+    for directory in ("api", "stages", "lib/syscall", "examples/native"):
         shutil.copytree(ROOT / directory, copied / directory, dirs_exist_ok=True)
     (copied / "build").mkdir(exist_ok=True)
     result = suite.command([suite.build / "crust", copied / "examples/native/main.crs"], cwd="/")

@@ -130,3 +130,47 @@ fn crust_x64_emit(ctx: *CrustContext, output: *u8, entry: *CrustDecl) -> bool {
     }
     return crust_x64_emit_program(program, output);
 }
+
+fn x64_local_name(emitter: *CrustX64Emitter, kind: *u8, identity: u64) -> unit {
+    x64_output_text(emitter, &emitter -> program -> label_prefix[0usize]);
+    x64_output_text(emitter, kind);
+    x64_output_number(emitter, identity, 10u64, 0usize);
+}
+fn x64_emit_aliases(emitter: *CrustX64Emitter) -> unit {
+    var alias: *CrustX64Alias = emitter -> program -> aliases;
+    while alias != null(*CrustX64Alias) && !emitter -> failed {
+        var name: *u8 = alias -> declaration -> link_name;
+        if alias -> canonical -> assembly != null(*u8) {
+            x64_emit_body(emitter, alias);
+        } else if name[0usize] != 0u8 {
+            x64_output_text(emitter, "\t.globl ");
+            x64_symbol_name(emitter, name);
+            x64_output_text(emitter, "\n\t.weakref ");
+            x64_local_name(emitter, "alias_", alias -> identity);
+            x64_output_text(emitter, ", ");
+            x64_symbol_name(emitter, name);
+            x64_output_text(emitter, "\n");
+        }
+        alias = alias -> next;
+    }
+}
+
+fn x64_emit_body(emitter: *CrustX64Emitter, alias: *CrustX64Alias) -> unit {
+    var binding: *CrustX64Alias = alias -> canonical;
+    if alias == binding {
+        x64_output_text(emitter, "\t.text\n");
+        x64_local_name(emitter, "adapter_", binding -> identity);
+        x64_output_text(emitter, ":\n");
+        x64_output_text(emitter, binding -> assembly);
+        x64_output_text(emitter, "\n");
+    }
+    x64_output_text(emitter, "\t.set ");
+    x64_local_name(emitter, "alias_", alias -> identity);
+    x64_output_text(emitter, ", ");
+    x64_local_name(emitter, "adapter_", binding -> identity);
+    x64_output_text(emitter, "\n");
+    if alias -> definition && *alias -> declaration -> link_name != 0u8 {
+        x64_definition_visibility(emitter, alias -> declaration);
+        x64_definition_binding(emitter, alias -> declaration, "adapter", binding -> identity);
+    }
+}

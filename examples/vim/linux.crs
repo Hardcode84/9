@@ -128,7 +128,7 @@ fn publish(temp: *u8, path: *u8, stat: *FileStat) -> bool {
         flags = 0usize;
     }
     var cwd: usize = (-100isize) as usize;
-    return syscall(316usize, cwd, temp as usize, cwd, path as usize, flags, 0usize) == 0isize;
+    return syscall6(316usize, cwd, temp as usize, cwd, path as usize, flags, 0usize) == 0isize;
 }
 
 fn write_temp(fd: usize, data: *u8, n: usize, stat: *FileStat) -> bool {
@@ -185,7 +185,7 @@ fn file_write(
 }
 
 fn allocate(user: *u8, n: usize) -> *u8 {
-    var addr: isize = syscall(9usize, 0usize, n, 3usize, 34usize, ~0usize, 0usize);
+    var addr: isize = syscall6(9usize, 0usize, n, 3usize, 34usize, ~0usize, 0usize);
     if addr < 0isize {
         return null(*u8);
     }

@@ -5,3 +5,5 @@ stage_include(stage, "emitter-sources.crs");
 stage_source(stage, "output.crs");
 stage_source(stage, "target_wasm32.crs");
 stage_export(stage, "llvm_backend_build");
+stage_interface(stage, "api.crs");
+stage_interface(stage, "extension.crs");

@@ -230,8 +230,19 @@ fn c_backend_build_with_body(
 ) -> i32 {
     var stage: CStage = uninit;
     c_stage_init(&stage, context);
+    var result: i32 = c_stage_build(&stage, entry, options, body, user);
+    c_stage_destroy(&stage);
+    return result;
+}
+fn c_stage_build(
+    stage: *CStage,
+    entry: *CrustDecl,
+    options: *BackendOptions,
+    body: fn(*CStage, *CrustDecl, *u8) -> bool,
+    user: *u8
+) -> i32 {
     var driver: CDriver = make CDriver {
-        stage: &stage,
+        stage: stage,
         options: options,
         command: null(**u8),
         temporary: null(*CDriverTemp),
@@ -239,15 +250,13 @@ fn c_backend_build_with_body(
     };
     var success: bool = c_driver_validate(&driver);
     if success {
-        success = c_emit_with_body(&stage, entry, body, user);
+        success = c_emit_with_body(stage, entry, body, user);
     }
     if success {
-        c_buffer_bytes(&stage.header, stage.body.data, stage.body.size);
-        success = !stage.status.failed;
+        c_buffer_bytes(&stage -> header, stage -> body.data, stage -> body.size);
+        success = !stage -> status.failed;
     }
-    var result: i32 = c_driver_finish(&driver, success, c_driver_object);
-    c_stage_destroy(&stage);
-    return result;
+    return c_driver_finish(&driver, success, c_driver_object);
 }
 
 fn c_driver_finish(

@@ -59,16 +59,6 @@ fn ll_name_valid(stage: *LlStage, declaration: *CrustDecl) -> bool {
         ll_error(stage, "LLVM declaration has no native link name");
         return false;
     }
-    if c_equal(name, NATIVE_SYSCALL6) {
-        var problem: *u8 = native_syscall6_error(
-            declaration,
-            NATIVE_LINUX_X64 && LLVM_ADDRESS_BYTES == 8u64
-        );
-        if problem != null(*u8) {
-            ll_error(stage, problem);
-            return false;
-        }
-    }
     if name[0usize] == 0u8 && declaration -> kind == CRUST_D_EXTERN {
         ll_error(stage, "private LLVM linkage requires a definition");
         return false;
@@ -131,7 +121,7 @@ fn ll_binding_name(stage: *LlStage, name: *u8) -> *u8 {
 }
 
 fn ll_new_binding(stage: *LlStage, declaration: *CrustDecl) -> *LlBinding {
-    if !ll_name_valid(stage, declaration) {
+    if !ll_name_valid(stage, declaration) || !ll_default_body(stage, declaration) {
         return null(*LlBinding);
     }
     var name: *CrustName = null(*CrustName);
@@ -158,6 +148,7 @@ fn ll_new_binding(stage: *LlStage, declaration: *CrustDecl) -> *LlBinding {
         return binding;
     }
     * binding = make LlBinding {
+        replacement: null(*LlBody),
         declaration: declaration,
         definition: null(*CrustDecl),
         name: ll_binding_name(stage, declaration -> link_name),
@@ -351,13 +342,17 @@ fn ll_rename(stage: *LlStage, binding: *LlBinding) -> unit {
     c_buffer_text(out, "\"\n");
 }
 fn ll_signature(stage: *LlStage, binding: *LlBinding, out: *CBuffer) -> unit {
-    var definition: bool = binding -> definition != null(*CrustDecl);
+    var definition: bool = binding -> definition != null(*CrustDecl) || binding -> replacement != null(
+        *LlBody
+    );
     if definition {
         c_buffer_text(out, "define ");
     } else {
         c_buffer_text(out, "declare ");
     }
-    if binding -> declaration -> link_name[0usize] == 0u8 {
+    if binding -> declaration -> link_name[0usize] == 0u8 || (
+        binding -> replacement != null(*LlBody) && binding -> definition == null(*CrustDecl)
+    ) {
         c_buffer_text(out, "internal ");
     }
     var type: *CrustType = binding -> declaration -> type;
@@ -378,6 +373,9 @@ fn ll_signature(stage: *LlStage, binding: *LlBinding, out: *CBuffer) -> unit {
         index = index + 1usize;
     }
     c_buffer_text(out, ")");
+    if binding -> replacement != null(*LlBody) && binding -> replacement -> inline {
+        c_buffer_text(out, " alwaysinline");
+    }
     // Raw function names do not grant C library semantics, including inside a runtime.
     if definition {
         c_buffer_text(out, " \"no-builtins\"");
@@ -411,18 +409,16 @@ fn ll_emit_binding(stage: *LlStage, binding: *LlBinding) -> unit {
         ll_error(stage, "private LLVM linkage requires a definition in this output");
         return;
     }
-    if c_equal(binding -> declaration -> link_name, NATIVE_SYSCALL6) {
-        ll_syscall6(stage, binding);
-        return;
-    }
-    if !LLVM_DIRECT_NAMES {
+    if !LLVM_DIRECT_NAMES && (
+        binding -> replacement == null(*LlBody) || binding -> definition != null(*CrustDecl)
+    ) {
         ll_rename(stage, binding);
     }
     if binding -> declaration -> kind == CRUST_D_CONST {
         ll_emit_constant(stage, binding);
         return;
     }
-    if binding -> definition == null(*CrustDecl) {
+    if binding -> definition == null(*CrustDecl) && binding -> replacement == null(*LlBody) {
         ll_signature(stage, binding, &stage -> memory.body);
         c_buffer_text(&stage -> memory.body, "\n");
         return;
@@ -434,6 +430,10 @@ fn ll_emit_binding(stage: *LlStage, binding: *LlBinding) -> unit {
 fn ll_emit(stage: *LlStage, entry: *CrustDecl) -> bool {
     if ll_context(stage) -> builtins[CRUST_T_USIZE as usize].size != LLVM_ADDRESS_BYTES {
         ll_error(stage, "LLVM target address width differs from the checked profile");
+        return false;
+    }
+    if stage -> memory.frozen {
+        ll_error(stage, "LLVM stage already emitted");
         return false;
     }
     stage -> entry = entry;
@@ -448,26 +448,44 @@ fn ll_emit(stage: *LlStage, entry: *CrustDecl) -> bool {
         }
         unit_value = unit_value -> next;
     }
+    if !ll_module_header(stage) {
+        return false;
+    }
+    stage -> memory.frozen = true;
+    if !ll_resolve_bodies(stage) {
+        return false;
+    }
+    var binding: *LlBinding = stage -> first;
+    while binding != null(*LlBinding) && ll_ok(stage) {
+        ll_emit_binding(stage, binding);
+        binding = binding -> next;
+    }
+    if entry != null(*CrustDecl) && ll_ok(stage) {
+        var out: *CBuffer = &stage -> memory.body;
+        c_buffer_text(out, "define i32 @main(i32 %argc, ptr %argv) {\n  %r = call i32 ");
+        c_buffer_text(out, ll_global(stage, entry));
+        c_buffer_text(out, "(i32 %argc, ptr %argv)\n  ret i32 %r\n}\n");
+    }
+    return ll_ok(stage);
+}
+
+fn ll_module_header(stage: *LlStage) -> bool {
     var out: *CBuffer = &stage -> memory.header;
     c_buffer_text(out, "target triple = \"");
     c_buffer_text(out, LLVM_TRIPLE);
     c_buffer_text(out, "\"\ntarget datalayout = \"");
     c_buffer_text(out, LLVM_LAYOUT);
     c_buffer_text(out, "\"\n");
-    c_buffer_text(
-        out,
-        "declare void @llvm.trap()\ndeclare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)\n"
-    );
-    var binding: *LlBinding = stage -> first;
-    while binding != null(*LlBinding) && ll_ok(stage) {
-        ll_emit_binding(stage, binding);
-        binding = binding -> next;
+    if !ll_ok(stage) || !ll_builtin(stage, "llvm.trap", "void", "") || !ll_builtin(
+        stage,
+        "llvm.memcpy.p0.p0.i64",
+        "void",
+        "ptr, ptr, i64, i1 immarg"
+    ) {
+        return false;
     }
-    if entry != null(*CrustDecl) {
-        out = &stage -> memory.body;
-        c_buffer_text(out, "define i32 @main(i32 %argc, ptr %argv) {\n  %r = call i32 ");
-        c_buffer_text(out, ll_global(stage, entry));
-        c_buffer_text(out, "(i32 %argc, ptr %argv)\n  ret i32 %r\n}\n");
+    if stage -> declarations.size != 0usize {
+        c_buffer_bytes(out, stage -> declarations.data, stage -> declarations.size);
     }
     return ll_ok(stage);
 }

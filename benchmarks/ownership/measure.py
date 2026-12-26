@@ -23,7 +23,7 @@ from ownership_support import execute  # noqa: E402
 def source_hashes():
     sources = {
         str(p.relative_to(ROOT)): digest(p)
-        for folder in ("stages", "api", "lib/ir", "benchmarks/ownership")
+        for folder in ("stages", "api", "lib/ir", "lib/syscall", "benchmarks/ownership")
         for p in (ROOT / folder).rglob("*")
         if p.suffix in (".crs", ".c", ".py")
     }

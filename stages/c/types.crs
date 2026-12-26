@@ -483,6 +483,9 @@ fn c_bind(stage: *CStage, declaration: *CrustDecl, owned: bool) -> *CBinding {
                 return binding;
             }
         }
+        if !c_default_body(stage, binding, declaration) {
+            return null(*CBinding);
+        }
         c_type(stage, (*declaration).type);
         c_map_set(
             &(*stage).status,
@@ -535,7 +538,9 @@ fn c_emit_prototypes(stage: *CStage) -> unit {
             declaration = (*binding).source;
         }
         var input: *CrustType = (*declaration).type;
-        if c_private(binding) {
+        if c_local(binding) && (
+            binding -> replacement == null(*CBody) || !binding -> replacement -> assembly
+        ) {
             c_text(stage, "static ");
         } else {
             c_text(stage, "extern ");
@@ -553,7 +558,7 @@ fn c_emit_prototypes(stage: *CStage) -> unit {
             c_type_arguments(stage, input);
             c_text(stage, ")");
         }
-        if (*(*stage).status.context).builtins[CRUST_T_USIZE as usize].size == 4u64 && !c_private(
+        if (*(*stage).status.context).builtins[CRUST_T_USIZE as usize].size == 4u64 && !c_local(
             binding
         ) {
             c_text(stage, " __asm__(");
@@ -576,7 +581,7 @@ fn c_emit_renames(stage: *CStage) -> unit {
     var buffer: *CBuffer = &(*stage).renames;
     var binding: *CBinding = (*stage).first_binding;
     while binding != null(*CBinding) {
-        if c_private(binding) {
+        if c_local(binding) {
             binding = (*binding).next;
             continue;
         }
@@ -647,21 +652,6 @@ fn c_link_name_valid(stage: *CStage, declaration: *CrustDecl) -> bool {
             "C backend declaration has no native link name"
         );
         return false;
-    }
-    if c_equal(name, NATIVE_SYSCALL6) {
-        var problem: *u8 = native_syscall6_error(
-            declaration,
-            NATIVE_LINUX_X64 && stage -> status.context -> builtins[CRUST_T_USIZE as usize].size == 8u64
-        );
-        if problem != null(*u8) {
-            c_error(
-                &stage -> status,
-                declaration -> loc.source,
-                declaration -> loc.offset,
-                problem
-            );
-            return false;
-        }
     }
     if *name == 0u8 && (*declaration).kind == CRUST_D_EXTERN {
         c_error(
@@ -750,6 +740,7 @@ fn c_new_binding(
         );
         return null(*CBinding);
     }
+    binding -> replacement = null(*CBody);
     (*binding).source = declaration;
     (*binding).definition = null(*CrustDecl);
     (*binding).identity = (*stage).next_binding;
@@ -782,5 +773,74 @@ fn c_define_binding(stage: *CStage, binding: *CBinding, declaration: *CrustDecl)
         return false;
     }
     (*binding).definition = declaration;
+    return true;
+}
+
+fn c_local(binding: *CBinding) -> bool {
+    return c_private(binding) || (
+        binding -> replacement != null(*CBody) && binding -> definition == null(*CrustDecl)
+    );
+}
+fn c_set_body(stage: *CStage, binding: *CBinding, item: *CBody) -> bool {
+    var old: *CBody = binding -> replacement;
+    if old != null(*CBody) && (
+        old -> assembly != item -> assembly || !c_equal(old -> text, item -> text)
+    ) {
+        c_error(
+            &stage -> status,
+            item -> declaration -> loc.source,
+            item -> declaration -> loc.offset,
+            "conflicting C function bodies"
+        );
+        return false;
+    }
+    binding -> replacement = item;
+    return true;
+}
+fn c_default_body(stage: *CStage, binding: *CBinding, d: *CrustDecl) -> bool {
+    var text: *u8 = null(*u8);
+    var problem: *u8 = native_default(
+        d,
+        stage -> status.context -> builtins[CRUST_T_USIZE as usize].size,
+        false,
+        &text
+    );
+    if problem != null(*u8) {
+        c_error(&stage -> status, d -> loc.source, d -> loc.offset, problem);
+        return false;
+    }
+    if text == null(*u8) {
+        return true;
+    }
+    var item: *CBody = c_alloc(&stage -> status, sizeof(CBody), alignof(CBody)) as *CBody;
+    if item == null(*CBody) {
+        return false;
+    }
+    * item = make CBody {
+        declaration: d,
+        text: text,
+        next: null(*CBody),
+        assembly: true
+    };
+    return c_set_body(stage, binding, item);
+}
+fn c_resolve_bodies(stage: *CStage) -> bool {
+    var item: *CBody = stage -> bodies;
+    while item != null(*CBody) {
+        var binding: *CBinding = c_map_get(&stage -> declarations, item -> declaration as usize) as *CBinding;
+        if binding == null(*CBinding) {
+            c_error(
+                &stage -> status,
+                null(*CrustSource),
+                0usize,
+                "C function is outside this output"
+            );
+            return false;
+        }
+        if !c_set_body(stage, binding, item) {
+            return false;
+        }
+        item = item -> next;
+    }
     return true;
 }

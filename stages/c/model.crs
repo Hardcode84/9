@@ -49,7 +49,14 @@ record CTypeInfo {
     hash_next: *CTypeInfo;
 }
 
+record CBody {
+    declaration: *CrustDecl;
+    text: *u8;
+    next: *CBody;
+    assembly: bool;
+}
 record CBinding {
+    replacement: *CBody;
     source: *CrustDecl;
     definition: *CrustDecl;
     identity: usize;
@@ -62,6 +69,7 @@ record CStage {
     header: CBuffer;
     body: CBuffer;
     renames: CBuffer;
+    adapters: CBuffer;
     sink: *CBuffer;
     types: CMap;
     type_shapes: CMap;
@@ -78,4 +86,6 @@ record CStage {
     next_temp: usize;
     next_symbol: usize;
     entry: *CrustDecl;
+    bodies: *CBody;
+    frozen: bool;
 }

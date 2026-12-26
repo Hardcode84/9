@@ -9,6 +9,9 @@ fn ll_init(stage: *LlStage, context: *CrustContext) -> unit {
         count: 0usize,
         capacity: 0usize
     };
+    ll_buffer(stage, &stage -> declarations);
+    stage -> intrinsics = empty;
+    stage -> bodies = null(*LlBody);
     stage -> bindings = empty;
     stage -> native_names = empty;
     stage -> types = empty;

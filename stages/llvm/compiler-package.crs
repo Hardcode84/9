@@ -5,3 +5,5 @@ stage_export(stage, "llvm_stage_compile");
 stage_export(stage, "llvm_stage_toolchain");
 
 stage_export(stage, "llvm_backend_build");
+stage_interface(stage, "api.crs");
+stage_interface(stage, "extension.crs");

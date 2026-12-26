@@ -205,7 +205,7 @@ def check_allocations(suite):
 
 def tutorial_package(suite):
     package = suite.work / "copied package with spaces"
-    for directory in ("api", "stages", "examples/generics"):
+    for directory in ("api", "stages", "lib/syscall", "examples/generics"):
         shutil.copytree(ROOT / directory, package / directory, dirs_exist_ok=True)
 
     (package / "build").mkdir(exist_ok=True)

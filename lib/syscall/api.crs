@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn syscall6(
+    number: usize,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+    f: usize
+) -> isize = "crust_linux_x64_syscall6";

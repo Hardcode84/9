@@ -66,3 +66,15 @@ extern fn c_binding(stage: *CStage, declaration: *CrustDecl) -> *CBinding = "c_b
 // Start a temporary declaration and return its identity. The caller must finish it.
 extern fn c_temp(stage: *CStage, source_type: *CrustType) -> usize = "c_temp";
 extern fn c_address_temp(stage: *CStage) -> usize = "c_address_temp";
+
+// Register a checked function before emission. Keep text live through emission.
+// C statements use parameters p0, p1, ... . Assembly includes the ABI return.
+extern fn c_register_body(stage: *CStage, d: *CrustDecl, text: *u8) -> bool = "c_register_body";
+extern fn c_register_assembly(stage: *CStage, d: *CrustDecl, text: *u8) -> bool = "c_register_assembly";
+extern fn c_stage_build(
+    stage: *CStage,
+    entry: *CrustDecl,
+    options: *BackendOptions,
+    body: fn(*CStage, *CrustDecl, *u8) -> bool,
+    user: *u8
+) -> i32 = "c_stage_build";

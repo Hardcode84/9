@@ -271,6 +271,10 @@ fn c_driver_relative(driver: *CDriver, count: usize) -> unit {
     }
 }
 
+const C_ASSEMBLY_SUPPORTED: bool = false;
+fn c_assembly_body(stage: *CStage, binding: *CBinding) -> unit {
+    trap;
+}
 fn c_target_prelude(stage: *CStage) -> unit {}
 fn c_target_adapter(driver: *CDriver, source: *u8, adapter: **u8) -> bool {
     return true;

@@ -738,7 +738,13 @@ class Suite:
         elif name in ("source-root-hello", "source-root-separate", "source-root-resources"):
             example = name.removeprefix("source-root-")
             package = self.work / name
-            for directory in ("api", "stages", "lib/ir", "examples/overload/" + example):
+            for directory in (
+                "api",
+                "stages",
+                "lib/ir",
+                "lib/syscall",
+                "examples/overload/" + example,
+            ):
                 shutil.copytree(ROOT / directory, package / directory)
 
             (package / "build").mkdir()

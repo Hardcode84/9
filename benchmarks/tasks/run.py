@@ -24,6 +24,7 @@ def main():
     inputs = [
         compiler,
         Path(shutil.which("gcc")),
+        *Path("lib/syscall").glob("*.crs"),
         *Path("lib/tasks").glob("*.*"),
         Path("lib/result.crs"),
         Path("examples/tasks/main.crs"),

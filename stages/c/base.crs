@@ -26,6 +26,9 @@ fn c_stage_init(stage: *CStage, ctx: *CrustContext) -> unit {
         size: 0usize,
         capacity: 0usize
     };
+    stage -> adapters = stage -> header;
+    stage -> bodies = null(*CBody);
+    stage -> frozen = false;
     (*stage).sink = &(*stage).body;
     (*stage).types = make CMap {
         entries: null(*CEntry),

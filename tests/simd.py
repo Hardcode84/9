@@ -247,6 +247,7 @@ def main():
 
         run(*api, "emit", Path(os.path.relpath(ir, ROOT / "tests")).as_posix())
         assert ir.read_text().count("add <8 x i32>") == 1
+        assert "ret i32 42" in ir.read_text()
         if os.name != "nt":
             run(clang, "--no-default-config", "-O2", ir, "-o", exe)
             run(exe)

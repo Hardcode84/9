@@ -58,3 +58,17 @@ extern fn ll_element(
 
 // Select boolean storage before emission: i8 for host ABI, i1 for Shader IR.
 extern fn ll_boolean(function: *LlFunction, value: *u8) -> *u8 = "ll_boolean";
+
+// Register before emission. Keep text, callbacks, and user data live through emission.
+// Supply instructions after entry, including the terminator. Parameters use %p0, %p1, ...
+extern fn ll_register_body(stage: *LlStage, d: *CrustDecl, ir: *u8, inline: bool) -> bool = "ll_register_body";
+extern fn ll_register_emitter(
+    stage: *LlStage,
+    d: *CrustDecl,
+    emit: fn(*LlFunction, *CrustDecl, *u8) -> bool,
+    user: *u8,
+    inline: bool
+) -> bool = "ll_register_emitter";
+// Supply an llvm.* name without @ and parameter types without parentheses.
+extern fn ll_declare(stage: *LlStage, name: *u8, result: *u8, params: *u8) -> bool = "ll_declare";
+extern fn ll_global(stage: *LlStage, declaration: *CrustDecl) -> *u8 = "ll_global";

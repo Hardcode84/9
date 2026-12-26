@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn syscall6_body(width: u64, llvm: bool) -> *u8 {
+    return null(*u8);
+}

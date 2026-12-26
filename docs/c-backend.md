@@ -85,7 +85,7 @@ their length. Failure to obtain random bytes fails the output operation.
 The driver checks process status and file operations and
 removes temporary files.
 
-For the [Linux x86-64 syscall intrinsic](crust0-spec.md#linux-x86-64-native-syscall),
+For the [Linux x86-64 syscall library](../lib/syscall/README.md),
 the driver and the Linux package compiler supply a local assembly adapter
 to GNU assembler. Both the object and the executable include the adapter.
 The generated C file has two views. The C compiler reads the C view

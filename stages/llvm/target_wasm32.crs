@@ -8,10 +8,6 @@ const LLVM_ARRAY_INDEX: *u8 = "0, i32 ";
 const LLVM_DIRECT_NAMES: bool = true;
 const LLVM_EXTEND_SMALL: bool = true;
 
-fn ll_syscall6(stage: *LlStage, binding: *LlBinding) -> unit {
-    trap;
-}
-
 // Emit a freestanding wasm32 library with direct import and export names.
 fn llvm_backend_build(context: *CrustContext, entry: *CrustDecl, options: *BackendOptions) -> i32 {
     if !llvm_wasm_options(context, entry, options) {
@@ -37,4 +33,16 @@ fn llvm_wasm_options(context: *CrustContext, entry: *CrustDecl, options: *Backen
         return false;
     }
     return true;
+}
+
+fn llvm_stage_build(stage: *LlStage, entry: *CrustDecl, options: *BackendOptions) -> i32 {
+    if !llvm_wasm_options(ll_context(stage), entry, options) {
+        return 1i32;
+    }
+    return llvm_emit_stage(
+        stage,
+        entry,
+        options,
+        null(fn(*CDriver, *u8, *u8, u32) -> bool)
+    );
 }

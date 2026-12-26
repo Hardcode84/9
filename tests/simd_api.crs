@@ -39,7 +39,12 @@ host_source(run, "../stages/generics/source_api.crs");
 host_source(run, "../stages/unroll/generics-api.crs");
 host_source(run, "../stages/simd/api.crs");
 host_source(run, "../lib/simd/register.crs");
+host_source(run, "../stages/c/model.crs");
+host_source(run, "../stages/llvm/model.crs");
+host_source(run, "../stages/llvm/api.crs");
+host_source(run, "../stages/llvm/extension.crs");
 host_source(run, "../stages/llvm/simd/api.crs");
+host_source(run, "../stages/llvm/simd/extension.crs");
 host_source(run, "simd_alloc.crs");
 if !stage_import(session, "stages/unroll/generics-package.crs") || !stage_import(
     session,
@@ -105,11 +110,18 @@ if ok {
                 ldflag_count: 0usize
             };
             var entry: *CrustDecl = gp_find(&program, "main");
-            ok = entry != null(*CrustDecl) && options.output != null(*u8) && llvm_simd_build(
+            var stage: LlStage = uninit;
+            ll_init(&stage, &program.context);
+            ok = entry != null(*CrustDecl) && options.output != null(*u8) && llvm_simd_attach(
                 &backend,
-                entry,
-                &options
-            ) == 0i32;
+                &stage
+            ) && ll_register_body(
+                &stage,
+                gp_find(&program, "marker"),
+                "  ret i32 42",
+                false
+            ) && llvm_stage_build(&stage, entry, &options) == 0i32;
+            ll_destroy(&stage);
         } else if ok && run -> argc > 0i32 {
             var code: u32 = SIMD_SUB;
             if cache_strcmp(run -> argv[0usize], "signature") == 0i32 {

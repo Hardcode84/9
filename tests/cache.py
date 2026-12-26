@@ -414,7 +414,7 @@ def check_allocations(suite):
 
 def check_backend(suite):
     package = suite.work / "package with spaces"
-    for part in ("api", "stages", "examples/cached-backend"):
+    for part in ("api", "stages", "lib/syscall", "examples/cached-backend"):
         shutil.copytree(ROOT / part, package / part)
     output = package / "build"
     output.mkdir()

@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Build once with a configured stage. The caller retains the stage and its inputs.
+extern fn llvm_stage_build(stage: *LlStage, entry: *CrustDecl, options: *BackendOptions) -> i32 = "llvm_stage_build";

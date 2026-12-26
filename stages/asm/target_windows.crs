@@ -13,27 +13,6 @@ const X64_WIN_REGS: [*u8; 4] = {
 };
 const X64_WIN_REG_COUNT: usize = countof(X64_WIN_REGS);
 
-fn x64_local_name(emitter: *CrustX64Emitter, kind: *u8, identity: u64) -> unit {
-    x64_output_text(emitter, &emitter -> program -> label_prefix[0usize]);
-    x64_output_text(emitter, kind);
-    x64_output_number(emitter, identity, 10u64, 0usize);
-}
-fn x64_emit_aliases(emitter: *CrustX64Emitter) -> unit {
-    var alias: *CrustX64Alias = emitter -> program -> aliases;
-    while alias != null(*CrustX64Alias) && !emitter -> failed {
-        var name: *u8 = alias -> declaration -> link_name;
-        if name[0usize] != 0u8 {
-            x64_output_text(emitter, "\t.globl ");
-            x64_symbol_name(emitter, name);
-            x64_output_text(emitter, "\n\t.weakref ");
-            x64_local_name(emitter, "alias_", alias -> identity);
-            x64_output_text(emitter, ", ");
-            x64_symbol_name(emitter, name);
-            x64_output_text(emitter, "\n");
-        }
-        alias = alias -> next;
-    }
-}
 fn x64_symbol_address(emitter: *CrustX64Emitter, declaration: *CrustDecl) -> unit {
     var alias: *CrustX64Alias = crust_map_get(
         &emitter -> program -> alias_map,

@@ -198,3 +198,11 @@ record Rejected!(S) {
     error: usize;
     state: S;
 }
+
+resource TaskBatch {
+    ctx: read Context;
+    head: *TsNode;
+    count: usize;
+    error: usize;
+}
+opaque drop batch_drop;

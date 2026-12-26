@@ -58,19 +58,7 @@ fn try_take!(S)(task: Task!(S)) -> Result!(S, Task!(S)) {
     }
     return ok!(S, Task!(S))(task_take!(S)(mut task));
 }
-fn ts_new_node(
-    ctx: read Context,
-    prerequisites: read Dependencies,
-    bytes: usize,
-    fault: *usize
-) -> *TsNode {
-    var p: *TsPool = ctx.scope.finish.pool;
-    *fault = ts_dep_error(read prerequisites, p);
-    if *fault != TASK_OK {
-        return null(*TsNode);
-    }
-    * fault = TASK_CAPACITY;
-    var w: *TsWorker = ts_participant(&ctx);
+fn ts_alloc_node(ctx: read Context, w: *TsWorker, bytes: usize) -> *TsNode {
     var a: *TsArena = &w -> arena;
     var n: *TsNode = ts_slot(a, sizeof(TsNode)) as *TsNode;
     if n == null(*TsNode) {
@@ -87,9 +75,29 @@ fn ts_new_node(
     } else {
         n -> payload = (n + 1isize) as *u8;
     }
+    return n;
+}
+fn ts_new_node(
+    ctx: read Context,
+    prerequisites: read Dependencies,
+    bytes: usize,
+    fault: *usize
+) -> *TsNode {
+    var p: *TsPool = ctx.scope.finish.pool;
+    *fault = ts_dep_error(read prerequisites, p);
+    if *fault != TASK_OK {
+        return null(*TsNode);
+    }
+    * fault = TASK_CAPACITY;
+    var w: *TsWorker = ts_participant(&ctx);
+    var n: *TsNode = ts_alloc_node(read ctx, w, bytes);
+    if n == null(*TsNode) {
+        return n;
+    }
+    var a: *TsArena = &w -> arena;
     var status: usize = ts_prepare_wait(n, read prerequisites, a);
     if status == TASK_OK {
-        *fault = ts_admit(&ctx);
+        *fault = ts_admit(&ctx, 1usize);
     }
     if *fault != TASK_OK {
         ts_clear_edges(n, w);
@@ -246,4 +254,57 @@ fn ts_dispatch(n: *TsNode, w: *TsWorker, until: *TsEvent) -> unit {
         }
         w -> turns = w -> turns + 1usize;
     }
+}
+
+fn batch_open(ctx: read Context) -> TaskBatch from ctx {
+    return make TaskBatch {
+        ctx: read ctx,
+        head: null(*TsNode),
+        count: 0usize,
+        error: TASK_OK
+    };
+}
+fn batch_add!(S)(
+    pending_batch: mut TaskBatch,
+    state: S,
+    callback: fn(mut S, read Context) -> Step
+) -> usize transfers(state) {
+    if pending_batch.error != TASK_OK {
+        return pending_batch.error;
+    }
+    var n: *TsNode = ts_alloc_node(
+        read pending_batch.ctx,
+        ts_participant(&pending_batch.ctx),
+        sizeof(TsPayload!(S))
+    );
+    if n == null(*TsNode) {
+        pending_batch.error = TASK_CAPACITY;
+        return TASK_CAPACITY;
+    }
+    ts_set_payload!(S)(n, move state, callback);
+    n -> next = pending_batch.head;
+    pending_batch.head = n;
+    pending_batch.count = pending_batch.count + 1usize;
+    return TASK_OK;
+}
+fn batch_drop(pending_batch: mut TaskBatch) -> unit {
+    while pending_batch.head != null(*TsNode) {
+        var n: *TsNode = pending_batch.head;
+        pending_batch.head = n -> next;
+        n -> release(n -> payload);
+        ts_recycle(n as *u8, ts_participant(&pending_batch.ctx), false);
+    }
+}
+fn batch_submit(pending_batch: TaskBatch) -> usize {
+    if pending_batch.count == 0usize || pending_batch.error != TASK_OK {
+        return pending_batch.error;
+    }
+    // Account for every callback before the first one can retire.
+    var status: usize = ts_admit(&pending_batch.ctx, pending_batch.count);
+    if status == TASK_OK {
+        var head: *TsNode = pending_batch.head;
+        pending_batch.head = null(*TsNode);
+        ts_enqueue_batch(ts_participant(&pending_batch.ctx), head);
+    }
+    return status;
 }

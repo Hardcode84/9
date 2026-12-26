@@ -139,18 +139,21 @@ def main():
     variants = ["", ".inline"] if args.inline else [""]
     for trial in range(args.trials):
         for label, name, width, count, units in jobs:
-            choices = [(suffix, False) for suffix in variants]
+            choices = [(suffix, "", 0) for suffix in variants]
             pins = cpus[:width] if args.pin_bursts and name == "worker" else []
+            if name == "worker":
+                choices.extend((suffix, ".batch", 6) for suffix in variants)
             if name == "burst":
                 if label != "burst0":
-                    choices.extend((suffix, True) for suffix in variants)
+                    choices.extend((suffix, ".detached", 32) for suffix in variants)
+                    choices.extend((suffix, ".batch", 64) for suffix in variants)
                     if args.pin_bursts and width > 1:
                         pins = cpus[:width]
                 if args.tbb:
-                    choices.append((".tbb", False))
-            for suffix, detached in choices if trial % 2 == 0 else reversed(choices):
-                key = f"{label}-{width}{suffix}" + (".detached" if detached else "")
-                cmd = [str(output / (name + suffix)), *(["x"] * (count + 32 * detached))]
+                    choices.append((".tbb", "", 0))
+            for suffix, mode, extra in choices if trial % 2 == 0 else reversed(choices):
+                key = f"{label}-{width}{suffix}{mode}"
+                cmd = [str(output / (name + suffix)), *(["x"] * (count + extra))]
                 row = report["cases"].setdefault(key, {"command": cmd, "units": units, "runs": []})
                 row["runs"].append(measure(cmd, pins))
         jobs = jobs[1:] + jobs[:1]

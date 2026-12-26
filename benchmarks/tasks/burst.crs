@@ -26,14 +26,26 @@ fn launch_detached(scope: read Scope, count: usize) -> unit {
         i = i + 1usize;
     }
 }
+fn launch_batch(scope: read Scope, count: usize) -> unit {
+    var ctx: Context = scope_context(read scope);
+    var batch: TaskBatch = batch_open(read ctx);
+    var i: usize = 0usize;
+    while i < count {
+        if batch_add!(usize)(mut batch, i, empty_step) != TASK_OK {
+            trap;
+        }
+        i = i + 1usize;
+    }
+    if batch_submit(move batch) != TASK_OK {
+        trap;
+    }
+}
 fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
-    if argc < 1i32 || argc > 64i32 {
+    if argc < 1i32 || argc > 96i32 {
         return 1i32;
     }
-    var detached: bool = argc > 32i32;
-    if detached {
-        argc = argc - 32i32;
-    }
+    var mode: i32 = (argc - 1i32) / 32i32;
+    argc = argc - mode * 32i32;
     var counts: [usize; _] = {
         0usize,
         1usize,
@@ -53,7 +65,9 @@ fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
         let value(scope) = scope_open(read pool) else error(code) {
             trap;
         }
-        if detached {
+        if mode == 2i32 {
+            launch_batch(read scope, count);
+        } else if mode == 1i32 {
             launch_detached(read scope, count);
         } else {
             launch_burst(read scope, count);

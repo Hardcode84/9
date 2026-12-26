@@ -122,7 +122,46 @@ task. This also applies if cancellation or input failure prevents the
 first callback. Join the finish event to observe the scope outcome.
 Use `spawn` if you need a separate completion event or the final state.
 
-See the [burst client](../../benchmarks/tasks/burst.crs) for both forms.
+### Submit a batch of independent tasks
+
+Use a `TaskBatch` to submit several ready tasks to one scope. The batch
+borrows its `Context`. Keep it on the submitting thread. Each task can
+have a different state type and callback. Use the same callback and
+transfer rules as for `spawn_detached`.
+
+```text
+var batch: TaskBatch = batch_open(read ctx);
+var i: usize = 0usize;
+while i < count {
+    var status: usize = batch_add!(usize)(mut batch, i, run_index);
+    if status != TASK_OK {
+        return status;
+    }
+    i = i + 1usize;
+}
+return batch_submit(move batch);
+```
+
+`batch_add` consumes the state on every call. If allocation fails, the
+call destroys that state and returns `TASK_CAPACITY`. Later additions
+also destroy their inputs and return the same error. Dropping the batch
+destroys all stored states without running a callback.
+
+`batch_submit` consumes the batch. It admits all tasks or rejects the
+whole batch. On rejection it destroys the stored states and returns the
+allocation error, `TASK_CANCELLED` or `TASK_CLOSED`. An empty batch with
+no error returns `TASK_OK`. On success, callbacks can start before
+`batch_submit` returns. Execution order is unspecified. Each task can
+yield, wait and submit children. Join the scope to check their outcome.
+
+The batch uses the task slots for storage. It needs no separate array.
+Tasks stay private until submission. For long compute jobs, compare
+smaller batches with individual submissions so workers can start while
+the caller prepares more tasks. Use `spawn_detached` for initial
+dependencies or to recover the state on rejection.
+
+See the [burst client](../../benchmarks/tasks/burst.crs) for all three
+submission methods.
 
 ### Callback requirements
 

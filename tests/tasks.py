@@ -17,7 +17,23 @@ CASES = [
     ("fn bad()->Event{return make Event{state:null(*TsEvent)};}", "opaque values"),
     ("fn bad(s:read Scope)->Context{return scope_context(read s);}", "from parameter"),
     ("fn bad()->unit{ts_enqueue(null(*TsNode),null(*TsWorker));}", "pointer argument"),
-    ("fn bad(ctx:read Context)->unit{ts_admit(&ctx);}", "pointer argument"),
+    ("fn bad(ctx:read Context)->unit{ts_admit(&ctx,1usize);}", "pointer argument"),
+    ("fn bad(ctx:read Context)->TaskBatch{return batch_open(read ctx);}", "from parameter"),
+    (
+        "fn bad(ctx:read Context)->usize{var b:TaskBatch=batch_open(read ctx);"
+        "batch_submit(move b);return batch_submit(move b);}",
+        "moved",
+    ),
+    (
+        "fn bad(s:read Scope)->usize{var ctx:Context=scope_context(read s);"
+        "var b:TaskBatch=batch_open(read ctx);drop ctx;return batch_submit(move b);}",
+        "active payload loan",
+    ),
+    (
+        "fn bad(b:mut TaskBatch)->usize{"
+        "return batch_add!(usize)(mut b,0usize,null(fn(mut usize,read Context)->Step));}",
+        "pointer argument",
+    ),
     (
         "fn bad(e:mut Event,ctx:read Context)->Step{"
         "var h:TaskHost=uninit;event_join(read h,read e);return done();}",
@@ -65,7 +81,16 @@ for field, message in [
     ("Pool", "transfers contract"),
     ("TaskHost", "transfers contract"),
     ("Context", "transfers contract"),
+    ("TaskBatch", "transfers contract"),
 ]:
+    CASES.append(
+        (
+            "record Bad{p:" + field + ";}"
+            "fn step(state:mut Bad,ctx:read Context)->Step{return done();}"
+            "fn bad(b:mut TaskBatch,v:Bad)->usize{return batch_add!(Bad)(mut b,move v,step);}",
+            message,
+        )
+    )
     for submit in ("spawn", "spawn_detached"):
         CASES.append(
             (
@@ -211,8 +236,8 @@ def main():
             "-Wl,--wrap=calloc,--wrap=pthread_create",
         )
         result = command([faults])
-        # Each pair is rejection followed by completion or cancellation.
-        assert result.stdout == b"ABABAA", result.stdout
+        # A is a drop before execution. B is a drop after execution.
+        assert result.stdout == b"ABABAA" + b"AAAAB", result.stdout
     for index, (source, message) in enumerate(CASES):
         path = work / f"reject-{index}.crs"
         path.write_text(source)

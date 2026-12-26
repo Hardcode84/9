@@ -417,6 +417,125 @@ fn detached(host: read TaskHost, pool: read Pool, code: usize) -> unit {
         trap;
     }
 }
+fn fill_batch(batch: mut TaskBatch, count: usize) -> unit {
+    var i: usize = 0usize;
+    while i < count {
+        if batch_add!(usize)(mut batch, i, increment) != TASK_OK {
+            trap;
+        }
+        i = i + 1usize;
+    }
+}
+fn batch_pumps(host: read TaskHost) -> unit {
+    var pool: Pool = open_pool(read host, 1u32);
+    var scope: Scope = open_scope(read pool);
+    {
+        var ctx: Context = scope_context(read scope);
+        if batch_submit(batch_open(read ctx)) != TASK_OK {
+            trap;
+        }
+        var batch: TaskBatch = batch_open(read ctx);
+        fill_batch(mut batch, 2049usize);
+        if pool_pump(read host, read pool) {
+            trap;
+        }
+        var first: Task!(usize) = wait_for(read scope, deps_new());
+        if batch_submit(move batch) != TASK_OK {
+            trap;
+        }
+        var extra: TaskBatch = batch_open(read ctx);
+        fill_batch(mut extra, 5usize);
+        if batch_submit(move extra) != TASK_OK {
+            trap;
+        }
+    }
+    var finish: Event = scope_finish(mut scope);
+    var count: usize = 0usize;
+    while pool_pump(read host, read pool) {
+        count = count + 1usize;
+    }
+    if count != 2055usize || event_poll(read finish) != TASK_OK {
+        trap;
+    }
+    pool_shutdown(read host, mut pool);
+}
+fn batch_parent(input: mut Event, ctx: read Context) -> Step {
+    var batch: TaskBatch = batch_open(read ctx);
+    fill_batch(mut batch, 7usize);
+    if batch_add!(Event)(mut batch, event_clone(read input), detached_parent) != TASK_OK {
+        trap;
+    }
+    if batch_submit(move batch) != TASK_OK {
+        trap;
+    }
+    return done();
+}
+fn batch_nested(host: read TaskHost) -> unit {
+    var pool: Pool = open_pool(read host, 1u32);
+    var control: Scope = open_scope(read pool);
+    var start: ExternalPair = gate(read control);
+    var scope: Scope = open_scope(read pool);
+    {
+        var ctx: Context = scope_context(read scope);
+        let value(parent) = spawn!(Event)(
+            read ctx,
+            external_event(read start),
+            batch_parent,
+            deps_new()
+        ) else error(e) {
+            trap;
+        }
+    }
+    var finish: Event = scope_finish(mut scope);
+    while pool_pump(read host, read pool) {}
+    if event_poll(read finish) != TASK_PENDING {
+        trap;
+    }
+    complete(external_completion(move start), TASK_OK);
+    if event_join(read host, read finish) != 32usize {
+        trap;
+    }
+    var end: Event = scope_finish(mut control);
+    pool_shutdown(read host, mut pool);
+}
+fn reject_batch(host: read TaskHost, cancel: bool) -> unit {
+    var pool: Pool = open_pool(read host, 1u32);
+    var scope: Scope = open_scope(read pool);
+    {
+        var ctx: Context = scope_context(read scope);
+        var batch: TaskBatch = batch_open(read ctx);
+        fill_batch(mut batch, 3usize);
+        var expected: usize = TASK_CLOSED;
+        if cancel {
+            scope_cancel(read scope);
+            expected = TASK_CANCELLED;
+        } else {
+            pool_shutdown(read host, mut pool);
+        }
+        if batch_submit(move batch) != expected || pool_pump(read host, read pool) {
+            trap;
+        }
+    }
+    if cancel {
+        pool_shutdown(read host, mut pool);
+    }
+}
+fn batch_workers(pool: read Pool) -> unit {
+    var i: usize = 0usize;
+    while i < 32usize {
+        var scope: Scope = open_scope(read pool);
+        {
+            var ctx: Context = scope_context(read scope);
+            var batch: TaskBatch = batch_open(read ctx);
+            fill_batch(mut batch, 1usize + i * 67usize);
+            if batch_submit(move batch) != TASK_OK {
+                trap;
+            }
+        }
+        observe_batch(scope_finish(mut scope));
+        i = i + 1usize;
+    }
+}
 fn exercise(host: read TaskHost, width: u32) -> unit {
     var pool: Pool = open_pool(read host, width);
     nested(read host, read pool);
@@ -457,6 +576,10 @@ fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
     if offsetof(TsDepBlock, next) != TS_DEPS_PER_BLOCK * sizeof(*TsEvent) {
         trap;
     }
+    batch_pumps(read host);
+    batch_nested(read host);
+    reject_batch(read host, false);
+    reject_batch(read host, true);
     pump_steps(read host);
     join_boundary(read host);
     scope_link(read host);
@@ -470,6 +593,7 @@ fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
     pool_shutdown(read host, mut odd);
     var pool: Pool = open_pool(read host, 8u32);
     worker_bursts(read pool);
+    batch_workers(read pool);
     shared_batch(read host, read pool, 2048usize);
     shared_batch(read host, read pool, 2047usize);
     shared_batch(read host, read pool, 17usize);

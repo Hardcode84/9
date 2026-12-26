@@ -332,3 +332,29 @@ fn ts_entry(data: *u8) -> *u8 {
     ts_flush_worker(w);
     return null(*u8);
 }
+
+fn ts_enqueue_batch(w: *TsWorker, n: *TsNode) -> unit {
+    // Only the owner moves bottom. A steal during the fill can only
+    // increase the space available at this snapshot of top.
+    var b: usize = ts_read(&w -> bottom);
+    var t: usize = ts_read(&w -> top);
+    var end: usize = b;
+    while n != null(*TsNode) && end - t < 1024usize {
+        ts_store_relaxed(&w -> slots[end & 1023usize], n as usize);
+        end = end + 1usize;
+        n = n -> next;
+    }
+    if end != b {
+        // A thief can recycle any node in the prefix after this store.
+        ts_store_seq_cst(&w -> bottom, end);
+        if w -> pool -> width > 1usize && ts_load_seq_cst(&w -> top) != end {
+            ts_signal(w -> pool, w, 1usize);
+        }
+    }
+    while n != null(*TsNode) {
+        // Inbox publication can also recycle the node before we return.
+        var next: *TsNode = n -> next;
+        ts_enqueue(n, null(*TsWorker));
+        n = next;
+    }
+}

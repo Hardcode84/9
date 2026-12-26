@@ -75,15 +75,17 @@ at two adjacent pool sizes. Width one gives the host cost without peers.
 
 The [burst client](burst.crs) submits tasks from the host, closes the
 scope and joins its finish event. Each callback returns success
-immediately. The driver tests each nonempty burst twice. The first
+immediately. The driver tests each nonempty burst three ways. The first
 case drops each result handle immediately. The `.detached` case uses
-`spawn_detached` to submit the same work without individual results.
+`spawn_detached` to submit the same work without individual results. The
+`.batch` case adds the tasks to one `TaskBatch` and submits it once.
 
 The number of extra arguments is `4 * (width - 1) + mode`. Modes 0
 through 3 select 0, 1, 8 and 128 tasks. Add 32 extra arguments for
-detached submission. Divide the time for a nonempty scope by its task
-count to include the share of the scope cost for each task. The steal
-case includes the compute loop. Use it to check parallel progress.
+detached submission or 64 for a batch. Divide the time for a nonempty
+scope by its task count to include the share of the scope cost for each
+task. The steal case includes the compute loop. Use it to check parallel
+progress.
 
 The [worker tests](worker.crs) use detached tasks at width eight. In
 the observe cases the host polls the finish event. Only workers can
@@ -91,7 +93,10 @@ run the tasks. In the compute cases each callback updates a word in
 a loop and the host joins the finish event. Use these cases to check
 that a change to worker notification preserves progress and starts
 parallel work promptly. Zero, one and two extra arguments select the
-observe cases. Add three arguments for the compute cases.
+observe cases. Add three arguments for the compute cases. Add six to
+either count for batch submission. Compare the same task counts and
+callbacks. The batch interval includes the time to prepare all tasks
+before the first callback can start.
 
 For a second timing series, add `--pin-bursts`. During startup the
 driver assigns each thread in a nonempty burst, observe or compute
@@ -194,6 +199,12 @@ For a separate submission comparison, keep the same scheduler in
 both builds. In the second build, change `launchLanes` in
 `src/native/jobs.crs` to use `spawn_detached!(Lane)` and remove
 `drop handle`. Keep rejection handling and the scope join in place.
+
+For the batch comparison, use the detached build as the control.
+In `launchLanes`, call `batch_open(read ctx)` before the loop. Replace
+each submission with `batch_add!(Lane)(mut batch, move lane, runLane)`.
+Return the first error. After the loop, return the result of
+`batch_submit(move batch)`. Keep the same scope join and lane callback.
 
 Run the driver from the game directory. Set `DRIVER` to the path of
 `benchmarks/tasks/flight.py` in this repository. Select eight physical

@@ -215,6 +215,67 @@ fn check_detached(host: read TaskHost, pool: read Pool, cancel: bool) -> unit {
         trap;
     }
 }
+fn check_batch_alloc(ctx: read Context) -> unit {
+    var batch: TaskBatch = batch_open(read ctx);
+    if batch_add!(Large)(mut batch, make_large(), large_step) != TASK_OK {
+        trap;
+    }
+    fail_allocation(1usize);
+    if batch_add!(Large)(mut batch, make_large(), large_step) != TASK_CAPACITY {
+        trap;
+    }
+    if batch_add!(Large)(mut batch, make_large(), large_step) != TASK_CAPACITY {
+        trap;
+    }
+    if batch_submit(move batch) != TASK_CAPACITY {
+        trap;
+    }
+    var discarded: TaskBatch = batch_open(read ctx);
+    if batch_add!(Large)(mut discarded, make_large(), large_step) != TASK_OK {
+        trap;
+    }
+    drop discarded;
+    var retry: TaskBatch = batch_open(read ctx);
+    if batch_add!(Large)(mut retry, make_large(), large_step) != TASK_OK {
+        trap;
+    }
+    if batch_submit(move retry) != TASK_OK {
+        trap;
+    }
+}
+fn check_batch_slab(host: read TaskHost, pool: read Pool) -> unit {
+    let value(scope) = scope_open(read pool) else error(code) {
+        trap;
+    }
+    {
+        var ctx: Context = scope_context(read scope);
+        // The scope takes one slot. Fail the next slab and reuse the whole prefix.
+        fail_allocation(1usize);
+        var batch: TaskBatch = batch_open(read ctx);
+        var i: usize = 0usize;
+        while i < 127usize {
+            if batch_add!(usize)(mut batch, i, wait_step) != TASK_OK {
+                trap;
+            }
+            i = i + 1usize;
+        }
+        if batch_add!(usize)(mut batch, i, wait_step) != TASK_CAPACITY {
+            trap;
+        }
+        if batch_submit(move batch) != TASK_CAPACITY {
+            trap;
+        }
+        if pool_pump(read host, read pool) {
+            trap;
+        }
+        check_nodes(read host, read pool, read ctx);
+        check_batch_alloc(read ctx);
+    }
+    var finish: Event = scope_finish(mut scope);
+    if event_join(read host, read finish) != TASK_OK {
+        trap;
+    }
+}
 fn check_reuse(pool: read Pool) -> Event {
     // Keep one finish event live across two full slabs of scope opens.
     fail_allocation(1usize);
@@ -258,6 +319,7 @@ fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
     check_scope(read host, read pool);
     check_detached(read host, read pool, false);
     check_detached(read host, read pool, true);
+    check_batch_slab(read host, read pool);
     var retained: Event = check_reuse(read pool);
     pool_shutdown(read host, mut pool);
     drop pool;

@@ -92,7 +92,7 @@ fn context_drop(ctx: mut Context) -> unit {}
 fn cancelled(ctx: read Context) -> bool {
     return ts_read(&ctx.scope.cancel) != 0usize;
 }
-fn ts_admit(ctx: *Context) -> usize {
+fn ts_admit(ctx: *Context, count: usize) -> usize {
     var s: *TsScope = &ctx -> scope;
     if ts_read(&s -> cancel) != 0usize {
         return TASK_CANCELLED;
@@ -100,6 +100,8 @@ fn ts_admit(ctx: *Context) -> usize {
     if ctx -> worker == null(*TsWorker) && ts_read(&s -> closed) != 0usize {
         return TASK_CLOSED;
     }
-    ts_retain(&s -> outstanding);
+    if ts_add_relaxed(&s -> outstanding, count) > ~0usize - count {
+        trap;
+    }
     return TASK_OK;
 }

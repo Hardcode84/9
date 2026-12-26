@@ -112,7 +112,7 @@ fn external_begin(ctx: read Context) -> Result!(ExternalPair, usize) {
     if n == null(*TsNode) {
         return err!(ExternalPair, usize)(TASK_CAPACITY);
     }
-    var fault: usize = ts_admit(&ctx);
+    var fault: usize = ts_admit(&ctx, 1usize);
     if fault != TASK_OK {
         ts_recycle(n as *u8, w, false);
         return err!(ExternalPair, usize)(fault);

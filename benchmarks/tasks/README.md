@@ -98,6 +98,32 @@ either count for batch submission. Compare the same task counts and
 callbacks. The batch interval includes the time to prepare all tasks
 before the first callback can start.
 
+### Measure contention on a batch
+
+For the control, return `1usize` from
+[`ts_group_size`](../../lib/tasks/queues.crs). Compare this build with
+the default group size. Use the same host poll limit in both builds.
+Repeat with limits of 1,024 and 1,536 to separate host waits from
+the cost of a steal. Alternate the build order. Compare wall time and
+process CPU time for eight and 128 tasks.
+
+For a separate count of failed steals, use eight words per participant
+at the end of `TsWorker`. Pass the searching participant to `ts_steal`.
+Count attempts and failures at the compare-and-exchange on `top`.
+Write only to the searching participant's counters. Count completions
+in `ts_finish` before `ts_retire`. Read all counters after the worker
+joins. Divide each total by the number of tasks. Remove the counters
+for timing. On AMD CPUs that support the event, use
+`perf stat -e ls_dmnd_fills_from_sys.local_ccx:u` on the timing build
+to count demand fills from the local L3 or another local L2.
+
+To check oversubscription, run the worker client with 11 extra
+arguments on two CPUs. Compare pool widths two and eight. Set the
+width in the call to `pool_open` in [worker.crs](worker.crs). Keep
+the task count, compute loop and CPU set fixed.
+
+### Pin the participants
+
 For a second timing series, add `--pin-bursts`. During startup the
 driver assigns each thread in a nonempty burst, observe or compute
 case to a different CPU.
@@ -223,6 +249,13 @@ additional counters and seven additional compute tasks. Check the
 orbit tests and the update times at maximum warp. The CPU times and
 context switches include all cases, startup and shutdown.
 
+For a separate test with large batches, set `driftBlock` to `1usize`
+in `src/native/particles.crs` in both game builds. This gives each
+exhaust particle its own task. Run both `measureWarp` cases. Check
+the block count at tick 120 to verify that the batch uses groups.
+Compare the mean update time and the number of updates that exceed
+the frame budget. Keep these results separate from the standard replay.
+
 Use separate runs for timing and event counts. Performance counters
 can change the wake latency. For counts, run only the eight-script
 counter case. Count worker notifications, returns to idle without a
@@ -235,7 +268,7 @@ Use separate builds for these experiments. Keep the queue scan,
 waiter registration, final status check and final queue check in place.
 
 1. In [ts_host_polls](../../lib/tasks/event.crs), compare native limits
-   of 0, 1,024 and 4,096. Check short cross-pool waits with one and two
+   of 0, 1,024, 1,536 and 4,096. Check short cross-pool waits with one and two
    CPUs. A long poll can delay the producer when both threads share a CPU.
 2. In [ts_worker_polls](../../lib/tasks/queues.crs), compare native limits
    of 12,288, 65,536, 98,304, 131,072 and 163,840. Keep the same host wait

@@ -21,6 +21,8 @@ fn ts_take_front(tail: **TsNode) -> *TsNode {
     } else {
         last -> next = n -> next;
     }
+    // A non-null link at dispatch belongs to a deque group, never a FIFO.
+    n -> next = null(*TsNode);
     return n;
 }
 fn ts_push(w: *TsWorker, n: *TsNode) -> bool {
@@ -345,7 +347,18 @@ fn ts_entry(data: *u8) -> *u8 {
     return null(*u8);
 }
 
-fn ts_enqueue_batch(w: *TsWorker, n: *TsNode) -> unit {
+// Leave at least one group per participant. Cap the work to republish
+// on a claim, even when the batch is much larger than the pool.
+fn ts_group_size(count: usize, width: usize) -> usize {
+    if width == 1usize || count < 4usize * width {
+        return 1usize;
+    }
+    if count >= 16usize * width {
+        return 16usize;
+    }
+    return count / width;
+}
+fn ts_enqueue_batch(w: *TsWorker, n: *TsNode, group: usize) -> unit {
     // Only the owner moves bottom. A steal during the fill can only
     // increase the space available at this snapshot of top.
     var b: usize = ts_read(&w -> bottom);
@@ -354,7 +367,17 @@ fn ts_enqueue_batch(w: *TsWorker, n: *TsNode) -> unit {
     while n != null(*TsNode) && end - t < 1024usize {
         ts_store_relaxed(&w -> slots[end & 1023usize], n as usize);
         end = end + 1usize;
-        n = n -> next;
+        // A winning pop or steal owns this entire chain. Cut it before
+        // making the slot visible so groups can be claimed independently.
+        var left: usize = group;
+        var last: *TsNode = n;
+        n = last -> next;
+        while left > 1usize && n != null(*TsNode) {
+            left = left - 1usize;
+            last = n;
+            n = last -> next;
+        }
+        last -> next = null(*TsNode);
     }
     if end != b {
         // A thief can recycle any node in the prefix after this store.

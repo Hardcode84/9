@@ -86,6 +86,9 @@ functions with the stock C backend, select
 
 1. Call `pool_open(read host, width)` with a positive width. The width
    includes the host. A pool of width four starts three worker threads.
+   For compute tasks, start with one participant per available CPU.
+   If several workers share a CPU, a worker can lose its time slice
+   before it makes the rest of a group available.
    Call `scope_open` for each group. Both operations return a `Result`
    with a `usize` error.
 2. Get a `Context` with `scope_context(read scope)`. End its loan before
@@ -155,6 +158,17 @@ no error returns `TASK_OK`. On success, callbacks can start before
 yield, wait and submit children. Join the scope to check their outcome.
 
 The batch uses the task slots for storage. It needs no separate array.
+In a pool with more than one participant, the scheduler groups tasks
+when the batch contains at least four tasks per participant. Each group
+uses one deque slot. The group size is the batch count divided by the
+pool width, rounded down, with a maximum of 16. The last group can be
+smaller. Tasks that do not fit in the deque go to inboxes individually.
+
+The participant that takes a group puts the remaining tasks in its
+own deque or in shared inboxes before it runs the first callback.
+Other participants can take those tasks. Each task still has its own
+state and contributes to scope completion. A pump runs at most one step.
+
 Tasks stay private until submission. For long compute jobs, compare
 smaller batches with individual submissions so workers can start while
 the caller prepares more tasks. Use `spawn_detached` for initial
@@ -272,7 +286,7 @@ completion. With native atomics, the initial limit is 163,840 loads.
 Each miss divides the limit by six. With `libatomic`, the initial limit
 is 12,288 calls. Each miss divides the limit by four. A task resets the
 limit.
-The host uses at most 1,024 native status checks and skips
+The host uses at most 1,536 native status checks and skips
 the poll with `libatomic`. See [the benchmark procedure](../../benchmarks/tasks/README.md#separate-host-waits-from-worker-polling)
 to test these limits on your system.
 

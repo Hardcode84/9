@@ -198,6 +198,12 @@ fn ts_yield(n: *TsNode, w: *TsWorker) -> unit {
     }
 }
 fn ts_run(n: *TsNode, w: *TsWorker) -> *TsNode {
+    // Make the remaining tasks stealable before this step can wait, yield
+    // or return control to a host that only requested one step.
+    if n -> next != null(*TsNode) {
+        ts_enqueue_batch(w, n -> next, 1usize);
+        n -> next = null(*TsNode);
+    }
     if n -> execute == null(fn(*u8, read Context) -> Step) {
         var s: *TsScope = n -> scope;
         var result: usize = ts_status(&n -> event);
@@ -304,7 +310,8 @@ fn batch_submit(pending_batch: TaskBatch) -> usize {
     if status == TASK_OK {
         var head: *TsNode = pending_batch.head;
         pending_batch.head = null(*TsNode);
-        ts_enqueue_batch(ts_participant(&pending_batch.ctx), head);
+        var w: *TsWorker = ts_participant(&pending_batch.ctx);
+        ts_enqueue_batch(w, head, ts_group_size(pending_batch.count, w -> pool -> width));
     }
     return status;
 }

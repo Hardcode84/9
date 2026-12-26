@@ -39,7 +39,7 @@ fn event_poll(event: read Event) -> usize {
 
 fn ts_host_polls() -> usize {
     if ts_native_atomics() {
-        return 1024usize;
+        return 1536usize;
     }
     return 0usize;
 }

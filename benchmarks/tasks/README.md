@@ -60,6 +60,8 @@ The operating system assigns a CPU to each thread.
 | fanin | One task with eight pending inputs | Five batches of 8,192 tasks |
 | burst0 | One empty scope | 131,072 scopes |
 | burst1, burst8, burst128 | One scope with the specified task count | 131,072 tasks |
+| observe1, observe8, observe128 | One scope with the specified task count | 131,072 tasks, workers only |
+| compute1, compute8, compute128 | One scope with the specified task count | 32,768 tasks, 2,048 iterations each |
 
 The [chain client](chain.crs) holds the first task until all tasks have
 their input events. It completes the first input, joins the scope and
@@ -83,8 +85,17 @@ detached submission. Divide the time for a nonempty scope by its task
 count to include the share of the scope cost for each task. The steal
 case includes the compute loop. Use it to check parallel progress.
 
+The [worker tests](worker.crs) use detached tasks at width eight. In
+the observe cases the host polls the finish event. Only workers can
+run the tasks. In the compute cases each callback updates a word in
+a loop and the host joins the finish event. Use these cases to check
+that a change to worker notification preserves progress and starts
+parallel work promptly. Zero, one and two extra arguments select the
+observe cases. Add three arguments for the compute cases.
+
 For a second timing series, add `--pin-bursts`. During startup the
-driver assigns each thread in a nonempty burst to a different CPU.
+driver assigns each thread in a nonempty burst, observe or compute
+case to a different CPU.
 It uses the first CPUs in the selected set. Compare the same widths
 with and without this option. Check process CPU time as well as elapsed
 time. A short burst can finish on the host while the workers sleep.
@@ -215,9 +226,9 @@ waiter registration, final status check and final queue check in place.
    of 0, 1,024 and 4,096. Check short cross-pool waits with one and two
    CPUs. A long poll can delay the producer when both threads share a CPU.
 2. In [ts_worker_polls](../../lib/tasks/queues.crs), compare native limits
-   of 12,288, 65,536, 98,304 and 131,072. Keep the same host wait policy. Check
-   the compute case after each change. An increase in sleep frequency
-   can delay the next batch.
+   of 12,288, 65,536, 98,304, 131,072 and 163,840. Keep the same host wait
+   policy. Check the compute case after each change. An increase in
+   sleep frequency can delay the next batch.
 
 The [cross-pool client](remote.crs) uses a pool of width one and a
 service pool of width two. It alternates direct event joins and joins
@@ -239,6 +250,12 @@ To measure the cost of the check before the parking lock, compare
 `ts_retry_search` with an immediate return of `false`. Keep the check
 under the lock in both builds. A long poll before registration can
 delay a worker that needs a direct notification for a compute task.
+
+To measure the cost of a late wake, compare a build that calls
+[`ts_wait_after_missed_wake`](../../lib/tasks/queues.crs) with one
+that omits the call. Keep the reservation release and the final steal
+in both builds. Compare burst, observe and compute cases at the same
+task counts. Check the flight replay with both builds.
 
 For a separate CPU profile, run the replay under
 `perf record -e cycles:u -F 399 --call-graph dwarf,256`. For the native build, inspect

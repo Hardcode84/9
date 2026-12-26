@@ -44,6 +44,9 @@ def cases():
     yield "remote", "remote", 2, 0, 4000
     yield "remote-delay", "remote", 2, 1, 4000
     yield "fanin", "fanin", 4, 4, 8192 * 5
+    for mode, count in enumerate([1, 8, 128]):
+        yield f"observe{count}", "worker", 8, mode, 131072 // count
+        yield f"compute{count}", "worker", 8, mode + 3, 32768 // count
     for width in (1, 2, 4, 8):
         yield "join", "join", width, width - 1, 10000
         for mode, count in enumerate([0, 1, 8, 128]):
@@ -137,7 +140,7 @@ def main():
     for trial in range(args.trials):
         for label, name, width, count, units in jobs:
             choices = [(suffix, False) for suffix in variants]
-            pins = []
+            pins = cpus[:width] if args.pin_bursts and name == "worker" else []
             if name == "burst":
                 if label != "burst0":
                     choices.extend((suffix, True) for suffix in variants)

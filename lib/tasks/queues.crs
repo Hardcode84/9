@@ -232,6 +232,32 @@ fn ts_retry_search(pool: *TsPool, epoch: usize, budget: usize) -> bool {
     }
     return true;
 }
+fn ts_wait_after_missed_wake(source: *TsWorker) -> unit {
+    var previous: usize = ts_read(&source -> top);
+    if ts_read(&source -> bottom) != previous {
+        return;
+    }
+    // Keep the reservation across short bursts. Sample the owner's index
+    // between polls so each push and pop need not invalidate our cache line.
+    var pool: *TsPool = source -> pool;
+    var epoch: usize = ts_read(&pool -> epoch);
+    var rounds: usize = 16usize;
+    while rounds != 0usize {
+        var i: usize = 2048usize;
+        while i != 0usize {
+            if ts_read(&pool -> epoch) != epoch {
+                return;
+            }
+            i = i - 1usize;
+        }
+        var bottom: usize = ts_read(&source -> bottom);
+        if bottom == previous {
+            return;
+        }
+        previous = bottom;
+        rounds = rounds - 1usize;
+    }
+}
 fn ts_park(w: *TsWorker, epoch: usize, spins: usize) -> *TsNode {
     var pool: *TsPool = w -> pool;
     if ts_retry_search(pool, epoch, spins) {
@@ -269,13 +295,16 @@ fn ts_park(w: *TsWorker, epoch: usize, spins: usize) -> *TsNode {
     if source == null(*TsWorker) {
         return null(*TsNode);
     }
+    if ts_native_atomics() && spins == 0usize {
+        ts_wait_after_missed_wake(source);
+    }
     ts_sub_seq_cst(&source -> waking, 1usize);
     return ts_claim(source);
 }
 // A native load costs less than a call to libatomic.
 fn ts_worker_polls() -> usize {
     if ts_native_atomics() {
-        return 98304usize;
+        return 163840usize;
     }
     return 12288usize;
 }

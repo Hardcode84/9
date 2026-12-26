@@ -194,6 +194,15 @@ steal, the worker can request another worker before it starts the
 callback. The decision uses the remaining queue depth and the number
 of workers on their way to the deque. A burst can use all workers.
 
+The owner can finish a task before the requested worker arrives. With
+native atomics, a worker that used all its private polls and finds the
+deque empty keeps its reservation for a short time. This lets one
+worker cover repeated requests from the same deque. It checks the
+notification counter up to 2,048 times per round. It stops on a new
+notification, an unchanged owner index at the end of a round, or
+after 16 rounds. The worker releases the reservation and checks the
+deque again. The host can stop helping at any time.
+
 External completions and overflow tasks go to shared inboxes. An empty
 inbox needs only an atomic read. The first entry requests a search.
 Each participant that takes an entry requests another search if more
@@ -210,8 +219,11 @@ under the lock. This last check covers arrivals during registration.
 A producer releases the parking lock before it calls the operating
 system to wake a worker.
 After useful work, a worker polls its own wait word for a short time
-before it sleeps. Each failed search reduces the poll count by a factor
-of four. The initial limit is 98,304 native loads or 12,288 calls to
+before it sleeps. A notification during this poll starts the search
+immediately. A longer poll reduces the risk of a late wake between
+compute batches, but can use more CPU time when the host only observes
+completion. Each failed search reduces the poll count by a factor of
+four. The initial limit is 163,840 native loads or 12,288 calls to
 `libatomic`. The host uses at most 1,024 native status checks and skips
 the poll with `libatomic`. See [the benchmark procedure](../../benchmarks/tasks/README.md#separate-host-waits-from-worker-polling)
 to test these limits on your system.

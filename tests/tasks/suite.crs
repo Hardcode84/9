@@ -270,6 +270,29 @@ fn observe_batch(finish: Event) -> unit {
         trap;
     }
 }
+// After a run of short joins, the host can leave the next task to the only worker.
+fn host_handoff(host: read TaskHost) -> unit {
+    var pool: Pool = open_pool(read host, 2u32);
+    var i: usize = 0usize;
+    while i < 2048usize {
+        var scope: Scope = open_scope(read pool);
+        var task: Task!(usize) = wait_for(read scope, deps_new());
+        var finish: Event = scope_finish(mut scope);
+        if (i & 7usize) == 7usize {
+            observe_batch(move finish);
+        } else {
+            if event_join(read host, read finish) != TASK_OK {
+                trap;
+            }
+            drop finish;
+        }
+        if task_take!(usize)(mut task) != 42usize {
+            trap;
+        }
+        i = i + 1usize;
+    }
+    pool_shutdown(read host, mut pool);
+}
 // Keep the host out of the scheduler. Each burst has only one source
 // of work, either the host deque or an external completion in an inbox.
 fn worker_bursts(pool: read Pool) -> unit {
@@ -438,6 +461,7 @@ fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
     join_boundary(read host);
     scope_link(read host);
     yield_during_chain(read host);
+    host_handoff(read host);
     external_wake(read host);
     exercise(read host, 1u32);
     exercise(read host, 4u32);

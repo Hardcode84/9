@@ -117,10 +117,30 @@ for timing. On AMD CPUs that support the event, use
 `perf stat -e ls_dmnd_fills_from_sys.local_ccx:u` on the timing build
 to count demand fills from the local L3 or another local L2.
 
-To check oversubscription, run the worker client with 11 extra
-arguments on two CPUs. Compare pool widths two and eight. Set the
-width in the call to `pool_open` in [worker.crs](worker.crs). Keep
-the task count, compute loop and CPU set fixed.
+For a third build, remove only the turn count condition that returns
+`1usize` in `ts_group_size`. This keeps the usual group size even when
+the participant that submits the batch did most of the work.
+
+To check oversubscription, run the [worker client](worker.crs) with 11
+extra arguments on two CPUs. Use `taskset` on the process so all eight
+participants can use both CPUs. Compare the three builds in rotation.
+Divide each process time by 256 to get the time per 128-task batch.
+Repeat on four, six and eight CPUs. On eight CPUs, use one CPU per
+participant. Also run the two-CPU test with a pool width of two.
+Set the width in the call to `pool_open`. Keep the task count, compute
+loop and CPU set fixed when you compare builds.
+
+For a separate delay measurement, read the monotonic clock after a
+successful pop or steal, before notification. Read it again after the
+participant publishes the remaining tasks in the group. Count intervals
+over 10 microseconds and worker wakes per batch. These intervals include
+time off the CPU. Intervals on different workers can overlap. Use a
+build without the clock calls for the time comparison.
+
+To check the cost of overflow, change the 128-task count to 8,192
+and the compute loop to 128 iterations in all three builds. Keep the
+total number of tasks a multiple of 8,192. Compare the time per batch
+and the number of tasks that go to inboxes.
 
 ### Pin the participants
 
@@ -252,7 +272,8 @@ context switches include all cases, startup and shutdown.
 For a separate test with large batches, set `driftBlock` to `1usize`
 in `src/native/particles.crs` in both game builds. This gives each
 exhaust particle its own task. Run both `measureWarp` cases. Check
-the block count at tick 120 to verify that the batch uses groups.
+the block count at tick 120 to verify that the batch is large enough
+for grouping.
 Compare the mean update time and the number of updates that exceed
 the frame budget. Keep these results separate from the standard replay.
 

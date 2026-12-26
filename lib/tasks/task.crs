@@ -311,7 +311,7 @@ fn batch_submit(pending_batch: TaskBatch) -> usize {
         var head: *TsNode = pending_batch.head;
         pending_batch.head = null(*TsNode);
         var w: *TsWorker = ts_participant(&pending_batch.ctx);
-        ts_enqueue_batch(w, head, ts_group_size(pending_batch.count, w -> pool -> width));
+        ts_enqueue_batch(w, head, ts_group_size(w, pending_batch.count));
     }
     return status;
 }

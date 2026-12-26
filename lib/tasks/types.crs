@@ -66,7 +66,8 @@ record TsWorker {
     yields: *TsNode;
     top: usize;
     // Keep top and bottom on separate cache lines and the worker stride a multiple of 64 bytes.
-    gap: [usize; 8];
+    gap: [usize; 7];
+    batch_turn: usize;
     bottom: usize;
     slots: [usize; 1024];
 }

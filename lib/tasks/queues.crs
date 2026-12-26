@@ -349,14 +349,25 @@ fn ts_entry(data: *u8) -> *u8 {
 
 // Leave at least one group per participant. Cap the work to republish
 // on a claim, even when the batch is much larger than the pool.
-fn ts_group_size(count: usize, width: usize) -> usize {
+fn ts_group_size(w: *TsWorker, count: usize) -> usize {
+    var width: usize = w -> pool -> width;
+    var steps: usize = w -> turns - w -> batch_turn;
+    w -> batch_turn = w -> turns;
     if width == 1usize || count < 4usize * width {
         return 1usize;
     }
-    if count >= 16usize * width {
+    var share: usize = count / width;
+    // A high turn count suggests that few peers helped between submissions.
+    // Leave tasks individually available only if they fit without inbox spills.
+    if steps > share * 2usize + share / 2usize && count <= 1024usize - (
+        ts_read(&w -> bottom) - ts_read(&w -> top)
+    ) {
+        return 1usize;
+    }
+    if share >= 16usize {
         return 16usize;
     }
-    return count / width;
+    return share;
 }
 fn ts_enqueue_batch(w: *TsWorker, n: *TsNode, group: usize) -> unit {
     // Only the owner moves bottom. A steal during the fill can only

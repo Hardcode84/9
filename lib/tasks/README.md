@@ -158,11 +158,21 @@ no error returns `TASK_OK`. On success, callbacks can start before
 yield, wait and submit children. Join the scope to check their outcome.
 
 The batch uses the task slots for storage. It needs no separate array.
-In a pool with more than one participant, the scheduler groups tasks
-when the batch contains at least four tasks per participant. Each group
-uses one deque slot. The group size is the batch count divided by the
-pool width, rounded down, with a maximum of 16. The last group can be
-smaller. Tasks that do not fit in the deque go to inboxes individually.
+In a pool with more than one participant, the scheduler can group tasks
+when the batch contains at least four tasks per participant. Divide the
+batch count by the pool width and round down to get the share per
+participant. The usual group size is this share, up to 16 tasks. The
+last group can be smaller. Each group uses one deque slot.
+
+To estimate how much help is available, the scheduler counts the turns
+of the participant that submits the batch. Each queue search or direct
+successor counts as one turn. This includes searches that find no task.
+The count starts at pool creation and resets at each successful nonempty
+submission by that participant. If the count exceeds 2.5 times the share
+for the new batch, the scheduler uses one slot per task when all tasks
+fit. This lets a second worker take a task while the first worker waits
+for CPU time. If there are too few slots, the usual group size applies.
+Tasks that do not fit in the deque go to inboxes individually.
 
 The participant that takes a group puts the remaining tasks in its
 own deque or in shared inboxes before it runs the first callback.

@@ -205,6 +205,7 @@ def main():
     command([compile_program("fallback", "tests/tasks/suite.crs", *FALLBACK)])
     contracts = compile_program("contracts", "tests/tasks/contracts.crs")
     command([contracts], expected=-4)
+    command([contracts, "poll-empty"], expected=-4)
     client = work / "client.crs"
     client.write_text("fn observe(e:read Event)->usize{return event_poll(read e);}")
     command([*root, "--library", "--check", client])
@@ -244,7 +245,7 @@ def main():
         result = command([*root, "--library", "--check", path], expected=1)
         assert message in result.stderr.decode(), result.stderr
     print(
-        f"Tasks passed at widths 1, 2, 4, 7 and 8, one contract trap and {len(CASES)+1} rejections"
+        f"Tasks passed at widths 1, 2, 4, 7 and 8, two contract traps and {len(CASES)+1} rejections"
     )
 
 

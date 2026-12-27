@@ -162,13 +162,13 @@ fn fan_in(host: read TaskHost, pool: read Pool, mode: usize) -> unit {
     } else {
         if mode == 1usize {
             complete(external_completion(move a), 17usize);
-            if event_join(read host, read finish) != 17usize {
+            if event_join(read host, read finish) != 17usize || task_poll!(usize)(read t) != 17usize {
                 trap;
             }
         } else {
             complete(external_completion(move a), TASK_OK);
             scope_cancel(read consumers);
-            if event_join(read host, read finish) != TASK_CANCELLED {
+            if event_join(read host, read finish) != TASK_CANCELLED || task_poll!(usize)(read t) != TASK_CANCELLED {
                 trap;
             }
         }
@@ -735,10 +735,16 @@ fn pump_steps(host: read TaskHost) -> unit {
     // Deliver the notification, run the first step, then resume after yield.
     var i: usize = 0usize;
     while i < 3usize {
+        if task_poll!(usize)(read task) != TASK_PENDING {
+            trap;
+        }
         if event_poll(read finish) != TASK_PENDING || !pool_pump(read host, read pool) {
             trap;
         }
         i = i + 1usize;
+    }
+    if task_poll!(usize)(read task) != TASK_OK {
+        trap;
     }
     if event_poll(read finish) != TASK_OK || task_take!(usize)(mut task) != 2usize || pool_pump(
         read host,

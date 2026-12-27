@@ -98,7 +98,8 @@ functions with the stock C backend, select
    contains the original state and an error. Submission consumes the
    dependencies in both cases.
 4. Save the `Task!(S)` for exclusive access to the result. Call
-   `task_event!(S)(read task)` to observe completion. Pass the event to
+   `task_poll!(S)(read task)` to check the status. To get an event for
+   a join or a dependency, call `task_event!(S)(read task)`. Pass the event to
    another task with `deps_add`. Check its return code. The list retains
    an error until submission or drop.
 5. Call `scope_finish` to close root submission. Its event includes
@@ -245,7 +246,8 @@ that these tasks need before you call these functions.
   external notification. It returns true if it ran one. It returns false
   if it finds no work or the pool has stopped. It never waits for work
   to arrive. A callback runs until it returns.
-- `event_poll(read event)` only reads the event status.
+- `task_poll!(S)(read task)` and `event_poll(read event)` only read the
+  status. Neither call waits or runs work.
 
 At width one, the host is the only executor. Use a join or pump to make
 progress before shutdown. If an event loop supplies external completions,
@@ -340,8 +342,14 @@ frees its slabs when the last pool reference expires.
 
 ## Observe results
 
-`event_clone` makes another observer. `event_poll` returns `TASK_PENDING`
-or a terminal code. Use [a host join](#host-participation) to wait for
+Use `task_poll!(S)(read task)` to check a task directly. The handle
+keeps its result claim. An empty handle causes a trap. If you already
+have an event, use `event_poll(read event)`. Use `event_clone` to make
+another observer.
+
+Both polls return `TASK_PENDING` or a terminal code. A terminal code
+makes the task's writes visible to the caller.
+Use [a host join](#host-participation) to wait for
 the terminal code. In a callback, use `await_tasks` to
 release the worker during the wait.
 

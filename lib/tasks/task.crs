@@ -30,6 +30,12 @@ fn task_event!(S)(task: read Task!(S)) -> Event {
     }
     return ts_handle(&task.node -> event);
 }
+fn task_poll!(S)(task: read Task!(S)) -> usize {
+    if task.node == null(*TsNode) {
+        trap;
+    }
+    return ts_status(&task.node -> event);
+}
 fn task_empty!(S)() -> Task!(S) {
     return make Task!(S) {
         node: null(*TsNode)
@@ -41,7 +47,7 @@ fn task_replace!(S)(task: mut Task!(S), value: Task!(S)) -> unit {
     *p = move value;
 }
 fn task_take!(S)(task: mut Task!(S)) -> S {
-    if task.node == null(*TsNode) || ts_status(&task.node -> event) == TASK_PENDING {
+    if task_poll!(S)(read task) == TASK_PENDING {
         trap;
     }
     var n: *TsNode = task.node;

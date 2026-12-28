@@ -21,6 +21,10 @@ On Linux, `make check-tasks` includes ThreadSanitizer. Install `clang-20`
 and `libclang-rt-20-dev` on Ubuntu 24.04. To select a different linker
 for this check, set `TSAN_CC`.
 
+On [Windows](../../docs/windows.md#build-and-check), install
+`mingw-w64-ucrt-x86_64-libatomic` in the MSYS2 UCRT64 shell.
+The task builder passes `-latomic` to the linker for all backends.
+
 The [example](../../examples/tasks/program.crs) runs on the host. The parent
 spawns a child, suspends, and checks the child's result. Exit status zero
 means that the result was 42.

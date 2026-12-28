@@ -22,6 +22,11 @@ The CI job installs these packages: `make`, `mingw-w64-ucrt-x86_64-gcc`,
 Run `make PROFILE=windows_x64 all check check-native check-cache`. Repeat with
 `AMALGAMATION=0` to check the separate-file core.
 
+For [native tasks](../lib/tasks/README.md), also install
+`mingw-w64-ucrt-x86_64-libatomic`. This package supplies the link
+libraries for `-latomic` and the runtime DLL. Run
+`make PROFILE=windows_x64 check-tasks` to test both atomic providers.
+
 The default output is `build/windows/crust.exe`. It runs from PowerShell or
 another Windows process without WSL. The build shell is not a runtime dependency.
 If libffi is linked dynamically, place its matching DLL beside the launcher

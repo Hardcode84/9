@@ -94,6 +94,7 @@ jobs:
           update: true
           install: >-
             make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libffi
+            mingw-w64-ucrt-x86_64-libatomic
             mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-python-pip
             mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-compiler-rt
             mingw-w64-ucrt-x86_64-rust mingw-w64-ucrt-x86_64-sqlite3 curl unzip tar zstd

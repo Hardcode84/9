@@ -149,6 +149,10 @@ fn ts_dispose(a: *TsArena) -> unit {
         page = next;
     }
 }
+fn ts_clear_caches(pool: *TsPool) -> unit {
+    ts_free(pool -> caches as *u8);
+    pool -> caches = null(*u32);
+}
 fn ts_pool_release(pool: *TsPool) -> unit {
     if !ts_last(&pool -> refs) {
         return;
@@ -159,5 +163,6 @@ fn ts_pool_release(pool: *TsPool) -> unit {
         i = i + 1usize;
     }
     ts_free(pool -> workers as *u8);
+    ts_clear_caches(pool);
     ts_free(pool as *u8);
 }

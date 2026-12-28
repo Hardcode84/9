@@ -95,11 +95,47 @@ fn ts_park_spins() -> usize {
     }
     return 16usize;
 }
+fn ts_cache_hint(pool: *TsPool) -> usize {
+    if pool -> caches != null(*u32) {
+        var cpu: usize = ts_current_cpu();
+        if cpu < pool -> cpu_limit {
+            return pool -> caches[cpu] as usize;
+        }
+    }
+    return 0usize;
+}
+// Bound the work under park_lock even when all nearby workers are busy.
+const TS_IDLE_PROBES: usize = 16usize;
+fn ts_take_idle(pool: *TsPool, cache: usize) -> *TsWorker {
+    var head: *TsWorker = ts_read(&pool -> idle) as *TsWorker;
+    if head == null(*TsWorker) {
+        return head;
+    }
+    if cache != 0usize && head -> idle_cache != cache {
+        var prev: *TsWorker = head;
+        var left: usize = TS_IDLE_PROBES - 1usize;
+        while prev -> idle_next != null(*TsWorker) && left != 0usize {
+            var next: *TsWorker = prev -> idle_next;
+            if next -> idle_cache == cache {
+                prev -> idle_next = next -> idle_next;
+                return next;
+            }
+            prev = next;
+            left = left - 1usize;
+        }
+    }
+    ts_store_release(&pool -> idle, head -> idle_next as usize);
+    return head;
+}
 fn ts_wake_idle(pool: *TsPool, source: *TsWorker) -> unit {
+    var cache: usize = 0usize;
+    if source != null(*TsWorker) {
+        // A thief can request help for another worker's deque.
+        cache = ts_cache_hint(pool);
+    }
     ts_lock_with_spins(&pool -> park_lock, ts_park_spins());
-    var w: *TsWorker = ts_read(&pool -> idle) as *TsWorker;
+    var w: *TsWorker = ts_take_idle(pool, cache);
     if w != null(*TsWorker) {
-        ts_store_release(&pool -> idle, w -> idle_next as usize);
         w -> source = source;
         if source != null(*TsWorker) {
             ts_add_seq_cst(&source -> waking, 1usize);
@@ -284,6 +320,7 @@ fn ts_park(w: *TsWorker, epoch: usize, spins: usize) -> *TsNode {
     if ts_retry_search(pool, epoch, spins) {
         return null(*TsNode);
     }
+    w -> idle_cache = ts_cache_hint(pool);
     ts_lock_with_spins(&pool -> park_lock, ts_park_spins());
     if ts_read(&pool -> phase) != TS_RUNNING {
         ts_unlock(&pool -> park_lock);

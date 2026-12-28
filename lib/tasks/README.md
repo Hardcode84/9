@@ -303,6 +303,25 @@ steal, the worker can request another worker before it starts the
 callback. The decision uses the remaining queue depth and the number
 of workers on their way to the deque. A burst can use all workers.
 
+For a deque request, the scheduler prefers an idle worker that shares
+a cache with the thread that requests help. This thread can be the
+deque owner or a worker that took a task. The scheduler checks up to
+16 workers, starting at the head of the idle list. It selects the first
+match. If there is no match, it selects the head. Requests from shared
+inboxes and requests during shutdown always use the head.
+
+Pools with at least three participants check the cache layout at startup.
+Linux uses the L3 cache lists in sysfs for CPUs in the initial affinity
+mask. Windows uses the processor group and last-level cache index from
+the system CPU sets. If the system reports only one cache or the cache
+layout is unavailable, the scheduler uses the head of the idle list.
+
+Each worker samples its CPU before it joins the idle list. A thread that
+requests help samples its CPU before it takes the parking lock. A thread
+can move after either sample. A CPU outside the map has no preference.
+The pool leaves thread placement to the operating system. To refresh
+the cache map after a change to the set of CPUs, open a new pool.
+
 The owner can finish a task before the requested worker arrives. With
 native atomics, a worker that used all its private polls and finds the
 deque empty keeps its reservation for a short time. This lets one

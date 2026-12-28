@@ -143,12 +143,84 @@ def linux_affinity(query):
     assert query() == len(original)
 
 
+def idle_checks(tasks):
+    pool = ctypes.create_string_buffer(tasks.pool_size())
+    caches = [4] + [2] * 13 + [1, 2, 3]
+    workers = [ctypes.create_string_buffer(tasks.worker_size()) for _ in caches]
+    head = ctypes.c_void_p.from_buffer(pool, tasks.idle_offset())
+    for worker, cache in zip(workers, caches, strict=True):
+        ctypes.c_size_t.from_buffer(worker, tasks.cache_offset()).value = cache
+        ctypes.c_void_p.from_buffer(worker, tasks.next_offset()).value = head.value
+        head.value = ctypes.addressof(worker)
+    tasks.ts_take_idle.restype = ctypes.c_void_p
+    tasks.ts_take_idle.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+    # The only worker on cache 4 starts outside the search limit. It then moves to slot 16.
+    for cache, index in ((4, 16), (4, 0), (1, 14), (0, 15), (3, 13)):
+        assert tasks.ts_take_idle(pool, cache) == ctypes.addressof(workers[index])
+    for index in range(12, 0, -1):
+        assert tasks.ts_take_idle(pool, 2) == ctypes.addressof(workers[index])
+    assert tasks.ts_take_idle(pool, 1) is None
+
+
+def linux_cache_checks(tasks):
+    original = os.sched_getaffinity(0)
+    root = Path("/sys/devices/system/cpu")
+    groups = {}
+    for cpu in original:
+        for level in (root / f"cpu{cpu}/cache").glob("index*/level"):
+            if level.read_text().strip() == "3":
+                group = level.with_name("shared_cpu_list").read_text().strip()
+                groups.setdefault(group, []).append(cpu)
+                break
+    pool = ctypes.create_string_buffer(tasks.pool_size())
+    tasks.ts_discover_caches.restype = ctypes.c_size_t
+    tasks.ts_cache_hint.restype = ctypes.c_size_t
+    tasks.ts_clear_caches.restype = None
+    try:
+        os.sched_setaffinity(0, {min(original)})
+        assert tasks.ts_discover_caches(pool) == 1  # TASK_OK
+        assert tasks.ts_cache_hint(pool) == 0
+        tasks.ts_clear_caches(pool)
+        if len(groups) < 2:
+            return
+        os.sched_setaffinity(0, {cpu for cpus in groups.values() for cpu in cpus})
+        assert tasks.ts_discover_caches(pool) == 1
+        seen = set()
+        for cpus in groups.values():
+            os.sched_setaffinity(0, {cpus[0]})
+            key = tasks.ts_cache_hint(pool)
+            assert key and key not in seen
+            seen.add(key)
+            os.sched_setaffinity(0, {cpus[-1]})
+            assert tasks.ts_cache_hint(pool) == key
+    finally:
+        tasks.ts_clear_caches(pool)
+        os.sched_setaffinity(0, original)
+
+
 def affinity_checks(root, work):
     client = work / "affinity.crs"
     client.write_text(
         "fn query_width()->u32{let value(n)=available_parallelism() else error(code){return 0u32;}"
         "return n;}"
+        "fn pool_size()->usize{return sizeof(TsPool);}"
+        "fn worker_size()->usize{return sizeof(TsWorker);}"
+        "fn idle_offset()->usize{return offsetof(TsPool,idle);}"
+        "fn cache_offset()->usize{return offsetof(TsWorker,idle_cache);}"
+        "fn next_offset()->usize{return offsetof(TsWorker,idle_next);}"
     )
+    exports = [
+        "query_width",
+        "pool_size",
+        "worker_size",
+        "idle_offset",
+        "cache_offset",
+        "next_offset",
+        "ts_take_idle",
+        "ts_discover_caches",
+        "ts_cache_hint",
+        "ts_clear_caches",
+    ]
     obj = work / "affinity.o"
     lib = work / ("affinity.dll" if WINDOWS else "affinity.so")
     command(
@@ -156,8 +228,7 @@ def affinity_checks(root, work):
             *root,
             "--library",
             "--object",
-            "--export",
-            "query_width",
+            *[arg for name in exports for arg in ("--export", name)],
             "--cflag=-fPIC",
             "-o",
             obj,
@@ -165,12 +236,15 @@ def affinity_checks(root, work):
         ]
     )
     command(["cc", "-shared", obj, "-lsynchronization" if WINDOWS else "-pthread", "-o", lib])
-    query = ctypes.CDLL(str(lib.resolve())).query_width
+    tasks = ctypes.CDLL(str(lib.resolve()))
+    idle_checks(tasks)
+    query = tasks.query_width
     query.restype = ctypes.c_uint32
     if WINDOWS:
         windows_affinity(query)
     else:
         linux_affinity(query)
+        linux_cache_checks(tasks)
 
 
 def steal_checks(root, work):

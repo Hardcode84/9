@@ -8,40 +8,183 @@ const TS_FUTEX_WAKE_PRIVATE: usize = 129usize;
 const TS_SYS_SCHED_GETAFFINITY: usize = 204usize;
 const TS_EINVAL: isize = 22isize;
 
-fn available_parallelism() -> Result!(u32, usize) {
-    var local: [usize; 16] = uninit;
-    var mask: *usize = &local[0usize];
-    var bytes: usize = countof(local) * sizeof(usize);
+extern fn ts_getcpu() -> i32 = "sched_getcpu";
+extern fn ts_path_copy(dst: *u8, src: *u8) -> *u8 = "stpcpy";
+extern fn ts_file_open(path: *u8, mode: *u8) -> *u8 = "fopen";
+extern fn ts_file_read(file: *u8) -> i32 = "fgetc";
+extern fn ts_file_close(file: *u8) -> i32 = "fclose";
+
+fn ts_current_cpu() -> usize {
+    return ts_getcpu() as usize;
+}
+
+record TsAffinity {
+    words: *usize;
+    count: usize;
+    local: [usize; 16];
+}
+opaque;
+fn ts_affinity(mask: *TsAffinity) -> usize {
+    var bytes: usize = sizeof(TsAffinity) - offsetof(TsAffinity, local);
+    mask -> words = &mask -> local[0usize];
     while true {
         var used: isize = syscall6(
             TS_SYS_SCHED_GETAFFINITY,
             0usize,
             bytes,
-            mask as usize,
+            mask -> words as usize,
             0usize,
             0usize,
             0usize
         );
-        var result: Result!(u32, usize) = err!(u32, usize)(TASK_PLATFORM);
         if used > 0isize {
-            result = ts_cpu_count(mask, used as usize / sizeof(usize));
+            mask -> count = used as usize / sizeof(usize);
+            return TASK_OK;
         }
-        if mask != &local[0usize] {
-            ts_free(mask as *u8);
-        }
+        ts_release_affinity(mask);
         if used != -TS_EINVAL {
-            return result;
+            return TASK_PLATFORM;
         }
         // The kernel needs space for all possible CPU indices, including offline CPUs.
         if bytes * 8usize >= 0x100000000usize {
-            return err!(u32, usize)(TASK_CAPACITY);
+            return TASK_CAPACITY;
         }
         bytes = bytes * 2usize;
-        mask = ts_alloc(1usize, bytes) as *usize;
-        if mask == null(*usize) {
-            return err!(u32, usize)(TASK_CAPACITY);
+        mask -> words = ts_alloc(1usize, bytes) as *usize;
+        if mask -> words == null(*usize) {
+            return TASK_CAPACITY;
         }
     }
+}
+fn ts_release_affinity(mask: *TsAffinity) -> unit {
+    if mask -> words != &mask -> local[0usize] {
+        ts_free(mask -> words as *u8);
+    }
+}
+fn available_parallelism() -> Result!(u32, usize) {
+    var mask: TsAffinity = uninit;
+    var status: usize = ts_affinity(&mask);
+    if status != TASK_OK {
+        return err!(u32, usize)(status);
+    }
+    var result: Result!(u32, usize) = ts_cpu_count(mask.words, mask.count);
+    ts_release_affinity(&mask);
+    return result;
+}
+
+fn ts_path_index(dst: *u8, index: usize) -> *u8 {
+    var scale: usize = 1usize;
+    while index / scale >= 10usize {
+        scale = scale * 10usize;
+    }
+    while scale != 0usize {
+        *dst = 48u8 + (index / scale % 10usize) as u8;
+        dst = dst + 1isize;
+        scale = scale / 10usize;
+    }
+    return dst;
+}
+fn ts_l3_list(cpu: usize) -> *u8 {
+    // The fixed text and two decimal usize indices fit in 96 bytes.
+    var path: [u8; 96] = uninit;
+    var start: *u8 = &path[0usize];
+    var pos: *u8 = ts_path_index(ts_path_copy(start, "/sys/devices/system/cpu/cpu"), cpu);
+    pos = ts_path_copy(pos, "/cache/index");
+    var index: usize = 0usize;
+    while true {
+        var end: *u8 = ts_path_index(pos, index);
+        ts_path_copy(end, "/level");
+        var file: *u8 = ts_file_open(start, "re");
+        if file == null(*u8) {
+            return null(*u8);
+        }
+        var level: i32 = ts_file_read(file);
+        if ts_file_close(file) != 0i32 || level < 0i32 {
+            return null(*u8);
+        }
+        if level == 51i32 {
+            ts_path_copy(end, "/shared_cpu_list");
+            return ts_file_open(start, "re");
+        }
+        index = index + 1usize;
+    }
+}
+fn ts_cpu_index(file: *u8, number: *usize) -> i32 {
+    var ch: i32 = ts_file_read(file);
+    if ch < 48i32 || ch > 57i32 {
+        return -1i32;
+    }
+    * number = 0usize;
+    while ch >= 48i32 && ch <= 57i32 {
+        *number = *number * 10usize + (ch - 48i32) as usize;
+        if *number > 0xffffffffusize {
+            return -1i32;
+        }
+        ch = ts_file_read(file);
+    }
+    return ch;
+}
+fn ts_cache_members(file: *u8, pool: *TsPool, group: u32) -> bool {
+    var sep: i32 = 44i32;
+    while sep == 44i32 {
+        var first: usize = uninit;
+        sep = ts_cpu_index(file, &first);
+        if sep < 0i32 {
+            return false;
+        }
+        var last: usize = first;
+        if sep == 45i32 {
+            sep = ts_cpu_index(file, &last);
+            if sep < 0i32 {
+                return false;
+            }
+        }
+        if last < first || last >= pool -> cpu_limit {
+            return false;
+        }
+        while first <= last {
+            pool -> caches[first] = group;
+            first = first + 1usize;
+        }
+    }
+    return sep == 10i32;
+}
+fn ts_map_l3(pool: *TsPool, mask: *TsAffinity) -> bool {
+    var groups: u32 = 0u32;
+    var cpu: usize = 0usize;
+    while cpu < pool -> cpu_limit {
+        if pool -> caches[cpu] == 0u32 && (
+            mask -> words[cpu / 64usize] & (1usize << (cpu % 64usize))
+        ) != 0usize {
+            var file: *u8 = ts_l3_list(cpu);
+            if file == null(*u8) {
+                return false;
+            }
+            groups = groups + 1u32;
+            var valid: bool = ts_cache_members(file, pool, groups);
+            if ts_file_close(file) != 0i32 || !valid || pool -> caches[cpu] != groups {
+                return false;
+            }
+        }
+        cpu = cpu + 1usize;
+    }
+    return groups > 1u32;
+}
+fn ts_discover_caches(pool: *TsPool) -> usize {
+    var mask: TsAffinity = uninit;
+    var status: usize = ts_affinity(&mask);
+    if status != TASK_OK {
+        return status;
+    }
+    pool -> cpu_limit = mask.count * 64usize;
+    pool -> caches = ts_alloc(pool -> cpu_limit, sizeof(u32)) as *u32;
+    if pool -> caches == null(*u32) {
+        status = TASK_CAPACITY;
+    } else if !ts_map_l3(pool, &mask) {
+        ts_clear_caches(pool);
+    }
+    ts_release_affinity(&mask);
+    return status;
 }
 fn ts_futex(word: *usize, op: usize, value: u32) -> isize {
     return syscall6(TS_SYS_FUTEX, word as usize, op, value as usize, 0usize, 0usize, 0usize);

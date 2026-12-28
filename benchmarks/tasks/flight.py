@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Compare two Apsides scheduling builds on the same eight Linux CPUs."""
+"""Compare two Apsides scheduling builds on the same Linux CPUs."""
 
 import argparse
 import hashlib
@@ -26,10 +26,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline", type=Path)
     parser.add_argument("candidate", type=Path)
+    parser.add_argument(
+        "--interleave", action="store_true", help="alternate the two CPU list halves"
+    )
     args = parser.parse_args()
     cpus = sorted(os.sched_getaffinity(0))
-    if len(cpus) != 8:
-        parser.error("Select eight CPUs with taskset")
+    if len(cpus) not in (8, 16):
+        parser.error("Select eight or sixteen CPUs with taskset")
+    if args.interleave:
+        half = len(cpus) // 2
+        cpus = [cpu for pair in zip(cpus[:half], cpus[half:], strict=True) for cpu in pair]
+    print("Participant CPUs", *cpus, flush=True)
     for binary in (args.baseline, args.candidate, args.candidate, args.baseline):
         measure(binary.resolve(strict=True), cpus)
 

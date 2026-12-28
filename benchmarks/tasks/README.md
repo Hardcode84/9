@@ -318,6 +318,31 @@ counter case. Count worker notifications, returns to idle without a
 task, kernel wake calls for workers and the parking lock, and inbox lock
 acquisitions. Divide totals by six to include the warm-up flight.
 
+### Check cache locality
+
+Use the Apsides ascent benchmark from revision `a35ece2` with the game
+LLVM adapter at `-O3`. Build `build/ascent-bench` with each scheduler.
+Keep both binaries in the game build directory. Use `lscpu -e=CPU,CORE,CACHE`
+to select two groups of eight physical cores. The commands below assume
+that CPUs 64–71 share an L3 cache and CPUs 72–79 share a different one.
+
+```sh
+taskset -c 64-79 python3 "$DRIVER" build/before build/after
+taskset -c 64-79 python3 "$DRIVER" --interleave build/before build/after
+taskset -c 64-71 python3 "$DRIVER" build/before build/after
+```
+
+The second command alternates CPUs from the two caches in worker order.
+The last command checks a single cache. Compare ascent time, CPU time
+and voluntary context switches. Repeat with `build/vehicle-bench` to
+check powered flight, fragmentation and the pad crash.
+
+For sustained compute, use [the worker client](worker.crs). Change the
+pool width to 16, the task count in the compute case to 524,288 and
+the iteration count in `compute_step` to 16,384.
+Use 11 extra arguments for 4,096 batches of 128 tasks. Pin the threads
+with [the same helper](affinity.py) and alternate the two builds.
+
 ### Separate host waits from worker polling
 
 Use separate builds for these experiments. Keep the queue scan,

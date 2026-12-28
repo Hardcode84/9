@@ -15,6 +15,89 @@ extern fn ts_wake_one(word: *usize) -> unit = "WakeByAddressSingle";
 extern fn ts_wake_all(word: *usize) -> unit = "WakeByAddressAll";
 extern fn ts_current_process() -> *u8 = "GetCurrentProcess";
 extern fn ts_process_affinity(process: *u8, mask: *usize, system: *usize) -> i32 = "GetProcessAffinityMask";
+record TsProcessorNumber {
+    group: u16;
+    number: u8;
+    reserved: u8;
+}
+opaque;
+record TsCpuSet {
+    size: u32;
+    kind: u32;
+    id: u32;
+    group: u16;
+    number: u8;
+    core: u8;
+    cache: u8;
+    node: u8;
+    efficiency: u8;
+    flags: u8;
+    reserved: u32;
+    allocation_tag: u64;
+}
+opaque;
+extern fn ts_processor(cpu: *TsProcessorNumber) -> unit = "GetCurrentProcessorNumberEx";
+extern fn ts_group_count() -> u16 = "GetActiveProcessorGroupCount";
+extern fn ts_cpu_sets(data: *u8, bytes: u32, used: *u32, process: *u8, flags: u32) -> i32 = "GetSystemCpuSetInformation";
+
+// CPU and cache indices are group-relative bytes. Keep the full index in each key.
+fn ts_cpu_slot(group: u16, number: u8) -> usize {
+    return (group as usize << 8usize) | number as usize;
+}
+fn ts_current_cpu() -> usize {
+    var cpu: TsProcessorNumber = uninit;
+    ts_processor(&cpu);
+    return ts_cpu_slot(cpu.group, cpu.number);
+}
+fn ts_map_cpu_sets(pool: *TsPool, data: *u8, used: usize) -> bool {
+    var first: u32 = 0u32;
+    var multiple: bool = false;
+    var offset: usize = 0usize;
+    while offset < used {
+        var info: *TsCpuSet = &data[offset] as *TsCpuSet;
+        if info -> kind == 0u32 {
+            var cpu: usize = ts_cpu_slot(info -> group, info -> number);
+            if cpu >= pool -> cpu_limit {
+                return false;
+            }
+            var key: u32 = 1u32 + ts_cpu_slot(info -> group, info -> cache) as u32;
+            pool -> caches[cpu] = key;
+            if first == 0u32 {
+                first = key;
+            }
+            multiple = multiple || first != key;
+        }
+        offset = offset + info -> size as usize;
+    }
+    return multiple;
+}
+fn ts_discover_caches(pool: *TsPool) -> usize {
+    var bytes: u32 = 0u32;
+    ts_cpu_sets(null(*u8), 0u32, &bytes, null(*u8), 0u32);
+    if bytes == 0u32 {
+        return TASK_OK;
+    }
+    var data: *u8 = ts_alloc(1usize, bytes as usize);
+    if data == null(*u8) {
+        return TASK_CAPACITY;
+    }
+    pool -> cpu_limit = ts_cpu_slot(ts_group_count(), 0u8);
+    pool -> caches = ts_alloc(pool -> cpu_limit, sizeof(u32)) as *u32;
+    if pool -> caches == null(*u32) {
+        ts_free(data);
+        return TASK_CAPACITY;
+    }
+    var used: u32 = 0u32;
+    if ts_cpu_sets(data, bytes, &used, null(*u8), 0u32) == 0i32 || !ts_map_cpu_sets(
+        pool,
+        data,
+        used as usize
+    ) {
+        ts_clear_caches(pool);
+    }
+    ts_free(data);
+    return TASK_OK;
+}
 
 fn available_parallelism() -> Result!(u32, usize) {
     var mask: usize = uninit;

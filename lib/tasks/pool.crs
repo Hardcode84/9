@@ -4,6 +4,26 @@ const TS_STARTING: usize = 0usize;
 const TS_RUNNING: usize = 1usize;
 const TS_STOPPED: usize = 2usize;
 
+fn ts_cpu_count(mask: *usize, words: usize) -> Result!(u32, usize) {
+    var count: usize = 0usize;
+    var i: usize = 0usize;
+    while i < words {
+        var bits: usize = mask[i];
+        while bits != 0usize {
+            bits = bits & (bits - 1usize);
+            count = count + 1usize;
+        }
+        i = i + 1usize;
+    }
+    if count == 0usize {
+        return err!(u32, usize)(TASK_PLATFORM);
+    }
+    if count > 0xffffffffusize {
+        return err!(u32, usize)(TASK_CAPACITY);
+    }
+    return ok!(u32, usize)(count as u32);
+}
+
 fn ts_stop_pool(p: *TsPool, limit: usize) -> unit {
     ts_lock(&p -> park_lock);
     var old: usize = ts_change_seq_cst(&p -> phase, TS_STOPPED);

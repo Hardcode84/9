@@ -82,6 +82,34 @@ Without registration, the [task operations](atomic.crs) call
 functions with the stock C backend, select
 `--backend stages/c/package.crs c_backend_build` in the example root.
 
+## Choose a pool width
+
+Call `available_parallelism()` to count the logical CPUs in the current
+affinity mask. The result type is `Result!(u32, usize)`. The count includes
+the host. Pass it directly to `pool_open` or select a smaller width.
+
+```text
+let value(width) = available_parallelism() else error(code) {
+    return code as i32;
+}
+let value(pool) = pool_open(read host, width) else error(code) {
+    return code as i32;
+}
+```
+
+On Linux, the count applies to the calling thread. On Windows, the count
+applies to the process mask in the caller's primary processor group.
+The count measures CPU affinity only. A CPU time quota can reduce the
+available processing time.
+
+Each call reads the current mask. A change to the mask leaves the width
+of an open pool unchanged. You can also select an explicit width without
+calling `available_parallelism`.
+
+The function returns `TASK_PLATFORM` if the system query fails or the
+mask is empty. It returns `TASK_CAPACITY` if the mask needs more storage
+than the function can allocate or the count exceeds the range of `u32`.
+
 ## Submit work
 
 1. Call `pool_open(read host, width)` with a positive width. The width

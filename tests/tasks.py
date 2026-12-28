@@ -3,6 +3,7 @@
 """Exercise the task package through its application root."""
 
 import argparse
+import ctypes
 import os
 from pathlib import Path
 
@@ -104,6 +105,74 @@ for field, message in [
         )
 
 
+def windows_affinity(query):
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    process = ctypes.c_void_p(-1)
+    mask = ctypes.c_size_t()
+    system = ctypes.c_size_t()
+    if not kernel.GetProcessAffinityMask(process, ctypes.byref(mask), ctypes.byref(system)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    original = mask.value
+    assert original
+    low = original & -original
+    high = 1 << (original.bit_length() - 1)
+
+    def select(bits):
+        if not kernel.SetProcessAffinityMask(process, ctypes.c_size_t(bits)):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    assert query() == original.bit_count()
+    try:
+        for bits in (high, low | high):
+            select(bits)
+            assert query() == bits.bit_count()
+    finally:
+        select(original)
+    assert query() == original.bit_count()
+
+
+def linux_affinity(query):
+    original = os.sched_getaffinity(0)
+    assert query() == len(original)
+    try:
+        for cpus in ({max(original)}, {min(original), max(original)}):
+            os.sched_setaffinity(0, cpus)
+            assert query() == len(cpus)
+    finally:
+        os.sched_setaffinity(0, original)
+    assert query() == len(original)
+
+
+def affinity_checks(root, work):
+    client = work / "affinity.crs"
+    client.write_text(
+        "fn query_width()->u32{let value(n)=available_parallelism() else error(code){return 0u32;}"
+        "return n;}"
+    )
+    obj = work / "affinity.o"
+    lib = work / ("affinity.dll" if WINDOWS else "affinity.so")
+    command(
+        [
+            *root,
+            "--library",
+            "--object",
+            "--export",
+            "query_width",
+            "--cflag=-fPIC",
+            "-o",
+            obj,
+            client,
+        ]
+    )
+    command(["cc", "-shared", obj, "-lsynchronization" if WINDOWS else "-pthread", "-o", lib])
+    query = ctypes.CDLL(str(lib.resolve())).query_width
+    query.restype = ctypes.c_uint32
+    if WINDOWS:
+        windows_affinity(query)
+    else:
+        linux_affinity(query)
+
+
 def steal_checks(root, work):
     sizes = work / "sizes.crs"
     sizes.write_text("fn worker_size()->usize{return sizeof(TsWorker);}")
@@ -201,6 +270,7 @@ def main():
         return exe
 
     command([compile_program("example", "examples/tasks/program.crs")])
+    affinity_checks(root, work)
     command([compile_program("suite", "tests/tasks/suite.crs")])
     command([compile_program("fallback", "tests/tasks/suite.crs", *FALLBACK)])
     contracts = compile_program("contracts", "tests/tasks/contracts.crs")

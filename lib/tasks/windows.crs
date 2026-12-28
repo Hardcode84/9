@@ -13,6 +13,18 @@ extern fn ts_close(id: usize) -> i32 = "CloseHandle";
 extern fn ts_wait_address(word: *usize, expected: *usize, size: usize, timeout: u32) -> i32 = "WaitOnAddress";
 extern fn ts_wake_one(word: *usize) -> unit = "WakeByAddressSingle";
 extern fn ts_wake_all(word: *usize) -> unit = "WakeByAddressAll";
+extern fn ts_current_process() -> *u8 = "GetCurrentProcess";
+extern fn ts_process_affinity(process: *u8, mask: *usize, system: *usize) -> i32 = "GetProcessAffinityMask";
+
+fn available_parallelism() -> Result!(u32, usize) {
+    var mask: usize = uninit;
+    var system: usize = uninit;
+    if ts_process_affinity(ts_current_process(), &mask, &system) == 0i32 {
+        return err!(u32, usize)(TASK_PLATFORM);
+    }
+    return ts_cpu_count(&mask, 1usize);
+}
+
 fn ts_entry_win(data: *u8) -> u32 {
     ts_entry(data);
     return 0u32;

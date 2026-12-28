@@ -607,6 +607,12 @@ fn exercise(host: read TaskHost, width: u32) -> unit {
     pool_shutdown(read host, mut pool);
 }
 fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
+    let value(cpus) = available_parallelism() else error(code) {
+        trap;
+    }
+    if cpus == 0u32 {
+        trap;
+    }
     let error(e) = pool_open(read host, 0u32) else value(p) {
         trap;
     }

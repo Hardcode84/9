@@ -5,7 +5,44 @@ extern fn ts_join(id: usize, result: **u8) -> i32 = "pthread_join";
 const TS_SYS_FUTEX: usize = 202usize;
 const TS_FUTEX_WAIT_PRIVATE: usize = 128usize;
 const TS_FUTEX_WAKE_PRIVATE: usize = 129usize;
+const TS_SYS_SCHED_GETAFFINITY: usize = 204usize;
+const TS_EINVAL: isize = 22isize;
 
+fn available_parallelism() -> Result!(u32, usize) {
+    var local: [usize; 16] = uninit;
+    var mask: *usize = &local[0usize];
+    var bytes: usize = countof(local) * sizeof(usize);
+    while true {
+        var used: isize = syscall6(
+            TS_SYS_SCHED_GETAFFINITY,
+            0usize,
+            bytes,
+            mask as usize,
+            0usize,
+            0usize,
+            0usize
+        );
+        var result: Result!(u32, usize) = err!(u32, usize)(TASK_PLATFORM);
+        if used > 0isize {
+            result = ts_cpu_count(mask, used as usize / sizeof(usize));
+        }
+        if mask != &local[0usize] {
+            ts_free(mask as *u8);
+        }
+        if used != -TS_EINVAL {
+            return result;
+        }
+        // The kernel needs space for all possible CPU indices, including offline CPUs.
+        if bytes * 8usize >= 0x100000000usize {
+            return err!(u32, usize)(TASK_CAPACITY);
+        }
+        bytes = bytes * 2usize;
+        mask = ts_alloc(1usize, bytes) as *usize;
+        if mask == null(*usize) {
+            return err!(u32, usize)(TASK_CAPACITY);
+        }
+    }
+}
 fn ts_futex(word: *usize, op: usize, value: u32) -> isize {
     return syscall6(TS_SYS_FUTEX, word as usize, op, value as usize, 0usize, 0usize, 0usize);
 }

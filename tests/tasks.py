@@ -232,6 +232,7 @@ def affinity_checks(root, work):
         "idle_offset",
         "cache_offset",
         "next_offset",
+        "ts_alloc_array",
         "ts_take_idle",
         "ts_discover_cpus",
         "ts_cache_hint",
@@ -253,6 +254,10 @@ def affinity_checks(root, work):
     )
     command(["cc", "-shared", obj, "-lsynchronization" if WINDOWS else "-pthread", "-o", lib])
     tasks = ctypes.CDLL(str(lib.resolve()))
+    tasks.ts_alloc_array.argtypes = [ctypes.c_size_t, ctypes.c_size_t]
+    tasks.ts_alloc_array.restype = ctypes.c_void_p
+    # Unchecked multiplication would wrap to four bytes.
+    assert tasks.ts_alloc_array((1 << 62) + 1, 4) is None
     idle_checks(tasks)
     tasks.ts_discover_cpus.restype = ctypes.c_size_t
     tasks.ts_clear_caches.restype = None
@@ -282,11 +287,11 @@ def allocator_checks(root, work, compile_program):
     assert command([compile_program("isolated", client, option, trace)]).stdout == b"AAFF"
     limited = work / "limited.crs"
     limited.write_text(
-        'extern fn heap(n:usize,size:usize)->*u8="calloc";'
+        'extern fn heap(size:usize)->*u8="malloc";'
         'extern fn limited_free(data:*u8)->unit="free";'
         'extern fn mark(code:i32)->i32="putchar";'
-        "fn ts_alloc(n:usize,size:usize)->*u8 {"
-        "if size>4096usize {return null(*u8);}return heap(n,size);}"
+        "fn ts_alloc(size:usize)->*u8 {"
+        "if size>4096usize {return null(*u8);}return heap(size);}"
         "fn ts_free(p:*u8)->unit {if p!=null(*u8) && mark(70i32)<0i32 {trap;}limited_free(p);}"
     )
     exe = compile_program("limited", client, option, limited)
@@ -300,15 +305,17 @@ def allocator_checks(root, work, compile_program):
     override = work / "override.crs"
     override.write_text("fn ts_free(data:*u8)->unit {}")
     invalid = work / "invalid-allocator.crs"
-    invalid.write_text('extern fn ts_alloc(n:usize,size:usize)->*u8="calloc";')
+    invalid.write_text('extern fn ts_alloc(size:usize)->*u8="malloc";')
     result = command([*root, option, invalid, "--check", client, override], expected=1)
     assert b"task allocator requires ts_free" in result.stderr, result.stderr
-    invalid.write_text('extern fn ts_alloc(size:usize)->*u8="malloc";')
+    invalid.write_text(
+        'extern fn ts_alloc(n:usize,size:usize)->*u8="calloc";'
+        'extern fn ts_free(p:*u8)->unit="free";'
+    )
     result = command([*root, option, invalid, "--check", client], expected=1)
     assert b"task allocator requires ts_alloc" in result.stderr, result.stderr
     invalid.write_text(
-        'extern fn ts_alloc(n:usize,size:usize)->*u8="calloc";'
-        "fn ts_free(p:*u8)->usize{return 0usize;}"
+        'extern fn ts_alloc(size:usize)->*u8="malloc";' "fn ts_free(p:*u8)->usize{return 0usize;}"
     )
     result = command([*root, option, invalid, "--check", client], expected=1)
     assert b"task allocator requires ts_free" in result.stderr, result.stderr
@@ -442,11 +449,13 @@ def main():
         faults = compile_program(
             "faults",
             "tests/tasks/faults.crs",
+            "--task-allocator",
+            "tests/tasks/fault_allocator.crs",
             *flags,
             "--ldflag",
             "tests/tasks/faults.s",
             "--ldflag",
-            "-Wl,--wrap=calloc,--wrap=pthread_create",
+            "-Wl,--wrap=pthread_create",
         )
         result = command([faults])
         # A is a drop before execution. B is a drop after execution.

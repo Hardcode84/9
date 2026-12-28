@@ -4,6 +4,14 @@ extern fn ts_clear(data: *u8, value: i32, len: usize) -> *u8 = "memset";
 const TS_LOCKED: usize = 1usize;
 const TS_CONTENDED: usize = 2usize;
 
+// Require a nonzero stride. Return null on overflow or allocation failure.
+fn ts_alloc_array(count: usize, stride: usize) -> *u8 {
+    if count > ~0usize / stride {
+        return null(*u8);
+    }
+    return ts_alloc(count * stride);
+}
+
 fn ts_lock(addr: *usize) -> unit {
     ts_lock_with_spins(addr, 16usize);
 }
@@ -49,7 +57,7 @@ fn ts_refill(a: *TsArena, bin: *TsBin, stride: usize) -> unit {
     if bin -> local != null(*TsBlock) {
         return;
     }
-    var page: *TsPage = ts_alloc(1usize, sizeof(TsPage) + 128usize * stride) as *TsPage;
+    var page: *TsPage = ts_alloc(sizeof(TsPage) + 128usize * stride) as *TsPage;
     if page == null(*TsPage) {
         return;
     }
@@ -146,6 +154,16 @@ fn ts_dispose(a: *TsArena) -> unit {
         ts_free(page as *u8);
         page = next;
     }
+}
+fn ts_init_caches(pool: *TsPool, slots: usize) -> bool {
+    pool -> caches = ts_alloc_array(slots, sizeof(u32)) as *u32;
+    if pool -> caches == null(*u32) {
+        return false;
+    }
+    // Zero denotes a CPU without a cache group.
+    ts_clear(pool -> caches as *u8, 0i32, slots * sizeof(u32));
+    pool -> last_cpu = (slots - 1usize) as u32;
+    return true;
 }
 fn ts_clear_caches(pool: *TsPool) -> unit {
     ts_free(pool -> caches as *u8);

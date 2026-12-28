@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn ts_alloc(bytes: usize) -> *u8 = "fault_malloc";
+extern fn ts_free(data: *u8) -> unit = "free";

@@ -9,12 +9,12 @@ thread_count: .quad 0
 fail_allocation:
     movq %rdi, remaining(%rip)
     ret
-.globl __wrap_calloc
-__wrap_calloc:
+.globl fault_malloc
+fault_malloc:
     cmpq $0, remaining(%rip)
-    je __real_calloc
+    je malloc
     subq $1, remaining(%rip)
-    jne __real_calloc
+    jne malloc
     xorl %eax, %eax
     ret
 .globl __wrap_pthread_create

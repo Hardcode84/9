@@ -178,7 +178,7 @@ fn deps_add(d: mut Dependencies, event: Event) -> usize {
     } else {
         var index: usize = d.count % TS_DEPS_PER_BLOCK;
         if index == 0usize {
-            var block: *TsDepBlock = ts_alloc(1usize, sizeof(TsDepBlock)) as *TsDepBlock;
+            var block: *TsDepBlock = ts_alloc(sizeof(TsDepBlock)) as *TsDepBlock;
             if block == null(*TsDepBlock) {
                 d.fault = TASK_CAPACITY;
                 return d.fault;

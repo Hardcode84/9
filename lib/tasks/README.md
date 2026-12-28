@@ -60,12 +60,13 @@ for futex waits and wakes. Windows uses the UCRT and address waits.
 
 ### Select a scheduler allocator
 
-The [default provider](allocator.crs) calls `calloc` and `free`. To select
+The [default provider](allocator.crs) calls `malloc` and `free`. To select
 another trusted source, put `--task-allocator PATH` after the backend
 selection and before the target options. The example root resolves this
 path from the working directory. For example, use the
-[trace provider](../../tests/tasks/allocator.crs) to print `A` for each
-successful allocation and `F` for each release of a non-null pointer.
+[trace provider](../../tests/tasks/allocator.crs) to fill new storage
+with `0xA5`. It prints `A` for each successful allocation and `F` for each
+release of a non-null pointer.
 
 ```sh
 build/crust examples/tasks/main.crs --task-allocator tests/tasks/allocator.crs \
@@ -85,9 +86,9 @@ Give helper functions a distinct prefix because the provider and client
 share a namespace. The builder checks both signatures in the selected
 file. The root must trust the provider to meet the following requirements.
 
-- `ts_alloc(count: usize, bytes: usize) -> *u8` must return zeroed storage
-  for `count` elements of `bytes` bytes each. Use the alignment of
-  `calloc`. Return null on multiplication overflow or allocation failure.
+- `ts_alloc(bytes: usize) -> *u8` must return at least `bytes` bytes of
+  storage with the alignment of `malloc`. The storage can contain any
+  byte values. Return null if allocation fails.
 - `ts_free(data: *u8) -> unit` must release storage from the same
   provider. Accept a null pointer without effect.
 - Support concurrent calls and release on a different thread. Keep the
@@ -435,8 +436,14 @@ to test these limits on your system.
 
 ## Task storage
 
+The scheduler checks array sizes for overflow before allocation. At
+startup it clears the pool header, worker metadata and CPU cache map.
+It writes each deque entry before it makes the entry available to other
+threads.
+
 The host and each worker have separate [arenas](storage.crs). Each arena
-allocates slabs of 128 slots on demand. On x64, each task uses one 256-byte
+allocates slabs of 128 slots on demand. The arena clears the requested
+object in each slot when it issues the slot. On x64, each task uses one 256-byte
 slot. This includes 104 bytes for the callback, the result flag, padding,
 and state. If the payload exceeds 104 bytes, the scheduler allocates it
 separately.

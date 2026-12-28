@@ -4,13 +4,6 @@ fn tasks_byte_pointer(t: *CrustTypeSyntax) -> bool {
     return t -> kind == CRUST_T_POINTER && t -> base -> kind == CRUST_T_U8;
 }
 
-fn tasks_alloc_signature(d: *CrustDecl) -> bool {
-    if d -> param_count != 2usize || !tasks_byte_pointer(d -> syntax_type) {
-        return false;
-    }
-    return d -> params -> syntax_type -> kind == CRUST_T_USIZE && d -> params -> next -> syntax_type -> kind == CRUST_T_USIZE;
-}
-
 // Both bindings must come from this source, even if a client defines the same names.
 fn tasks_allocator_interface(context: *CrustContext, source: *CrustSource) -> bool {
     var unit_value: *CrustUnit = null(*CrustUnit);
@@ -21,13 +14,14 @@ fn tasks_allocator_interface(context: *CrustContext, source: *CrustSource) -> bo
     var free: bool = false;
     var d: *CrustDecl = unit_value -> declarations;
     while d != null(*CrustDecl) {
-        if d -> kind == CRUST_D_FUNCTION || d -> kind == CRUST_D_EXTERN {
+        if d -> param_count == 1usize && (
+            d -> kind == CRUST_D_FUNCTION || d -> kind == CRUST_D_EXTERN
+        ) {
+            var input: *CrustTypeSyntax = d -> params -> syntax_type;
             if cache_strcmp(d -> name -> text, "ts_alloc") == 0i32 {
-                alloc = tasks_alloc_signature(d);
+                alloc = input -> kind == CRUST_T_USIZE && tasks_byte_pointer(d -> syntax_type);
             } else if cache_strcmp(d -> name -> text, "ts_free") == 0i32 {
-                free = d -> param_count == 1usize && tasks_byte_pointer(
-                    d -> params -> syntax_type
-                ) && d -> syntax_type -> kind == CRUST_T_UNIT;
+                free = tasks_byte_pointer(input) && d -> syntax_type -> kind == CRUST_T_UNIT;
             }
         }
         d = d -> next;
@@ -37,7 +31,7 @@ fn tasks_allocator_interface(context: *CrustContext, source: *CrustSource) -> bo
             context,
             source,
             0usize,
-            "task allocator requires ts_alloc(usize, usize) -> *u8"
+            "task allocator requires ts_alloc(usize) -> *u8"
         );
     } else if !free {
         crust_set_error(

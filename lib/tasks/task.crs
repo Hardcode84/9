@@ -73,7 +73,7 @@ fn ts_alloc_node(ctx: read Context, w: *TsWorker, bytes: usize) -> *TsNode {
     n -> scope = &ctx.scope;
     n -> shard = &ctx.scope.shards[((n as usize) >> 8usize) & 7usize];
     if bytes > sizeof(TsSlot) - sizeof(TsBlock) - sizeof(TsNode) {
-        n -> payload = ts_alloc(1usize, bytes);
+        n -> payload = ts_alloc(bytes);
         if n -> payload == null(*u8) {
             ts_recycle(n as *u8, w, false);
             return null(*TsNode);

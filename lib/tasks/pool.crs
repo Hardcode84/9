@@ -44,11 +44,12 @@ fn pool_open(host: read TaskHost, width: u32) -> Result!(Pool, usize) {
     if width == 0u32 {
         return err!(Pool, usize)(TASK_CAPACITY);
     }
-    var p: *TsPool = ts_alloc(1usize, sizeof(TsPool)) as *TsPool;
+    var p: *TsPool = ts_alloc(sizeof(TsPool)) as *TsPool;
     if p == null(*TsPool) {
         return err!(Pool, usize)(TASK_CAPACITY);
     }
-    p -> workers = ts_alloc(width as usize, sizeof(TsWorker)) as *TsWorker;
+    ts_clear(p as *u8, 0i32, sizeof(TsPool));
+    p -> workers = ts_alloc_array(width as usize, sizeof(TsWorker)) as *TsWorker;
     if p -> workers == null(*TsWorker) {
         ts_free(p as *u8);
         return err!(Pool, usize)(TASK_CAPACITY);
@@ -66,6 +67,8 @@ fn pool_open(host: read TaskHost, width: u32) -> Result!(Pool, usize) {
     var i: usize = 0usize;
     while i < p -> width {
         var w: *TsWorker = &p -> workers[i];
+        // The deque publishes each slot only after writing it.
+        ts_clear(w as *u8, 0i32, offsetof(TsWorker, slots));
         w -> pool = p;
         w -> random = i + 1usize;
         if i != 0usize && !ts_start(w) {

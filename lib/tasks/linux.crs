@@ -50,7 +50,7 @@ fn ts_affinity(mask: *TsAffinity) -> usize {
             return TASK_CAPACITY;
         }
         bytes = bytes * 2usize;
-        mask -> words = ts_alloc(1usize, bytes) as *usize;
+        mask -> words = ts_alloc(bytes) as *usize;
         if mask -> words == null(*usize) {
             return TASK_CAPACITY;
         }
@@ -180,10 +180,7 @@ fn ts_discover_cpus(pool: *TsPool) -> usize {
         var cpus: Result!(u32, usize) = ts_cpu_count(mask.words, mask.count);
         pool -> probe_batches = cpus.ok && cpus.data.value as usize >= pool -> width;
     }
-    var slots: usize = mask.count * 64usize;
-    pool -> last_cpu = (slots - 1usize) as u32;
-    pool -> caches = ts_alloc(slots, sizeof(u32)) as *u32;
-    if pool -> caches == null(*u32) {
+    if !ts_init_caches(pool, mask.count * 64usize) {
         status = TASK_CAPACITY;
     } else if !ts_map_l3(pool, &mask) {
         ts_clear_caches(pool);

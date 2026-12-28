@@ -232,6 +232,10 @@ fn rs_leave_scope(function: *RsFunction) -> unit {
 }
 
 fn rs_place_local(function: *RsFunction, local: *RsLocal, location: *CrustLoc) -> *CrustExpr {
+    // Even a nested argument can expose the new local to callee cleanup.
+    if (*function).initializer == (*local).storage {
+        (*function).initializer = null(*CrustName);
+    }
     var expression: *CrustExpr = rs_named(
         (*function).stage,
         (*local).storage,

@@ -182,14 +182,16 @@ fn rs_initialize(
         (*local).parent_loan = parent;
         rs_live(function, (*value).local, false);
     }
-    rs_assign(
-        function,
-        output,
-        rs_named(stage, (*local).storage, location),
-        (*value).expression,
-        location
-    );
-    rs_transfer(function, value);
+    if (*value).expression != null(*CrustExpr) {
+        rs_assign(
+            function,
+            output,
+            rs_named(stage, (*local).storage, location),
+            (*value).expression,
+            location
+        );
+        rs_transfer(function, value);
+    }
     rs_live(function, local, true);
 }
 
@@ -540,7 +542,16 @@ fn rs_lower_variable(function: *RsFunction, source: *CrustStmt, output: *RsState
         first: null(*CrustStmt),
         last: null(*CrustStmt)
     };
-    var value: *RsValue = rs_immediate(function, (*source).value, &effects);
+    if rs_indirect((*source).syntax_type) {
+        (*function).initializer = (*local).storage;
+    }
+    var value: *RsValue = rs_immediate_into(
+        function,
+        (*source).value,
+        &effects,
+        (*function).initializer
+    );
+    (*function).initializer = null(*CrustName);
     if (*stage).failed {
         return;
     }

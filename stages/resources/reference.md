@@ -276,9 +276,15 @@ Native foreign signatures must use explicit scalar ABI types.
 
 If a call supplies the complete return value, the wrapper can pass its
 result pointer to that call. This applies to named functions and function
-values. Each call still runs its own cleanup. In an assignment such as
-`cell = snapshot(&cell)`, the call gets separate storage. Its cleanup
-can still access `cell` before the assignment replaces it.
+values. Each call still runs its own cleanup.
+
+If a call supplies the complete initial value of a new record or array,
+the stage can pass the address of the new local as the result pointer.
+The initializer must leave the local private. If the callee expression or
+an argument refers to the local, the call gets separate storage. For example,
+in `var cell:Cell = snapshot(&cell);`, cleanup in `snapshot` can write to
+`cell` before the result replaces it. An assignment to an existing local
+also uses separate storage.
 
 The stage evaluates operands from left to right. It can use a value directly
 if the next operation consumes it once. It saves the value if a later operation

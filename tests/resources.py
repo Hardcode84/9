@@ -64,6 +64,31 @@ def cleanup_tree_source(depth):
 def runtime_cases():
     return [
         (
+            "local-initializer-alias",
+            program(
+                "unsafe {var first:Cell=snapshot(&first);"
+                "var second:Cell=(snapshot(identity(&second)));"
+                "var slot:*Cell=null(*Cell);var third:Cell=pick(&slot,&third)(slot);"
+                "if first.n!=7i32 || second.n!=7i32 || third.n!=7i32 {trap;}}",
+                "record Cell {n:i32;}"
+                "fn identity(p:*Cell)->*Cell {return p;}"
+                "fn pick(slot:**Cell,p:*Cell)->fn(*Cell)->Cell {unsafe {*slot=p;}return snapshot;}"
+                "unsafe fn change(p:*Cell)->unit {p->n=9i32;}"
+                "fn snapshot(p:*Cell)->Cell {unsafe {defer change(p);return make Cell{n:7i32};}}",
+                common=False,
+            ),
+            b"",
+        ),
+        (
+            "local-initializer-owner",
+            program(
+                "var i:i32=0i32;while i<2i32 {"
+                "var item:Token=(choose(token(65i32),token(66i32)));emit(88i32);i=i+1i32;}",
+                "fn choose(first:Token,second:Token)->Token {return move first;}",
+            ),
+            b"BXABXA",
+        ),
+        (
             "return-callback-owner",
             program(
                 "var result:Token=outer(pass);emit(88i32);",
@@ -748,6 +773,12 @@ def reject_cases():
     observe = "fn observe(value:read Token)->unit {}"
     condition = "fn condition(value:Token)->bool { return true; }"
     return [
+        (
+            "local-initializer-wrong-array",
+            "fn pair()->[i32;2] {return make [i32;2]{1i32,2i32};}"
+            "fn wrong()->unit {var result:[i32;3]=pair();}",
+            "source value has an incompatible type or borrow mode",
+        ),
         (
             "return-call-wrong-array",
             "fn pair()->[i32;2] {return make [i32;2]{1i32,2i32};}"
@@ -1517,11 +1548,16 @@ class Suite:
             # Allow the parameter, the source local and the return slot.
             if len(set(re.findall(rb"\br_l\d+\b", code))) > 3 or b"goto " in code:
                 raise Failure("straight-line scalar code acquired extra locals or cleanup jumps")
-        elif name == "cli-aggregate-return":
+        elif name in ("cli-aggregate-return", "cli-local-aggregate"):
+            body = (
+                "fn bridge(f:fn(i32)->Wide,n:i32)->Wide {return (f(n));}"
+                if name == "cli-aggregate-return"
+                else "fn first(f:fn(i32)->Wide,n:i32)->usize {"
+                "var item:Wide=(f(n));return item.data[0usize];}"
+            )
             source = self.source(
                 name,
-                "record Wide {data:[usize;12];}"
-                "fn bridge(f:fn(i32)->Wide,n:i32)->Wide {return (f(n));}",
+                "record Wide {data:[usize;12];}" + body,
             )
             code = self.command([self.compiler, "--library", "--emit", source]).stdout
             if re.search(rb"__builtin_memcpy\([^;]*,96u\);", code):
@@ -1702,6 +1738,7 @@ def main():
             "cli-entry-source-signature",
             "cli-scalar-lowering",
             "cli-aggregate-return",
+            "cli-local-aggregate",
             "cli-shared-record-cleanup-growth",
             "cli-private-cleanup-separate-objects",
             "cli-private-cleanup-native-alias",

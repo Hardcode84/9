@@ -177,6 +177,22 @@ at eight. Compare the range of median times. Use a separate run with
 loop. Check whether the loop crosses a 64-byte boundary. Moving all
 code can also change the alignment of the callback.
 
+### Check the task callback result on Linux x64
+
+Build [burst.crs](burst.crs) with each compiler revision. Use the LLVM
+task adapter at `-O3` and the four code addresses from the alignment
+test. In the LLVM IR for [`ts_run`](../../lib/tasks/task.crs), find the
+indirect call that initializes `next_step`. Check that its last argument
+points to the local that supplies the next field load. Check the machine
+code for a copy of the complete `Step` after the call.
+
+Use 66 and 67 extra arguments for batches of 8 and 128 tasks at width
+one. Use 94 and 95 at width eight. Each process runs 131,072 tasks.
+Alternate the two builds for 20 trials at each address. Divide each
+process time by the number of batches. Compare the medians at each
+address. Use [the compute comparison](#measure-the-effect-of-worker-backoff)
+to check the effect of longer callbacks.
+
 ### Pin the participants
 
 For a second timing series, add `--pin-bursts`. During startup the

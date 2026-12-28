@@ -32,6 +32,11 @@ def reject_cases():
             READING + main_body(local + "x=2i64;var later:i64=view.value;"),
             "active payload loan",
         ),
+        "write-under-returned-view": (
+            VIEW_CALL
+            + main_body("var x:i64=1i64;var v:View=get(read x);x=2i64;var later:i64=v.value;"),
+            "active payload loan",
+        ),
         "escape-block": (
             READING
             + main_body("var view:View=uninit;{var x:i64=1i64;view=make View{value:read x};}"),

@@ -102,6 +102,44 @@ fn rs_call_guard(function: *RsFunction, callee: *RsValue, location: *CrustLoc) -
     return guard;
 }
 
+// Bind the last argument after evaluation of the callee and all inputs.
+// Return the temporary if the call needs separate result storage.
+fn rs_call_storage(
+    function: *RsFunction,
+    call: *CrustExpr,
+    result_type: *CrustTypeSyntax,
+    destination: *CrustName
+) -> *RsLocal {
+    var stage: *RsStage = (*function).stage;
+    var location: *CrustLoc = &(*call).loc;
+    var index: usize = (*call).arg_count - 1usize;
+    if destination != null(*CrustName) && destination == (*function).output {
+        (*call).args[index] = rs_named(stage, destination, location);
+        return null(*RsLocal);
+    }
+    var temporary: *RsLocal = null(*RsLocal);
+    if destination == null(*CrustName) || destination != (*function).initializer {
+        temporary = rs_local(
+            function,
+            null(*CrustName),
+            result_type,
+            null(*CrustParam),
+            location
+        );
+        if temporary == null(*RsLocal) {
+            return temporary;
+        }
+        destination = (*temporary).storage;
+    }
+    (*call).args[index] = rs_unary(
+        stage,
+        CRUST_OP_ADDRESS,
+        rs_named(stage, destination, location),
+        location
+    );
+    return temporary;
+}
+
 fn rs_call(
     function: *RsFunction,
     source: *CrustExpr,
@@ -142,25 +180,8 @@ fn rs_call(
         return null(*RsValue);
     }
     var result_local: *RsLocal = null(*RsLocal);
-    if rs_indirect(result_type) && destination != null(*CrustName) {
-        (*call).args[count] = rs_named(stage, destination, &(*source).loc);
-    } else if rs_indirect(result_type) {
-        result_local = rs_local(
-            function,
-            null(*CrustName),
-            result_type,
-            null(*CrustParam),
-            &(*source).loc
-        );
-        if result_local == null(*RsLocal) {
-            return null(*RsValue);
-        }
-        (*call).args[count] = rs_unary(
-            stage,
-            CRUST_OP_ADDRESS,
-            rs_named(stage, (*result_local).storage, &(*source).loc),
-            &(*source).loc
-        );
+    if rs_indirect(result_type) {
+        result_local = rs_call_storage(function, call, result_type, destination);
     }
     rs_call_transfer(function, values, count, deferred, &(*source).loc);
     if (*stage).failed {
@@ -451,7 +472,6 @@ fn rs_immediate(function: *RsFunction, source: *CrustExpr, output: *RsStatements
     return rs_immediate_into(function, source, output, null(*CrustName));
 }
 
-// Only the hidden result slot is private for the entire call, including cleanup.
 // Parentheses preserve the destination. Operands need their own storage.
 fn rs_immediate_into(
     function: *RsFunction,
@@ -1110,7 +1130,7 @@ fn rs_call_result(
             (*result).local = result_local;
             (*result).owned = (*result_local).owning;
         } else if rs_indirect(result_type) {
-            // The caller already owns the result. No local owes a drop.
+            // Only the destination can owe a drop for a forwarded result.
             (*result).owned = rs_owns(stage, result_type);
         }
     } else {

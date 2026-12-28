@@ -176,6 +176,7 @@ record RsFunction {
     chains: *RsChain;
     result: *RsLocal;
     output: *CrustName;
+    initializer: *CrustName;
     returned: *RsChain;
     body: *CrustStmt;
     epilogue: *CrustStmt;

@@ -212,12 +212,16 @@ If the new batch has fewer tasks than participants, it cannot show how
 many participants can help. The scheduler sets the next target to the
 current counter plus the pool width. It discards the previous adjustment.
 
-For other batches, the next target is the current counter plus three
-times the share for the new batch, with an adjustment for recent work.
-Subtract the old target from the current counter. Divide this signed
-difference by four, round toward zero and multiply by three. Subtract
-the result from the next target. This reduces changes between individual
-tasks and groups when successive batches have different sizes.
+For other batches, start with three times the share for the new batch.
+If the pool can check the owner's progress, limit this value to half
+the batch count, rounded down. In a small pool, three shares can cover
+the full batch. Add the value to the current counter.
+
+Adjust this target for recent work. Subtract the old target from the
+current counter. Divide this signed difference by four, round toward
+zero and multiply by three. Subtract the result from the new target.
+This reduces changes between individual tasks and groups when
+successive batches have different sizes.
 
 The participant that takes a group puts the remaining tasks in its
 own deque or in shared inboxes before it runs the first callback.
@@ -329,14 +333,20 @@ must report at least one available logical CPU per participant. If
 the pool has more participants than available CPUs, a waiting worker
 could use the CPU that the owner needs.
 
-The batch must have at least one task per participant and use one
-deque slot per task. The scheduler records the position of the first
-slot that a worker can steal. A worker that finds this position
-unchanged and at least two slots available checks the owner's progress.
-It keeps its reservation for up to 16 rounds of 2,048 checks of the
-notification counter. It stops on a new notification. It also stops
-if the owner takes fewer than four slots in a round, adds work or
-drains the deque. The worker then releases the reservation and tries
+The batch must have at least one task per participant. All tasks must
+fit in separate deque slots. If the owner's turn count exceeds the
+previous target, the scheduler records the first position for a steal.
+Separate slots alone give no information about callback time. Batches
+with fewer than four tasks per participant always use separate slots.
+
+A worker that finds this position unchanged and at least two slots
+available checks the owner's progress. It keeps its reservation for
+up to 16 rounds of 2,048 checks of the
+notification counter. It stops on a new notification. If the initial
+slot count was at most the pool width and the deque becomes empty,
+the worker uses the remaining rounds for the empty deque check below.
+Otherwise, it stops if the owner takes fewer than four slots in a
+round or adds work. The worker then releases the reservation and tries
 to steal. A successful steal advances the position. Other workers can
 take work throughout this interval.
 

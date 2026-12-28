@@ -7,12 +7,13 @@
 
 int main(int argc, char **)
 {
-    if (argc < 1 || argc > 32) {
+    constexpr std::size_t counts[] = {0, 1, 8, 128};
+    constexpr int sizes = sizeof(counts) / sizeof(counts[0]);
+    if (argc < 1 || argc > 8 * sizes) {
         return 1;
     }
-    constexpr std::size_t counts[] = {0, 1, 8, 128};
-    const std::size_t count = counts[(argc - 1) % 4];
-    const int width = 1 + (argc - 1) / 4;
+    const std::size_t count = counts[(argc - 1) % sizes];
+    const int width = 1 + (argc - 1) / sizes;
     const std::size_t rounds = 131072 / (count ? count : 1);
     using namespace oneapi::tbb;
     global_control limit(global_control::max_allowed_parallelism, width);

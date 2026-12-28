@@ -278,23 +278,25 @@ fn ts_retry_search(pool: *TsPool, epoch: usize, budget: usize) -> bool {
     }
     return true;
 }
+fn ts_probe_owner(source: *TsWorker, top: usize, depth: usize, exhausted: bool) -> bool {
+    if depth == 0usize {
+        // Keep a late wake reserved across short bursts.
+        return exhausted;
+    }
+    return depth > 1usize && depth <= 1024usize && ts_load_relaxed(&source -> batch_probe) == top + 1usize;
+}
 fn ts_wait_for_owner(source: *TsWorker, exhausted: bool) -> unit {
     var top: usize = ts_read(&source -> top);
     var previous: usize = ts_read(&source -> bottom);
     var depth: usize = previous - top;
-    if depth == 0usize {
-        // Keep a late wake reserved across short bursts.
-        if !exhausted {
-            return;
-        }
-    } else if depth == 1usize || depth > 1024usize || ts_load_relaxed(&source -> batch_probe) != top + 1usize {
+    if !ts_probe_owner(source, top, depth, exhausted) {
         return;
     }
-    // Sample between polls so each owner pop need not invalidate our cache line.
     var pool: *TsPool = source -> pool;
     var epoch: usize = ts_read(&pool -> epoch);
     var rounds: usize = 16usize;
     while rounds != 0usize {
+        // Sample between polls so each owner pop need not invalidate our cache line.
         var i: usize = 2048usize;
         while i != 0usize {
             if ts_read(&pool -> epoch) != epoch {
@@ -309,7 +311,11 @@ fn ts_wait_for_owner(source: *TsWorker, exhausted: bool) -> unit {
         if depth != 0usize {
             // A growing deque also needs help. Subtraction spans index wrap.
             var consumed: usize = previous - bottom;
-            if bottom == top || consumed < 4usize || consumed > 1024usize {
+            if depth <= pool -> width && bottom == ts_read(&source -> top) {
+                // A short burst ended during the sample. Keep the remaining
+                // late-wake budget for the next burst from this owner.
+                depth = 0usize;
+            } else if bottom == top || consumed < 4usize || consumed > 1024usize {
                 return;
             }
         }
@@ -419,14 +425,28 @@ fn ts_group_size(w: *TsWorker, count: usize) -> usize {
         return 1usize;
     }
     var carry: isize = excess / 4isize * 3isize;
-    w -> batch_target = w -> turns + share * 3usize - carry as usize;
-    if width == 1usize || share < 4usize {
+    var target: usize = share * 3usize;
+    // Three shares can cover the entire batch in a small pool.
+    if w -> pool -> probe_batches && target > count / 2usize {
+        target = count / 2usize;
+    }
+    w -> batch_target = w -> turns + target - carry as usize;
+    if width == 1usize {
         return 1usize;
     }
-    // Leave tasks individually available only if they fit without inbox spills.
-    if excess > 0isize && count <= 1024usize - (
-        ts_read(&w -> bottom) - ts_read(&w -> top)
-    ) {
+    // Only excess owner turns justify delaying a steal. Small batches
+    // also use individual slots, even when every callback is expensive.
+    if excess > 0isize {
+        var top: usize = ts_read(&w -> top);
+        if count <= 1024usize - (ts_read(&w -> bottom) - top) {
+            if w -> pool -> probe_batches {
+                // A steal or the last owner pop advances top past the hint.
+                ts_store_relaxed(&w -> batch_probe, top + 1usize);
+            }
+            return 1usize;
+        }
+    }
+    if share < 4usize {
         return 1usize;
     }
     if share >= 16usize {

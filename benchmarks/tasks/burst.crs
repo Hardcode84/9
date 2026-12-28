@@ -41,17 +41,18 @@ fn launch_batch(scope: read Scope, count: usize) -> unit {
     }
 }
 fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
-    if argc < 1i32 || argc > 96i32 {
-        return 1i32;
-    }
-    var mode: i32 = (argc - 1i32) / 32i32;
-    argc = argc - mode * 32i32;
     var counts: [usize; _] = {
         0usize,
         1usize,
         8usize,
         128usize
     };
+    var modes: i32 = 8i32 * countof(counts) as i32;
+    if argc < 1i32 || argc > 3i32 * modes {
+        return 1i32;
+    }
+    var mode: i32 = (argc - 1i32) / modes;
+    argc = argc - mode * modes;
     var count: usize = counts[(argc - 1i32) as usize % countof(counts)];
     var width: u32 = 1u32 + (argc - 1i32) as u32 / countof(counts) as u32;
     let value(pool) = pool_open(read host, width) else error(code) {

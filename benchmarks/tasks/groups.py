@@ -14,6 +14,8 @@ from pathlib import Path
 
 CLIENTS = Path(__file__).parent
 ITEMS = 524288
+SIZES = (8, 16, 32, 64, 128)
+MAX_WIDTH = 8
 COMPILER = Path("build/crust")
 
 
@@ -28,6 +30,12 @@ def clients(output, iterations):
     # empty callbacks intact so they have no counter or work-selection branch.
     burst = (CLIENTS / "burst.crs").read_text()
     group = (CLIENTS / "group.cpp").read_text()
+    burst = edit(
+        burst,
+        "0usize,\n        1usize,\n        8usize,\n        128usize",
+        ",\n        ".join(f"{size}usize" for size in SIZES),
+    )
+    group = edit(group, "{0, 1, 8, 128}", "{" + ", ".join(map(str, SIZES)) + "}")
     burst = edit(burst, "131072usize", f"{ITEMS}usize")
     group = edit(group, "131072 /", f"{ITEMS} /")
     if iterations:
@@ -101,7 +109,9 @@ def measure(binary, library, width, count):
     env = os.environ.copy()
     if library:
         env["LD_LIBRARY_PATH"] = str(library)
-    extra = 4 * (width - 1) + (2 if count == 8 else 3) + (0 if library else 64)
+    extra = len(SIZES) * (width - 1) + SIZES.index(count)
+    if library is None:
+        extra += 2 * MAX_WIDTH * len(SIZES)
     command = [binary] + ["x"] * extra
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
     start = time.perf_counter_ns()
@@ -124,7 +134,7 @@ def main():
     parser.add_argument("--trials", type=int, default=8)
     args = parser.parse_args()
     cpus = sorted(os.sched_getaffinity(0))
-    if not 1 <= len(cpus) <= 8 or args.trials < 1:
+    if not 1 <= len(cpus) <= MAX_WIDTH or args.trials < 1:
         parser.error("Select one to eight CPUs with taskset and at least one trial")
     libraries = {"tbb": args.library.resolve(strict=True)}
     if args.alternate:
@@ -150,7 +160,7 @@ def main():
             if f"libtbb.so.12 => {library}/libtbb.so.12 " not in linked:
                 raise RuntimeError(f"Unexpected {label} library\n{linked}")
         modes = [("crust", crust, None), *((k, tbb, v) for k, v in libraries.items())]
-        for count in (8, 128) if iterations == 0 else (128,):
+        for count in SIZES:
             runs = {label: [] for label, _, _ in modes}
             for trial in range(args.trials):
                 for label, binary, library in modes[:: 1 if trial % 2 == 0 else -1]:

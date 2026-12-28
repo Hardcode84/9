@@ -139,7 +139,7 @@ fn ts_cache_members(file: *u8, pool: *TsPool, group: u32) -> bool {
                 return false;
             }
         }
-        if last < first || last >= pool -> cpu_limit {
+        if last < first || last > pool -> last_cpu as usize {
             return false;
         }
         while first <= last {
@@ -152,7 +152,7 @@ fn ts_cache_members(file: *u8, pool: *TsPool, group: u32) -> bool {
 fn ts_map_l3(pool: *TsPool, mask: *TsAffinity) -> bool {
     var groups: u32 = 0u32;
     var cpu: usize = 0usize;
-    while cpu < pool -> cpu_limit {
+    while cpu <= pool -> last_cpu as usize {
         if pool -> caches[cpu] == 0u32 && (
             mask -> words[cpu / 64usize] & (1usize << (cpu % 64usize))
         ) != 0usize {
@@ -170,14 +170,19 @@ fn ts_map_l3(pool: *TsPool, mask: *TsAffinity) -> bool {
     }
     return groups > 1u32;
 }
-fn ts_discover_caches(pool: *TsPool) -> usize {
+fn ts_discover_cpus(pool: *TsPool) -> usize {
     var mask: TsAffinity = uninit;
     var status: usize = ts_affinity(&mask);
     if status != TASK_OK {
         return status;
     }
-    pool -> cpu_limit = mask.count * 64usize;
-    pool -> caches = ts_alloc(pool -> cpu_limit, sizeof(u32)) as *u32;
+    if ts_native_atomics() {
+        var cpus: Result!(u32, usize) = ts_cpu_count(mask.words, mask.count);
+        pool -> probe_batches = cpus.ok && cpus.data.value as usize >= pool -> width;
+    }
+    var slots: usize = mask.count * 64usize;
+    pool -> last_cpu = (slots - 1usize) as u32;
+    pool -> caches = ts_alloc(slots, sizeof(u32)) as *u32;
     if pool -> caches == null(*u32) {
         status = TASK_CAPACITY;
     } else if !ts_map_l3(pool, &mask) {

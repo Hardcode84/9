@@ -162,6 +162,19 @@ def idle_checks(tasks):
     assert tasks.ts_take_idle(pool, 1) is None
 
 
+def check_batch_policy(tasks, cpus):
+    pool = ctypes.create_string_buffer(tasks.pool_size())
+    width = ctypes.c_size_t.from_buffer(pool, tasks.width_offset())
+    enabled = ctypes.c_bool.from_buffer(pool, tasks.probe_offset())
+    for participants in (max(3, cpus), max(3, cpus) + 1):
+        width.value = participants
+        assert tasks.ts_discover_cpus(pool) == 1  # TASK_OK
+        try:
+            assert enabled.value == (participants <= cpus)
+        finally:
+            tasks.ts_clear_caches(pool)
+
+
 def linux_cache_checks(tasks):
     original = os.sched_getaffinity(0)
     root = Path("/sys/devices/system/cpu")
@@ -173,18 +186,17 @@ def linux_cache_checks(tasks):
                 groups.setdefault(group, []).append(cpu)
                 break
     pool = ctypes.create_string_buffer(tasks.pool_size())
-    tasks.ts_discover_caches.restype = ctypes.c_size_t
+    ctypes.c_size_t.from_buffer(pool, tasks.width_offset()).value = 3
     tasks.ts_cache_hint.restype = ctypes.c_size_t
-    tasks.ts_clear_caches.restype = None
     try:
         os.sched_setaffinity(0, {min(original)})
-        assert tasks.ts_discover_caches(pool) == 1  # TASK_OK
+        assert tasks.ts_discover_cpus(pool) == 1  # TASK_OK
         assert tasks.ts_cache_hint(pool) == 0
         tasks.ts_clear_caches(pool)
         if len(groups) < 2:
             return
         os.sched_setaffinity(0, {cpu for cpus in groups.values() for cpu in cpus})
-        assert tasks.ts_discover_caches(pool) == 1
+        assert tasks.ts_discover_cpus(pool) == 1
         seen = set()
         for cpus in groups.values():
             os.sched_setaffinity(0, {cpus[0]})
@@ -204,6 +216,8 @@ def affinity_checks(root, work):
         "fn query_width()->u32{let value(n)=available_parallelism() else error(code){return 0u32;}"
         "return n;}"
         "fn pool_size()->usize{return sizeof(TsPool);}"
+        "fn width_offset()->usize{return offsetof(TsPool,width);}"
+        "fn probe_offset()->usize{return offsetof(TsPool,probe_batches);}"
         "fn worker_size()->usize{return sizeof(TsWorker);}"
         "fn idle_offset()->usize{return offsetof(TsPool,idle);}"
         "fn cache_offset()->usize{return offsetof(TsWorker,idle_cache);}"
@@ -212,12 +226,14 @@ def affinity_checks(root, work):
     exports = [
         "query_width",
         "pool_size",
+        "width_offset",
+        "probe_offset",
         "worker_size",
         "idle_offset",
         "cache_offset",
         "next_offset",
         "ts_take_idle",
-        "ts_discover_caches",
+        "ts_discover_cpus",
         "ts_cache_hint",
         "ts_clear_caches",
     ]
@@ -238,8 +254,15 @@ def affinity_checks(root, work):
     command(["cc", "-shared", obj, "-lsynchronization" if WINDOWS else "-pthread", "-o", lib])
     tasks = ctypes.CDLL(str(lib.resolve()))
     idle_checks(tasks)
-    query = tasks.query_width
-    query.restype = ctypes.c_uint32
+    tasks.ts_discover_cpus.restype = ctypes.c_size_t
+    tasks.ts_clear_caches.restype = None
+    tasks.query_width.restype = ctypes.c_uint32
+
+    def query():
+        cpus = tasks.query_width()
+        check_batch_policy(tasks, cpus)
+        return cpus
+
     if WINDOWS:
         windows_affinity(query)
     else:

@@ -317,7 +317,13 @@ fn batch_submit(pending_batch: TaskBatch) -> usize {
         var head: *TsNode = pending_batch.head;
         pending_batch.head = null(*TsNode);
         var w: *TsWorker = ts_participant(&pending_batch.ctx);
-        ts_enqueue_batch(w, head, ts_group_size(w, pending_batch.count));
+        var group: usize = ts_group_size(w, pending_batch.count);
+        // Only a batch of individual slots exposes the owner's rate of progress.
+        // The first successful steal or last owner pop advances top past the hint.
+        if group == 1usize && pending_batch.count >= w -> pool -> width && w -> pool -> probe_batches {
+            ts_store_relaxed(&w -> batch_probe, ts_read(&w -> top) + 1usize);
+        }
+        ts_enqueue_batch(w, head, group);
     }
     return status;
 }

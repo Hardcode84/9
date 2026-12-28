@@ -322,6 +322,24 @@ can move after either sample. A CPU outside the map has no preference.
 The pool leaves thread placement to the operating system. To refresh
 the cache map after a change to the set of CPUs, open a new pool.
 
+With native atomics, the first worker that receives a batch request
+can give the owner time to finish short tasks. This applies to pools
+with at least three participants. At startup, the operating system
+must report at least one available logical CPU per participant. If
+the pool has more participants than available CPUs, a waiting worker
+could use the CPU that the owner needs.
+
+The batch must have at least one task per participant and use one
+deque slot per task. The scheduler records the position of the first
+slot that a worker can steal. A worker that finds this position
+unchanged and at least two slots available checks the owner's progress.
+It keeps its reservation for up to 16 rounds of 2,048 checks of the
+notification counter. It stops on a new notification. It also stops
+if the owner takes fewer than four slots in a round, adds work or
+drains the deque. The worker then releases the reservation and tries
+to steal. A successful steal advances the position. Other workers can
+take work throughout this interval.
+
 The owner can finish a task before the requested worker arrives. With
 native atomics, a worker that used all its private polls and finds the
 deque empty keeps its reservation for a short time. This lets one
@@ -354,7 +372,7 @@ A producer releases the parking lock before it calls the operating
 system to wake a worker.
 
 After useful work, a worker polls its own wait word for a short time
-before it sleeps. A notification during this poll starts the search
+before it sleeps. A notification during this poll ends the poll
 immediately. A longer poll reduces the risk of a late wake between
 compute batches, but can use more CPU time when the host only observes
 completion. With native atomics, the initial limit is 81,920 loads.

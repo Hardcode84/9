@@ -57,7 +57,7 @@ fn ts_map_cpu_sets(pool: *TsPool, data: *u8, used: usize) -> bool {
         var info: *TsCpuSet = &data[offset] as *TsCpuSet;
         if info -> kind == 0u32 {
             var cpu: usize = ts_cpu_slot(info -> group, info -> number);
-            if cpu >= pool -> cpu_limit {
+            if cpu > pool -> last_cpu as usize {
                 return false;
             }
             var key: u32 = 1u32 + ts_cpu_slot(info -> group, info -> cache) as u32;
@@ -71,7 +71,11 @@ fn ts_map_cpu_sets(pool: *TsPool, data: *u8, used: usize) -> bool {
     }
     return multiple;
 }
-fn ts_discover_caches(pool: *TsPool) -> usize {
+fn ts_discover_cpus(pool: *TsPool) -> usize {
+    if ts_native_atomics() {
+        var cpus: Result!(u32, usize) = available_parallelism();
+        pool -> probe_batches = cpus.ok && cpus.data.value as usize >= pool -> width;
+    }
     var bytes: u32 = 0u32;
     ts_cpu_sets(null(*u8), 0u32, &bytes, null(*u8), 0u32);
     if bytes == 0u32 {
@@ -81,8 +85,9 @@ fn ts_discover_caches(pool: *TsPool) -> usize {
     if data == null(*u8) {
         return TASK_CAPACITY;
     }
-    pool -> cpu_limit = ts_cpu_slot(ts_group_count(), 0u8);
-    pool -> caches = ts_alloc(pool -> cpu_limit, sizeof(u32)) as *u32;
+    var slots: usize = ts_cpu_slot(ts_group_count(), 0u8);
+    pool -> last_cpu = (slots - 1usize) as u32;
+    pool -> caches = ts_alloc(slots, sizeof(u32)) as *u32;
     if pool -> caches == null(*u32) {
         ts_free(data);
         return TASK_CAPACITY;

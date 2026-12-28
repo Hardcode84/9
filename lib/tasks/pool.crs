@@ -56,7 +56,7 @@ fn pool_open(host: read TaskHost, width: u32) -> Result!(Pool, usize) {
     p -> refs = 1usize;
     p -> width = width as usize;
     if width > 2u32 {
-        var status: usize = ts_discover_caches(p);
+        var status: usize = ts_discover_cpus(p);
         if status != TASK_OK {
             ts_free(p -> workers as *u8);
             ts_free(p as *u8);

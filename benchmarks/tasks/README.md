@@ -440,11 +440,22 @@ To measure the cost of the check before the parking lock, compare
 under the lock in both builds. A long poll before registration can
 delay a worker that needs a direct notification for a compute task.
 
-To measure the cost of a late wake, compare a build that calls
-[`ts_wait_after_missed_wake`](../../lib/tasks/queues.crs) with one
-that omits the call. Keep the reservation release and the final steal
-in both builds. Compare burst, observe and compute cases at the same
-task counts. Check the flight replay with both builds.
+To measure the cost of a late wake, pass `false` for `exhausted` in
+[`ts_wait_for_owner`](../../lib/tasks/queues.crs) in the control build.
+This skips the wait for an empty deque. To isolate the check for owner
+progress instead, keep the original call and omit the `batch_probe`
+store in [`batch_submit`](../../lib/tasks/task.crs). Keep the reservation
+release and the final steal in all builds.
+
+Use [the group comparison](#measure-the-effect-of-worker-backoff)
+for the empty and compute cases. Compare host share, elapsed time,
+process CPU time and voluntary switches. To check a pool with eight
+participants on fewer CPUs, run the generated `crust-0` executable
+with 94 extra arguments for eight tasks or 95 for 128 tasks. Keep
+the argument count fixed. Restrict the CPU mask to two, four and six
+cores in turn. Use the worker client to check progress with an idle
+host and alternating batch sizes. Check the flight replay with both
+builds.
 
 For a separate CPU profile, run the replay under
 `perf record -e cycles:u -F 399 --call-graph dwarf,256`. For the native build, inspect

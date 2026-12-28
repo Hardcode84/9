@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn trace_calloc(count: usize, bytes: usize) -> *u8 = "calloc";
+extern fn trace_free(data: *u8) -> unit = "free";
+extern fn trace_char(code: i32) -> i32 = "putchar";
+
+fn ts_alloc(count: usize, bytes: usize) -> *u8 {
+    var data: *u8 = trace_calloc(count, bytes);
+    if data != null(*u8) && trace_char(65i32) < 0i32 {
+        trap;
+    }
+    return data;
+}
+
+fn ts_free(data: *u8) -> unit {
+    if data != null(*u8) && trace_char(70i32) < 0i32 {
+        trap;
+    }
+    trace_free(data);
+}

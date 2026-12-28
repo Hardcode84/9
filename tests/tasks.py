@@ -270,6 +270,50 @@ def affinity_checks(root, work):
         linux_cache_checks(tasks)
 
 
+def allocator_checks(root, work, compile_program):
+    option = "--task-allocator"
+    trace = "tests/tasks/allocator.crs"
+    suite = compile_program("traced", "tests/tasks/suite.crs", option, trace)
+    events = command([suite]).stdout
+    assert events.count(b"A") == events.count(b"F") > 0, events
+
+    client = "tests/tasks/allocator_client.crs"
+    # The client's own malloc/free pair must stay outside the scheduler trace.
+    assert command([compile_program("isolated", client, option, trace)]).stdout == b"AAFF"
+    limited = work / "limited.crs"
+    limited.write_text(
+        'extern fn heap(n:usize,size:usize)->*u8="calloc";'
+        'extern fn limited_free(data:*u8)->unit="free";'
+        'extern fn mark(code:i32)->i32="putchar";'
+        "fn ts_alloc(n:usize,size:usize)->*u8 {"
+        "if size>4096usize {return null(*u8);}return heap(n,size);}"
+        "fn ts_free(p:*u8)->unit {if p!=null(*u8) && mark(70i32)<0i32 {trap;}limited_free(p);}"
+    )
+    exe = compile_program("limited", client, option, limited)
+    # The worker array exceeds the limit. Release the pool header on failure.
+    assert command([exe], expected=4).stdout == b"F"
+    result = command([*root, option], expected=1)
+    assert b"--task-allocator requires a source path" in result.stderr, result.stderr
+    command([*root, option, work / "missing-allocator.crs", "--check", client], expected=1)
+    result = command([*root, option, trace, "--check", client, trace], expected=1)
+    assert b"duplicate" in result.stderr, result.stderr
+    override = work / "override.crs"
+    override.write_text("fn ts_free(data:*u8)->unit {}")
+    invalid = work / "invalid-allocator.crs"
+    invalid.write_text('extern fn ts_alloc(n:usize,size:usize)->*u8="calloc";')
+    result = command([*root, option, invalid, "--check", client, override], expected=1)
+    assert b"task allocator requires ts_free" in result.stderr, result.stderr
+    invalid.write_text('extern fn ts_alloc(size:usize)->*u8="malloc";')
+    result = command([*root, option, invalid, "--check", client], expected=1)
+    assert b"task allocator requires ts_alloc" in result.stderr, result.stderr
+    invalid.write_text(
+        'extern fn ts_alloc(n:usize,size:usize)->*u8="calloc";'
+        "fn ts_free(p:*u8)->usize{return 0usize;}"
+    )
+    result = command([*root, option, invalid, "--check", client], expected=1)
+    assert b"task allocator requires ts_free" in result.stderr, result.stderr
+
+
 def steal_checks(root, work):
     sizes = work / "sizes.crs"
     sizes.write_text("fn worker_size()->usize{return sizeof(TsWorker);}")
@@ -367,6 +411,7 @@ def main():
         return exe
 
     command([compile_program("example", "examples/tasks/program.crs")])
+    allocator_checks(root, work, compile_program)
     affinity_checks(root, work)
     command([compile_program("suite", "tests/tasks/suite.crs")])
     command([compile_program("fallback", "tests/tasks/suite.crs", *FALLBACK)])

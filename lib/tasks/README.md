@@ -58,6 +58,46 @@ The [Linux provider](linux.crs) uses pthreads and the
 [syscall library](../../lib/syscall/README.md)
 for futex waits and wakes. Windows uses the UCRT and address waits.
 
+### Select a scheduler allocator
+
+The [default provider](allocator.crs) calls `calloc` and `free`. To select
+another trusted source, put `--task-allocator PATH` after the backend
+selection and before the target options. The example root resolves this
+path from the working directory. For example, use the
+[trace provider](../../tests/tasks/allocator.crs) to print `A` for each
+successful allocation and `F` for each release of a non-null pointer.
+
+```sh
+build/crust examples/tasks/main.crs --task-allocator tests/tasks/allocator.crs \
+  -o build/tasks-trace examples/tasks/program.crs
+build/tasks-trace
+```
+
+In a custom root, pass the allocator path as the third argument to
+`tasks_build`. Use `"allocator.crs"` for the default. The builder resolves
+relative paths from the scheduler directory. Use `host_path` to resolve
+a path from the root file. Check its result before you call the builder.
+If you list trusted sources directly, include exactly one allocator
+source with [storage.crs](storage.crs).
+
+Use Crust0 functions or external declarations in the allocator file.
+Give helper functions a distinct prefix because the provider and client
+share a namespace. The builder checks both signatures in the selected
+file. The root must trust the provider to meet the following requirements.
+
+- `ts_alloc(count: usize, bytes: usize) -> *u8` must return zeroed storage
+  for `count` elements of `bytes` bytes each. Use the alignment of
+  `calloc`. Return null on multiplication overflow or allocation failure.
+- `ts_free(data: *u8) -> unit` must release storage from the same
+  provider. Accept a null pointer without effect.
+- Support concurrent calls and release on a different thread. Keep the
+  allocator available until the last reference to the pool expires.
+  An event can keep this reference after `pool_shutdown`.
+
+All pools in the build use the selected functions. Selection leaves
+client allocation calls and storage internal to the operating system
+and the native thread library unchanged.
+
 ### Atomic operations
 
 The example root uses [the C adapter](c.crs) by default. To use

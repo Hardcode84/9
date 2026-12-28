@@ -16,6 +16,19 @@ var backend: ApplicationBackend = uninit;
 if !application_backend(run, stages, &backend, tasks_c_build) {
     return 1i32;
 };
+var allocator: *u8 = "allocator.crs";
+if run -> argc > 0i32 && cache_strcmp(run -> argv[0usize], "--task-allocator") == 0i32 {
+    if run -> argc < 2i32 {
+        native_error(run -> context, "--task-allocator requires a source path");
+        return 1i32;
+    }
+    allocator = stage_resolve(run -> context, run -> argv[1usize]);
+    if allocator == null(*u8) {
+        return 1i32;
+    }
+    run -> argc = run -> argc - 2i32;
+    run -> argv = run -> argv + 2isize;
+};
 host_source(run, "../../lib/ir/model.crs");
 host_source(run, "../../stages/reader/model.crs");
 host_source(run, "../../stages/resources/model.crs");
@@ -30,7 +43,14 @@ if !application_load(stages, &backend, "stages/conditional/package.crs") || !app
     return 1i32;
 };
 if run -> argc != 0i32 {
-    return tasks_build(run, "../../lib/tasks", run -> argc, run -> argv, backend.emit);
+    return tasks_build(
+        run,
+        "../../lib/tasks",
+        allocator,
+        run -> argc,
+        run -> argv,
+        backend.emit
+    );
 };
 var args: [*u8; _] = {
     "-o",
@@ -40,6 +60,7 @@ var args: [*u8; _] = {
 return tasks_build(
     run,
     "../../lib/tasks",
+    allocator,
     countof(args) as i32,
     &args[0usize],
     backend.emit

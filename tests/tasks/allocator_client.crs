@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn allocate(size: usize) -> *u8 foreign(allocate) = "malloc";
+extern fn release(value: *u8) -> unit foreign(release) = "free";
+
+record Cell {
+    data: usize;
+}
+
+fn task_main(host: read TaskHost, argc: i32, argv: **u8) -> i32 {
+    var p: *Cell = allocate(sizeof(Cell)) as *Cell;
+    if p == null(*Cell) {
+        trap;
+    }
+    release(p as *u8);
+    let value(pool) = pool_open(read host, 1u32) else error(code) {
+        return code as i32;
+    }
+    pool_shutdown(read host, mut pool);
+    return 0i32;
+}

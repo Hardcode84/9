@@ -220,6 +220,56 @@ taskset -c 16-23 python3 benchmarks/tasks/profile.py --trials 10 \
   --inline --perf --tbb build/onetbb-install
 ```
 
+### Measure the effect of worker backoff
+
+Use [groups.py](groups.py) on Linux x64 with the LLVM task adapter and
+G++ at `-O3`. Use the oneTBB build procedure above with tag `v2023.3.0`
+and `-DTBB_STRICT=OFF` for both builds.
+Select one physical core first. Then select eight physical cores that
+share one L3 cache. Check the CPU numbers with `lscpu -e=CPU,CORE,CACHE`.
+
+```sh
+for cpus in 64 64-71; do
+  taskset -c "$cpus" python3 benchmarks/tasks/groups.py \
+    --include build/onetbb-install/include --library build/onetbb-install/lib
+done
+```
+
+The driver builds a copy of each client for each loop count. Each
+process executes 524,288 callbacks. The Crust host submits one batch
+per scope. The oneTBB host calls `task_group::run` for each task. Both
+hosts join each group. The empty groups contain 8 or 128 tasks. The
+other groups contain 128 tasks. Both callbacks start with the task
+index plus one and use the shift, XOR and multiply loop from
+[worker.crs](worker.crs). Check the one-core times before you compare
+the parallel times. The compilers can emit different loops.
+
+The driver reverses the order on alternate trials. The times include
+process startup and shutdown. The output directory contains the client
+sources, binaries and `samples.json`. This file gives the build commands,
+CPU mask, hashes, elapsed time, process CPU time and voluntary context
+switches. Divide each process total by the number of groups.
+
+To isolate the delay after an unsuccessful steal, make a second build
+of the same oneTBB revision with the same flags. In
+[`stealing_loop_backoff::pause`](https://github.com/uxlfoundation/oneTBB/blob/v2023.3.0/src/tbb/scheduler_common.h#L290)
+add a Boolean parameter with a default value of false. Call
+`machine_pause(1)` when the parameter is true. Keep `prolonged_pause()`
+when it is false. In
+[`waiters.h`](https://github.com/uxlfoundation/oneTBB/blob/v2023.3.0/src/tbb/waiters.h#L36)
+pass the parameter through `waiter_base::pause`. Supply true only in
+`outermost_worker_waiter::pause`. Keep the host wait and yield thresholds
+unchanged. Add `--alternate build/onetbb-short-install/lib` to the driver
+command. The driver checks which library the same executable loads.
+
+Count callbacks in separate runs. Use a private counter for each
+thread on a separate cache line. In Crust count entries to `ts_run`
+by worker. In oneTBB count calls inside the lambda by thread. Record
+the host thread before the first submission. Verify the total and
+divide the host count by 524,288. A high host share can reduce the
+cost of an empty group and increase the time for a compute group.
+Process CPU time also includes workers that wait for work.
+
 ### Attribute context switches on Linux x64
 
 Set `OUT` to the profile directory. For eight threads, use 30 arguments

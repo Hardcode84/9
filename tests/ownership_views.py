@@ -14,6 +14,7 @@ from ownership_support import command, execute, rejected
 ROOT = Path(__file__).resolve().parents[1]
 READING = "record View {value:read i64;} "
 EDITING = "record View {value:mut i64;} "
+VIEW_CALL = READING + "fn get(x:read i64)->View from x {return make View{value:read x};}"
 
 
 def main_body(body):
@@ -23,6 +24,10 @@ def main_body(body):
 def reject_cases():
     local = "var x:i64=1i64;var view:View=make View{value:read x};"
     return {
+        "forward-wrong-origin": (
+            VIEW_CALL + "fn wrong(a:read i64,b:read i64)->View from a {return get(read b);}",
+            "returned loan does not match its declared source parameter or storage path",
+        ),
         "write-under-view": (
             READING + main_body(local + "x=2i64;var later:i64=view.value;"),
             "active payload loan",
@@ -244,6 +249,14 @@ def lifetime_cases():
 
 def native_cases():
     return {
+        "forward-view": (
+            VIEW_CALL
+            + "fn forward(x:read i64)->View from x {return get(read x);}"
+            + main_body(
+                "var x:i64=9i64;{var v:View=forward(read x);if v.value!=9i64 {trap;}}x=1i64;"
+            ),
+            b"",
+        ),
         "both-branches-drop": (
             EDITING
             + main_body(

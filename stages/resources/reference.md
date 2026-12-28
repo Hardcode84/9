@@ -268,9 +268,17 @@ expand cleanup code once per stored element. Field names are indexed once
 during collection for constructor and place checks.
 
 The internal Crust ABI passes record and array parameters by pointer to a
-copy in the caller. Aggregate results use caller-provided storage. Foreign
-signatures must use explicit scalar ABI types. Check the optimized target
-code to determine which copies remain.
+copy in the caller. For a record or array result, the caller supplies a
+pointer to private storage as the last argument. The storage must be
+separate from all inputs and inaccessible to other code until the call
+returns. The callee writes the result there and returns the same pointer.
+Native foreign signatures must use explicit scalar ABI types.
+
+If a call supplies the complete return value, the wrapper can pass its
+result pointer to that call. This applies to named functions and function
+values. Each call still runs its own cleanup. In an assignment such as
+`cell = snapshot(&cell)`, the call gets separate storage. Its cleanup
+can still access `cell` before the assignment replaces it.
 
 The stage evaluates operands from left to right. It can use a value directly
 if the next operation consumes it once. It saves the value if a later operation

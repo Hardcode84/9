@@ -64,6 +64,45 @@ def cleanup_tree_source(depth):
 def runtime_cases():
     return [
         (
+            "return-callback-owner",
+            program(
+                "var result:Token=outer(pass);emit(88i32);",
+                "fn pass(item:Token)->Token {defer emit(66i32);return move item;}"
+                "fn wrap(f:fn(Token)->Token)->Token {"
+                "var local:Token=token(68i32);defer emit(67i32);return (f(token(65i32)));}"
+                "fn outer(f:fn(Token)->Token)->Token {return wrap(f);}",
+            ),
+            b"BCDXA",
+        ),
+        (
+            "return-array-owner",
+            program(
+                "var pair:[Token;2]=forward();emit(88i32);",
+                "fn make_pair()->[Token;2] {return make [Token;2]{token(65i32),token(66i32)};}"
+                "fn forward()->[Token;2] {return make_pair();}",
+            ),
+            b"XBA",
+        ),
+        (
+            "return-call-alias-cleanup",
+            program(
+                "unsafe {var cell:Cell=make Cell{n:65i32};cell=wrap(&cell);emit(cell.n);}",
+                "record Cell {n:i32;}"
+                "unsafe fn change(p:*Cell)->unit {p->n=66i32;}"
+                "unsafe fn snapshot(p:*Cell)->Cell {defer change(p);return *p;}"
+                "unsafe fn wrap(p:*Cell)->Cell {return snapshot(p);}",
+            ),
+            b"A",
+        ),
+        (
+            "return-null-callback",
+            program(
+                "var value:Token=wrap(null(fn()->Token));",
+                "fn wrap(f:fn()->Token)->Token {return f();}",
+            ),
+            None,
+        ),
+        (
             "end-local-borrow",
             program(
                 "var value:Token=token(65i32);var view:mut Token=mut value;"
@@ -709,6 +748,17 @@ def reject_cases():
     observe = "fn observe(value:read Token)->unit {}"
     condition = "fn condition(value:Token)->bool { return true; }"
     return [
+        (
+            "return-call-wrong-array",
+            "fn pair()->[i32;2] {return make [i32;2]{1i32,2i32};}"
+            "fn wrong()->[i32;3] {return pair();}",
+            "source value has an incompatible type or borrow mode",
+        ),
+        (
+            "return-foreign-aggregate",
+            'record Cell {n:i32;} extern fn get()->Cell="get";fn wrap()->Cell {return get();}',
+            "foreign results require an explicit scalar ABI type",
+        ),
         ("raw-label", "fn f()->unit{label finish;}", "labels and jumps require raw Crust"),
         (
             "raw-goto",
@@ -1467,6 +1517,15 @@ class Suite:
             # Allow the parameter, the source local and the return slot.
             if len(set(re.findall(rb"\br_l\d+\b", code))) > 3 or b"goto " in code:
                 raise Failure("straight-line scalar code acquired extra locals or cleanup jumps")
+        elif name == "cli-aggregate-return":
+            source = self.source(
+                name,
+                "record Wide {data:[usize;12];}"
+                "fn bridge(f:fn(i32)->Wide,n:i32)->Wide {return (f(n));}",
+            )
+            code = self.command([self.compiler, "--library", "--emit", source]).stdout
+            if re.search(rb"__builtin_memcpy\([^;]*,96u\);", code):
+                raise Failure("callback wrapper copied the aggregate return value")
         elif name == "cli-shared-record-cleanup-growth":
             sizes = []
             for depth in (8, 14):
@@ -1642,6 +1701,7 @@ def main():
             "cli-empty-source",
             "cli-entry-source-signature",
             "cli-scalar-lowering",
+            "cli-aggregate-return",
             "cli-shared-record-cleanup-growth",
             "cli-private-cleanup-separate-objects",
             "cli-private-cleanup-native-alias",

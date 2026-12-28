@@ -106,7 +106,8 @@ fn rs_call(
     function: *RsFunction,
     source: *CrustExpr,
     output: *RsStatements,
-    deferred: *RsScope
+    deferred: *RsScope,
+    destination: *CrustName
 ) -> *RsValue {
     var stage: *RsStage = (*function).stage;
     var callee: *RsValue = rs_expr(function, (*source).left, output);
@@ -141,7 +142,9 @@ fn rs_call(
         return null(*RsValue);
     }
     var result_local: *RsLocal = null(*RsLocal);
-    if rs_indirect(result_type) {
+    if rs_indirect(result_type) && destination != null(*CrustName) {
+        (*call).args[count] = rs_named(stage, destination, &(*source).loc);
+    } else if rs_indirect(result_type) {
         result_local = rs_local(
             function,
             null(*CrustName),
@@ -406,17 +409,22 @@ fn rs_make(function: *RsFunction, source: *CrustExpr, output: *RsStatements) -> 
     return result;
 }
 
-fn rs_expr_inner(function: *RsFunction, source: *CrustExpr, output: *RsStatements) -> *RsValue {
+fn rs_expr_inner(
+    function: *RsFunction,
+    source: *CrustExpr,
+    output: *RsStatements,
+    destination: *CrustName
+) -> *RsValue {
     var stage: *RsStage = (*function).stage;
     if (*stage).failed {
         return null(*RsValue);
     }
     var kind: u32 = (*source).kind;
     if kind == CRUST_E_GROUP {
-        return rs_immediate(function, (*source).left, output);
+        return rs_immediate_into(function, (*source).left, output, destination);
     }
     if kind == CRUST_E_CALL {
-        return rs_call(function, source, output, null(*RsScope));
+        return rs_call(function, source, output, null(*RsScope), destination);
     }
     if kind == CRUST_E_RECORD || kind == CRUST_E_ARRAY {
         return rs_make(function, source, output);
@@ -440,6 +448,17 @@ fn rs_expr_inner(function: *RsFunction, source: *CrustExpr, output: *RsStatement
 
 // Consume the value once, before any other effects or scope cleanup.
 fn rs_immediate(function: *RsFunction, source: *CrustExpr, output: *RsStatements) -> *RsValue {
+    return rs_immediate_into(function, source, output, null(*CrustName));
+}
+
+// Only the hidden result slot is private for the entire call, including cleanup.
+// Parentheses preserve the destination. Operands need their own storage.
+fn rs_immediate_into(
+    function: *RsFunction,
+    source: *CrustExpr,
+    output: *RsStatements,
+    destination: *CrustName
+) -> *RsValue {
     if (*(*function).stage).failed {
         return null(*RsValue);
     }
@@ -452,7 +471,7 @@ fn rs_immediate(function: *RsFunction, source: *CrustExpr, output: *RsStatements
         return null(*RsValue);
     }
     (*function).expression_depth = (*function).expression_depth + 1u32;
-    var value: *RsValue = rs_expr_inner(function, source, output);
+    var value: *RsValue = rs_expr_inner(function, source, output, destination);
     (*function).expression_depth = (*function).expression_depth - 1u32;
     return value;
 }
@@ -1074,7 +1093,7 @@ fn rs_call_result(
 ) -> *RsValue {
     var stage: *RsStage = (*function).stage;
     var result: *RsValue = null(*RsValue);
-    if result_local != null(*RsLocal) || (*result_type).kind == CRUST_T_UNIT {
+    if rs_indirect(result_type) || (*result_type).kind == CRUST_T_UNIT {
         var invoke: *CrustStmt = rs_stmt_node(stage, CRUST_S_EXPR, location);
         if invoke == null(*CrustStmt) {
             return null(*RsValue);
@@ -1082,11 +1101,17 @@ fn rs_call_result(
         (*invoke).expr = call;
         rs_append(output, invoke);
         result = rs_value(function, result_type, null(*CrustExpr));
-        if result_local != null(*RsLocal) && result != null(*RsValue) {
+        if result == null(*RsValue) {
+            return result;
+        }
+        if result_local != null(*RsLocal) {
             (*result_local).initialized = true;
             (*result).expression = rs_named(stage, (*result_local).storage, location);
             (*result).local = result_local;
             (*result).owned = (*result_local).owning;
+        } else if rs_indirect(result_type) {
+            // The caller already owns the result. No local owes a drop.
+            (*result).owned = rs_owns(stage, result_type);
         }
     } else {
         result = rs_value(function, result_type, call);

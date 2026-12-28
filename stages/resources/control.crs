@@ -574,7 +574,7 @@ fn rs_lower_effect(function: *RsFunction, source: *CrustStmt, output: *RsStateme
             rs_error(stage, location, "defer requires a call expression");
             return;
         }
-        rs_call(function, call, &effects, enclosing);
+        rs_call(function, call, &effects, enclosing, null(*CrustName));
     } else {
         if kind == rs_kind(stage, RS_FORGET) {
             if (*function).unsafe_depth == 0usize {
@@ -634,26 +634,33 @@ fn rs_lower_return(
             rs_error(stage, location, "return requires a value");
             return;
         }
-        var value: *RsValue = rs_immediate(function, (*source).expr, effects);
+        var value: *RsValue = rs_immediate_into(
+            function,
+            (*source).expr,
+            effects,
+            (*function).output
+        );
         if !rs_require_value(function, value, result_type, location) {
             return;
         }
         if !rs_check_return_loan(function, value, location) {
             return;
         }
-        var destination: *CrustExpr = null(*CrustExpr);
-        if (*function).output != null(*CrustName) {
-            destination = rs_unary(
-                stage,
-                CRUST_OP_DEREF,
-                rs_named(stage, (*function).output, location),
-                location
-            );
-        } else {
-            destination = rs_named(stage, (*(*function).result).storage, location);
+        if (*value).expression != null(*CrustExpr) {
+            var destination: *CrustExpr = null(*CrustExpr);
+            if (*function).output != null(*CrustName) {
+                destination = rs_unary(
+                    stage,
+                    CRUST_OP_DEREF,
+                    rs_named(stage, (*function).output, location),
+                    location
+                );
+            } else {
+                destination = rs_named(stage, (*(*function).result).storage, location);
+            }
+            rs_assign(function, effects, destination, (*value).expression, location);
+            rs_transfer(function, value);
         }
-        rs_assign(function, effects, destination, (*value).expression, location);
-        rs_transfer(function, value);
     }
     var returning: *CrustStmt = rs_stmt_node(stage, CRUST_S_RETURN, location);
     if returning == null(*CrustStmt) {

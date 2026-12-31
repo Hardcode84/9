@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn an_error(r: *CrustReader, item: *AnAnnotation, message: *u8) -> bool {
+    var text: CsText = make CsText {
+        data: null(*u8),
+        size: 0usize,
+        capacity: 0usize
+    };
+    var size: usize = 0usize;
+    while message[size] != 0u8 {
+        size = size + 1usize;
+    }
+    cs_bytes(r -> context, &text, message, size);
+    cs_bytes(r -> context, &text, item -> name -> text, item -> name -> size + 1usize);
+    if r -> context -> error_count == 0usize {
+        rr_error(r, item -> loc.offset, text.data);
+    }
+    return false;
+}
+
+fn an_attach(
+    r: *CrustReader,
+    stage: *AnStage,
+    head: *AnAnnotation,
+    node: usize,
+    target: u32
+) -> bool {
+    var item: *AnAnnotation = head;
+    while item != null(*AnAnnotation) {
+        var rule: *AnRule = crust_map_get(&stage -> rules, item -> name as usize) as *AnRule;
+        if rule == null(*AnRule) {
+            return an_error(r, item, "unknown annotation @");
+        }
+        if (rule -> targets & target) == 0u32 {
+            return an_error(r, item, "invalid target for annotation @");
+        }
+        if !rule -> repeatable && an_find(head, item -> name -> text) != item {
+            return an_error(r, item, "duplicate annotation @");
+        }
+        item = item -> next;
+    }
+    return crust_try_map_set(r -> context, &stage -> nodes, node, head as *u8);
+}
+
+fn an_target(d: *CrustDecl) -> u32 {
+    if d -> kind == CRUST_D_FUNCTION {
+        return AN_FUNCTION;
+    }
+    if d -> kind == CRUST_D_EXTERN {
+        return AN_EXTERN;
+    }
+    if d -> kind == CRUST_D_RECORD {
+        return AN_RECORD;
+    }
+    return AN_CONST;
+}
+
+fn an_declaration(r: *CrustReader, user: *u8) -> *CrustDecl {
+    if r -> token.kind != RR_AT {
+        return null(*CrustDecl);
+    }
+    var list: *AnAnnotation = an_list(r);
+    if list == null(*AnAnnotation) {
+        return null(*CrustDecl);
+    }
+    var d: *CrustDecl = rr_declaration(r);
+    if d == null(*CrustDecl) || !an_attach(
+        r,
+        user as *AnStage,
+        list,
+        d as usize,
+        an_target(d)
+    ) {
+        return null(*CrustDecl);
+    }
+    return d;
+}
+
+fn an_statement(r: *CrustReader, user: *u8) -> *CrustStmt {
+    if r -> token.kind != RR_AT {
+        return null(*CrustStmt);
+    }
+    var list: *AnAnnotation = an_list(r);
+    if list == null(*AnAnnotation) {
+        return null(*CrustStmt);
+    }
+    if r -> token.kind != RR_VAR {
+        rr_error(r, r -> token.offset, "expected 'var' after local annotation");
+        return null(*CrustStmt);
+    }
+    var s: *CrustStmt = rr_statement(r);
+    if s == null(*CrustStmt) {
+        return s;
+    }
+    if s -> kind != CRUST_S_VAR {
+        rr_error(r, s -> loc.offset, "annotation requires a variable binding");
+        return null(*CrustStmt);
+    }
+    if !an_attach(r, user as *AnStage, list, s as usize, AN_VARIABLE) {
+        return null(*CrustStmt);
+    }
+    return s;
+}
+
+fn an_hooks(stage: *AnStage, hooks: *CrustReaderHooks) -> unit {
+    *hooks = make CrustReaderHooks {
+        next: null(*CrustReaderHooks),
+        function_end: null(fn(*CrustReader, *CrustDecl, *u8) -> bool),
+        user: stage as *u8,
+        declaration: an_declaration,
+        statement: an_statement,
+        prefix: null(fn(*CrustReader, *u8) -> *CrustExpr),
+        type_syntax: null(fn(*CrustReader, *u8) -> *CrustTypeSyntax)
+    };
+}
+
+fn an_read(stage: *AnStage, source: *CrustSource, next: *CrustReaderHooks) -> *CrustUnit {
+    var hooks: CrustReaderHooks = uninit;
+    an_hooks(stage, &hooks);
+    hooks.next = next;
+    return rr_read(stage -> context, source, 0usize, source -> size, &hooks);
+}

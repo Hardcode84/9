@@ -1,37 +1,107 @@
 // SPDX-License-Identifier: Apache-2.0
 
 const SIMD_OPERATIONS: [*u8; _] = {
-    "simd_add",
-    "simd_sub",
-    "simd_mul",
-    "simd_div",
-    "simd_rem",
-    "simd_shl",
-    "simd_shr",
-    "simd_and",
-    "simd_or",
-    "simd_xor",
-    "simd_eq",
-    "simd_ne",
-    "simd_lt",
-    "simd_le",
-    "simd_gt",
-    "simd_ge",
-    "simd_splat",
-    "simd_load",
-    "simd_select",
-    "simd_store",
-    "simd_load_partial",
-    "simd_store_partial",
-    "simd_any",
-    "simd_all",
+    "add",
+    "sub",
+    "mul",
+    "div",
+    "rem",
+    "shl",
+    "shr",
+    "and",
+    "or",
+    "xor",
+    "eq",
+    "ne",
+    "lt",
+    "le",
+    "gt",
+    "ge",
+    "splat",
+    "load",
+    "select",
+    "store",
+    "load_partial",
+    "store_partial",
+    "any",
+    "all",
 };
 
-fn simd_register_shape(backend: *SimdBackend, program: *GsProgram, instance: *GpInstance) -> bool {
-    var name: *u8 = instance -> definition -> source -> name -> text;
+fn simd_operation(item: *AnAnnotation) -> usize {
+    var arg: *AnArgument = item -> arguments;
+    if item -> argument_count != 1usize || arg -> name != null(*CrustName) || arg -> value.kind != RR_NAME {
+        return countof(SIMD_OPERATIONS);
+    }
+    var i: usize = 0usize;
+    while i < countof(SIMD_OPERATIONS) && cache_strcmp(
+        SIMD_OPERATIONS[i],
+        arg -> value.name -> text
+    ) != 0i32 {
+        i = i + 1usize;
+    }
+    return i;
+}
+
+fn simd_valid_tag(program: *GsProgram, declaration: *CrustDecl, item: *AnAnnotation) -> bool {
+    var parameters: *GpParameters = crust_map_get(&program -> parameters, declaration as usize) as *GpParameters;
+    if item -> next != null(*AnAnnotation) || parameters == null(*GpParameters) {
+        return false;
+    }
+    if declaration -> kind == CRUST_D_RECORD {
+        if item -> argument_count != 0usize || parameters -> kinds == null(*u32) {
+            return false;
+        }
+        if an_find(item, "simd.vector") != null(*AnAnnotation) {
+            return parameters -> count == 2usize && parameters -> kinds[0usize] > CRUST_T_USIZE && parameters -> kinds[
+                1usize
+            ] == CRUST_T_USIZE;
+        }
+        return parameters -> count == 1usize && parameters -> kinds[0usize] == CRUST_T_USIZE;
+    }
+    return simd_operation(item) < countof(SIMD_OPERATIONS);
+}
+
+// Use a fresh annotation stage for the selected scalar provider only.
+fn simd_read_library(program: *GsProgram, library: *CrustSource, tags: *AnStage) -> bool {
+    if !an_register(tags, "simd.vector", AN_RECORD, false) || !an_register(
+        tags,
+        "simd.mask",
+        AN_RECORD,
+        false
+    ) || !an_register(tags, "simd.operation", AN_FUNCTION, false) {
+        return false;
+    }
+    var hooks: CrustReaderHooks = uninit;
+    an_hooks(tags, &hooks);
+    if !gu_read_with_hook(program, library, &hooks) {
+        return false;
+    }
+    var d: *CrustDecl = program -> syntax.last_unit -> declarations;
+    while d != null(*CrustDecl) {
+        var item: *AnAnnotation = an_declarations(tags, d);
+        if item != null(*AnAnnotation) && !simd_valid_tag(program, d, item) {
+            crust_set_error(
+                &program -> syntax,
+                item -> loc.source,
+                item -> loc.offset,
+                "invalid SIMD annotation on generic provider"
+            );
+            return false;
+        }
+        d = d -> next;
+    }
+    return true;
+}
+
+fn simd_register_shape(
+    item: *AnAnnotation,
+    backend: *SimdBackend,
+    program: *GsProgram,
+    instance: *GpInstance
+) -> bool {
     var element: GpArgument = uninit;
     var width: GpArgument = uninit;
-    if cache_strcmp(name, "Simd") == 0i32 {
+    if an_find(item, "simd.vector") != null(*AnAnnotation) {
         return gp_instance_argument(program, instance, 0usize, &element) && gp_instance_argument(
             program,
             instance,
@@ -44,47 +114,44 @@ fn simd_register_shape(backend: *SimdBackend, program: *GsProgram, instance: *Gp
             width.magnitude as usize
         );
     }
-    if cache_strcmp(name, "Mask") == 0i32 {
-        return gp_instance_argument(program, instance, 0usize, &width) && backend -> mask(
-            backend -> user,
-            instance -> declaration,
-            width.magnitude as usize
-        );
-    }
-    return true;
+
+    return gp_instance_argument(program, instance, 0usize, &width) && backend -> mask(
+        backend -> user,
+        instance -> declaration,
+        width.magnitude as usize
+    );
 }
 
-// Supply the original captured unit of the scalar library. Register only its definitions.
-fn simd_register(backend: *SimdBackend, program: *GsProgram, library: *CrustUnit) -> bool {
+// Use the annotation table from simd_read_library. Register shapes before operations.
+fn simd_register(backend: *SimdBackend, program: *GsProgram, tags: *AnStage) -> bool {
     var first: *GpInstance = gp_instances(program);
     var instance: *GpInstance = first;
     while instance != null(*GpInstance) {
         var source: *CrustDecl = instance -> definition -> source;
-        if source -> loc.source == library -> source && source -> kind == CRUST_D_RECORD {
-            if !simd_register_shape(backend, program, instance) {
-                return false;
-            }
+        var item: *AnAnnotation = an_declarations(tags, source);
+        if source -> kind == CRUST_D_RECORD && item != null(*AnAnnotation) && !simd_register_shape(
+            item,
+            backend,
+            program,
+            instance
+        ) {
+            return false;
         }
         instance = instance -> next;
     }
     instance = first;
     while instance != null(*GpInstance) {
         var definition: *CrustDecl = instance -> definition -> source;
-        if definition -> loc.source == library -> source && definition -> kind == CRUST_D_FUNCTION {
-            var index: usize = 0usize;
-            while index < countof(SIMD_OPERATIONS) && cache_strcmp(
-                SIMD_OPERATIONS[index],
-                definition -> name -> text
-            ) != 0i32 {
-                index = index + 1usize;
-            }
-            if index < countof(SIMD_OPERATIONS) && !backend -> operation(
-                backend -> user,
-                instance -> declaration,
-                index as u32
-            ) {
-                return false;
-            }
+        var operation: *AnAnnotation = an_find(
+            an_declarations(tags, definition),
+            "simd.operation"
+        );
+        if operation != null(*AnAnnotation) && !backend -> operation(
+            backend -> user,
+            instance -> declaration,
+            simd_operation(operation) as u32
+        ) {
+            return false;
         }
         instance = instance -> next;
     }

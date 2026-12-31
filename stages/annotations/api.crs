@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Load the reader and annotation models. Keep the syntax context and source bytes live.
+extern fn an_create(context: *CrustContext) -> *AnStage = "an_create";
+extern fn an_register(stage: *AnStage, text: *u8, targets: u32, repeatable: bool) -> bool = "an_register";
+extern fn an_declarations(stage: *AnStage, node: *CrustDecl) -> *AnAnnotation = "an_declarations";
+extern fn an_statements(stage: *AnStage, node: *CrustStmt) -> *AnAnnotation = "an_statements";
+extern fn an_find(item: *AnAnnotation, text: *u8) -> *AnAnnotation = "an_find";
+extern fn an_argument(item: *AnAnnotation, index: usize) -> *AnArgument = "an_argument";
+extern fn an_named(item: *AnAnnotation, text: *u8) -> *AnArgument = "an_named";
+extern fn an_clone_declaration(
+    src: *AnStage,
+    dst: *AnStage,
+    from: *CrustDecl,
+    to: *CrustDecl
+) -> bool = "an_clone_declaration";
+extern fn an_clone_statement(
+    src: *AnStage,
+    dst: *AnStage,
+    from: *CrustStmt,
+    to: *CrustStmt
+) -> bool = "an_clone_statement";
+extern fn an_hooks(stage: *AnStage, hooks: *CrustReaderHooks) -> unit = "an_hooks";
+extern fn an_read(stage: *AnStage, source: *CrustSource, next: *CrustReaderHooks) -> *CrustUnit = "an_read";

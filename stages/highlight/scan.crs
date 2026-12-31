@@ -106,7 +106,7 @@ fn hl_name(lexer: *HlLexer) -> unit {
     if (*lexer).previous == RR_RECORD {
         (*lexer).span.kind = HL_STRUCT;
     }
-    if (*lexer).previous == RR_DOT {
+    if (*lexer).previous == RR_DOT || lexer -> previous == RR_AT {
         (*lexer).span.kind = HL_PROPERTY;
     }
     if (*lexer).previous == RR_FN || (*lexer).previous == RR_RECORD || (*lexer).previous == RR_VAR || (
@@ -120,7 +120,7 @@ fn hl_name(lexer: *HlLexer) -> unit {
 }
 
 fn hl_punctuation(lexer: *HlLexer, byte: u8) -> unit {
-    var punctuation: *u8 = "{}()[]:;,.=+-*/%&|^!~<>";
+    var punctuation: *u8 = "{}()[]:;,.=+-*/%&|^!~<>@";
     var index: usize = 0usize;
     while punctuation[index] != 0u8 {
         if punctuation[index] == byte {

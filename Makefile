@@ -327,6 +327,7 @@ check-reader-composition: all test-tools
 check-stage check-reader: check-reader-composition
 
 check-reader: all test-tools $(BUILD)/crust0$(EXE)
+	$(BUILD)/crust$(EXE) tests/annotations.crs
 	python3 stages/reader/test.py --build $(BUILD) --cc '$(CC)' --ldflags='$(LDFLAGS)'
 
 $(BUILD)/kind_composition$(EXE): tests/kind_composition-package.crs test-tools

@@ -521,6 +521,9 @@ fn rr_lex(reader: *CrustReader) -> bool {
             return true;
         }
     }
+    if byte == RR_AT as u8 && reader -> hooks != null(*CrustReaderHooks) {
+        return true;
+    }
     var punctuation: *u8 = "{}()[]:;,.=+-*/%&|^!~<>";
     var index: usize = 0usize;
     while punctuation[index] != 0u8 {

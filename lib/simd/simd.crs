@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
+@simd.vector
 record Simd!(T: number, N: usize) where N != 0usize && (N & (N - 1usize)) == 0usize {
     lanes: [T; N];
 }
 
+@simd.mask
 record Mask!(N: usize) where N != 0usize && (N & (N - 1usize)) == 0usize {
     lanes: [bool; N];
 }
 
+@simd.operation(add)
 fn simd_add!(T, N: usize)(
     dst: *Simd!(T, N),
     a: *Simd!(T, N),
@@ -20,6 +23,7 @@ fn simd_add!(T, N: usize)(
     * dst = result;
 }
 
+@simd.operation(sub)
 fn simd_sub!(T, N: usize)(
     dst: *Simd!(T, N),
     a: *Simd!(T, N),
@@ -32,6 +36,7 @@ fn simd_sub!(T, N: usize)(
     * dst = result;
 }
 
+@simd.operation(mul)
 fn simd_mul!(T, N: usize)(
     dst: *Simd!(T, N),
     a: *Simd!(T, N),
@@ -44,6 +49,7 @@ fn simd_mul!(T, N: usize)(
     * dst = result;
 }
 
+@simd.operation(div)
 fn simd_div!(T, N: usize)(
     dst: *Simd!(T, N),
     a: *Simd!(T, N),
@@ -56,6 +62,7 @@ fn simd_div!(T, N: usize)(
     * dst = result;
 }
 
+@simd.operation(rem)
 fn simd_rem!(T, N: usize)(
     dst: *Simd!(T, N),
     a: *Simd!(T, N),
@@ -68,6 +75,7 @@ fn simd_rem!(T, N: usize)(
     * dst = result;
 }
 
+@simd.operation(shl)
 fn simd_shl!(T, N: usize)(
     dst: *Simd!(T, N),
     a: *Simd!(T, N),
@@ -80,6 +88,7 @@ fn simd_shl!(T, N: usize)(
     * dst = result;
 }
 
+@simd.operation(shr)
 fn simd_shr!(T, N: usize)(
     dst: *Simd!(T, N),
     a: *Simd!(T, N),
@@ -92,6 +101,7 @@ fn simd_shr!(T, N: usize)(
     * dst = result;
 }
 
+@simd.operation(and)
 fn simd_and!(T, N: usize)(
     dst: *Simd!(T, N),
     a: *Simd!(T, N),
@@ -104,6 +114,7 @@ fn simd_and!(T, N: usize)(
     * dst = result;
 }
 
+@simd.operation(or)
 fn simd_or!(T, N: usize)(
     dst: *Simd!(T, N),
     a: *Simd!(T, N),
@@ -116,6 +127,7 @@ fn simd_or!(T, N: usize)(
     * dst = result;
 }
 
+@simd.operation(xor)
 fn simd_xor!(T, N: usize)(
     dst: *Simd!(T, N),
     a: *Simd!(T, N),
@@ -128,6 +140,7 @@ fn simd_xor!(T, N: usize)(
     * dst = result;
 }
 
+@simd.operation(eq)
 fn simd_eq!(T, N: usize)(dst: *Mask!(N), a: *Simd!(T, N), b: *Simd!(T, N)) -> unit {
     var result: Mask!(N) = uninit;
     unroll i in 0usize..N {
@@ -136,6 +149,7 @@ fn simd_eq!(T, N: usize)(dst: *Mask!(N), a: *Simd!(T, N), b: *Simd!(T, N)) -> un
     * dst = result;
 }
 
+@simd.operation(ne)
 fn simd_ne!(T, N: usize)(dst: *Mask!(N), a: *Simd!(T, N), b: *Simd!(T, N)) -> unit {
     var result: Mask!(N) = uninit;
     unroll i in 0usize..N {
@@ -144,6 +158,7 @@ fn simd_ne!(T, N: usize)(dst: *Mask!(N), a: *Simd!(T, N), b: *Simd!(T, N)) -> un
     * dst = result;
 }
 
+@simd.operation(lt)
 fn simd_lt!(T, N: usize)(dst: *Mask!(N), a: *Simd!(T, N), b: *Simd!(T, N)) -> unit {
     var result: Mask!(N) = uninit;
     unroll i in 0usize..N {
@@ -152,6 +167,7 @@ fn simd_lt!(T, N: usize)(dst: *Mask!(N), a: *Simd!(T, N), b: *Simd!(T, N)) -> un
     * dst = result;
 }
 
+@simd.operation(le)
 fn simd_le!(T, N: usize)(dst: *Mask!(N), a: *Simd!(T, N), b: *Simd!(T, N)) -> unit {
     var result: Mask!(N) = uninit;
     unroll i in 0usize..N {
@@ -160,6 +176,7 @@ fn simd_le!(T, N: usize)(dst: *Mask!(N), a: *Simd!(T, N), b: *Simd!(T, N)) -> un
     * dst = result;
 }
 
+@simd.operation(gt)
 fn simd_gt!(T, N: usize)(dst: *Mask!(N), a: *Simd!(T, N), b: *Simd!(T, N)) -> unit {
     var result: Mask!(N) = uninit;
     unroll i in 0usize..N {
@@ -168,6 +185,7 @@ fn simd_gt!(T, N: usize)(dst: *Mask!(N), a: *Simd!(T, N), b: *Simd!(T, N)) -> un
     * dst = result;
 }
 
+@simd.operation(ge)
 fn simd_ge!(T, N: usize)(dst: *Mask!(N), a: *Simd!(T, N), b: *Simd!(T, N)) -> unit {
     var result: Mask!(N) = uninit;
     unroll i in 0usize..N {
@@ -176,6 +194,7 @@ fn simd_ge!(T, N: usize)(dst: *Mask!(N), a: *Simd!(T, N), b: *Simd!(T, N)) -> un
     * dst = result;
 }
 
+@simd.operation(splat)
 fn simd_splat!(T, N: usize)(dst: *Simd!(T, N), value: T) -> unit {
     var result: Simd!(T, N) = uninit;
     unroll i in 0usize..N {
@@ -184,6 +203,7 @@ fn simd_splat!(T, N: usize)(dst: *Simd!(T, N), value: T) -> unit {
     * dst = result;
 }
 
+@simd.operation(load)
 fn simd_load!(T, N: usize)(dst: *Simd!(T, N), src: *T) -> unit {
     var result: Simd!(T, N) = uninit;
     unroll i in 0usize..N {
@@ -192,6 +212,7 @@ fn simd_load!(T, N: usize)(dst: *Simd!(T, N), src: *T) -> unit {
     * dst = result;
 }
 
+@simd.operation(select)
 fn simd_select!(T, N: usize)(
     dst: *Simd!(T, N),
     mask: *Mask!(N),
@@ -211,6 +232,7 @@ fn simd_select!(T, N: usize)(
     * dst = result;
 }
 
+@simd.operation(store)
 fn simd_store!(T, N: usize)(dst: *T, src: *Simd!(T, N)) -> unit {
     var snapshot: Simd!(T, N) = *src;
     unroll i in 0usize..N {
@@ -218,6 +240,7 @@ fn simd_store!(T, N: usize)(dst: *T, src: *Simd!(T, N)) -> unit {
     }
 }
 
+@simd.operation(load_partial)
 fn simd_load_partial!(T, N: usize)(dst: *Simd!(T, N), src: *T, count: usize) -> unit {
     if count > N {
         trap;
@@ -233,6 +256,7 @@ fn simd_load_partial!(T, N: usize)(dst: *Simd!(T, N), src: *T, count: usize) -> 
     * dst = result;
 }
 
+@simd.operation(store_partial)
 fn simd_store_partial!(T, N: usize)(dst: *T, src: *Simd!(T, N), count: usize) -> unit {
     if count > N {
         trap;
@@ -250,6 +274,7 @@ fn simd_store_partial!(T, N: usize)(dst: *T, src: *Simd!(T, N), count: usize) ->
     }
 }
 
+@simd.operation(any)
 fn simd_any!(N: usize)(mask: *Mask!(N)) -> bool {
     var snapshot: Mask!(N) = *mask;
     var result: bool = false;
@@ -258,6 +283,7 @@ fn simd_any!(N: usize)(mask: *Mask!(N)) -> bool {
     }
     return result;
 }
+@simd.operation(all)
 fn simd_all!(N: usize)(mask: *Mask!(N)) -> bool {
     var snapshot: Mask!(N) = *mask;
     var result: bool = true;

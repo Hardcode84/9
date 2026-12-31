@@ -36,6 +36,8 @@ if !ok {
 host_source(run, "../stages/generics/model.crs");
 host_source(run, "../stages/generics/source_model.crs");
 host_source(run, "../stages/generics/source_api.crs");
+host_source(run, "../stages/annotations/model.crs");
+host_source(run, "../stages/annotations/api.crs");
 host_source(run, "../stages/unroll/generics-api.crs");
 host_source(run, "../stages/simd/api.crs");
 host_source(run, "../lib/simd/register.crs");
@@ -46,11 +48,47 @@ host_source(run, "../stages/llvm/extension.crs");
 host_source(run, "../stages/llvm/simd/api.crs");
 host_source(run, "../stages/llvm/simd/extension.crs");
 host_source(run, "simd_alloc.crs");
-if !stage_import(session, "stages/unroll/generics-package.crs") || !stage_import(
+if !stage_import(session, "stages/annotations/package.crs") || !stage_import(
     session,
-    "stages/llvm/simd/package.crs"
-) {
+    "stages/unroll/generics-package.crs"
+) || !stage_import(session, "stages/llvm/simd/package.crs") {
     return 1i32;
+};
+if run -> argc == 4i32 && cache_strcmp(run -> argv[0usize], "provider") == 0i32 {
+    var provider: *CrustSource = host_input(run, run -> argv[1usize], 1u64);
+    var client: *CrustSource = host_input(run, run -> argv[2usize], 2u64);
+    var program: GsProgram = uninit;
+    gp_init(&program, null(*CrustAllocator), 100u64);
+    var tags: *AnStage = an_create(&program.syntax);
+    var backend: SimdBackend = uninit;
+    var status: i32 = 1i32;
+    if provider != null(*CrustSource) && client != null(*CrustSource) && tags != null(*AnStage) && gu_init(
+        &program,
+        1048576u64
+    ) && simd_read_library(&program, provider, tags) && gu_read(&program, client) && gu_check(
+        &program
+    ) && llvm_simd_init(&backend, &program.context) && simd_register(&backend, &program, tags) {
+        var options: BackendOptions = make BackendOptions {
+            mode: CRUST_OUTPUT_TEXT,
+            output: host_path(run, run -> argv[3usize]),
+            symbols: null(*u8),
+            cflags: null(**u8),
+            cflag_count: 0usize,
+            ldflags: null(**u8),
+            ldflag_count: 0usize
+        };
+        if options.output != null(*u8) {
+            status = llvm_simd_build(&backend, gp_find(&program, "main"), &options);
+        }
+    }
+    if program.syntax.error_count != 0usize {
+        crust_run_diagnostic(&program.syntax);
+    }
+    if program.context.error_count != 0usize {
+        crust_run_diagnostic(&program.context);
+    }
+    gp_destroy(&program);
+    return status;
 };
 if run -> argc == 0i32 {
     var library: *CrustSource = host_input(run, "../lib/simd/simd.crs", 1u64);

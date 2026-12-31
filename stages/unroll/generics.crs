@@ -38,10 +38,19 @@ fn gu_init(program: *GsProgram, budget: u64) -> bool {
 }
 
 fn gu_read(program: *GsProgram, source: *CrustSource) -> bool {
+    return gu_read_with_hook(program, source, null(*CrustReaderHooks));
+}
+
+fn gu_read_with_hook(program: *GsProgram, source: *CrustSource, outer: *CrustReaderHooks) -> bool {
     var hooks: CrustReaderHooks = uninit;
     gp_hooks(program, &hooks);
     hooks.statement = gu_statement;
-    return gp_read_with_hooks(program, source, &hooks);
+    if outer == null(*CrustReaderHooks) {
+        return gp_read_with_hooks(program, source, &hooks);
+    }
+    var first: CrustReaderHooks = *outer;
+    first.next = &hooks;
+    return gp_read_with_hooks(program, source, &first);
 }
 fn gu_statement(reader: *CrustReader, user: *u8) -> *CrustStmt {
     var program: *GsProgram = user as *GsProgram;

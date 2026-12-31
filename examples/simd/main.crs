@@ -8,8 +8,14 @@ var stages: *StageSession = stage_open(run, "../..", "../../build/stage-cache");
 host_source(run, "../../stages/generics/model.crs");
 host_source(run, "../../stages/generics/source_model.crs");
 host_source(run, "../../stages/generics/source_api.crs");
+host_source(run, "../../stages/reader/model.crs");
+host_source(run, "../../stages/annotations/model.crs");
+host_source(run, "../../stages/annotations/api.crs");
 host_source(run, "../../stages/unroll/generics-api.crs");
-if stages == null(*StageSession) || !stage_import(stages, "stages/unroll/generics-package.crs") {
+if stages == null(*StageSession) || !stage_import(stages, "stages/annotations/package.crs") || !stage_import(
+    stages,
+    "stages/unroll/generics-package.crs"
+) {
     return 1i32;
 };
 host_source(run, "../../stages/simd/api.crs");
@@ -54,16 +60,17 @@ if wasm {
     gp_init(&program, null(*CrustAllocator), 100u64);
 };
 var result: i32 = 1i32;
+var tags: *AnStage = an_create(&program.syntax);
 var library: *CrustSource = host_input(run, "../../lib/simd/simd.crs", 1u64);
 var path: *u8 = "program.crs";
 if run -> argc > 1i32 {
     path = run -> argv[1usize];
 };
 var input: *CrustSource = host_input(run, path, 2u64);
-if input != null(*CrustSource) && library != null(*CrustSource) && gu_init(&program, 1048576u64) && gu_read(
+if input != null(*CrustSource) && library != null(*CrustSource) && tags != null(*AnStage) && gu_init(
     &program,
-    library
-) && gu_read(&program, input) && gu_check(&program) {
+    1048576u64
+) && simd_read_library(&program, library, tags) && gu_read(&program, input) && gu_check(&program) {
     var entry: *CrustDecl = gp_find(&program, "main");
     var options: BackendOptions = make BackendOptions {
         mode: CRUST_OUTPUT_EXECUTABLE,
@@ -89,7 +96,7 @@ if input != null(*CrustSource) && library != null(*CrustSource) && gu_init(&prog
         if llvm {
             var backend: SimdBackend = uninit;
             if llvm_simd_init(&backend, &program.context) && (
-                !accelerate || simd_register(&backend, &program, program.syntax.units)
+                !accelerate || simd_register(&backend, &program, tags)
             ) {
                 result = llvm_simd_build(&backend, entry, &options);
             }

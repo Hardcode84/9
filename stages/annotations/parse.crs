@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn an_atom(kind: u32) -> bool {
+    return kind == RR_NAME || kind == RR_COUNT || kind == RR_INTEGER || kind == RR_FLOAT || kind == RR_STRING || kind == RR_TRUE || kind == RR_FALSE;
+}
+
+fn an_parse_argument(p: read AnParser) -> bool access(edit, AnArena) {
+    var kind: u32 = an_kind(read p);
+    if !an_atom(kind) {
+        return an_bad_argument(read p);
+    }
+    if !an_push_value(read p) {
+        return false;
+    }
+    if kind == RR_NAME && an_kind(read p) == RR_ASSIGN {
+        if !an_advance(read p) || !an_atom(an_kind(read p)) {
+            return an_bad_argument(read p);
+        }
+        return an_set_named(read p);
+    }
+    return true;
+}
+
+fn an_parse_args(p: read AnParser) -> bool access(edit, AnArena) {
+    if !an_advance(read p) {
+        return false;
+    }
+    while an_kind(read p) != RR_RPAREN {
+        if !an_parse_argument(read p) {
+            return false;
+        }
+        if an_kind(read p) != RR_COMMA {
+            break;
+        }
+        if !an_advance(read p) {
+            return false;
+        }
+    }
+    return an_close(read p);
+}
+
+fn an_parse(p: read AnParser) -> bool access(edit, AnArena) {
+    while an_kind(read p) == RR_AT {
+        if !an_start(read p) {
+            return false;
+        }
+        if an_kind(read p) == RR_LPAREN && !an_parse_args(read p) {
+            return false;
+        }
+    }
+    return true;
+}

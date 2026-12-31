@@ -69,6 +69,8 @@ build/crust stages/build/run.crs stages/ccn/ownership-tool.crs -w --CCN 15 stage
 ```
 
 This tool reads ownership, generic, owned union, and `unroll` syntax.
+It parses [annotations](../annotations/README.md) without a name registry.
+Annotation arguments add no decisions.
 It counts each decision in an unrolled body once. The compile-time range
 adds no runtime decision. A match with
 `N` arms adds `N - 1` decisions. The counter includes decisions in each

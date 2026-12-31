@@ -264,7 +264,9 @@ def main():
         """
 domain Arena(Handle);
 record Handle { value:*u8; } opaque scoped;
+@example.test(order = 3)
 fn choose!(Item)(handle:read Handle,value:Item)->Item access(edit,Arena) {
+    @watch var count:u32=0u32;
     if true && false { return move value; }
     while false { if true { break; } }
     return move value;

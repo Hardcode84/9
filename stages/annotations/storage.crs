@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record AnRule {
+    targets: u32;
+    repeatable: bool;
+}
+
+fn an_create(context: *CrustContext) -> *AnStage {
+    var stage: *AnStage = crust_try_alloc(context, sizeof(AnStage), alignof(AnStage)) as *AnStage;
+    if stage != null(*AnStage) {
+        stage -> context = context;
+    }
+    return stage;
+}
+
+fn an_name_length(text: *u8) -> usize {
+    var i: usize = 0usize;
+    while rr_name_start(text[i]) {
+        var start: usize = i;
+        while rr_name_continue(text[i]) {
+            i = i + 1usize;
+        }
+        if rr_keyword(text + start as isize, i - start) != null(*CrustReaderKeyword) {
+            return 0usize;
+        }
+        if text[i] == 0u8 {
+            return i;
+        }
+        if text[i] != RR_DOT as u8 {
+            return 0usize;
+        }
+        i = i + 1usize;
+    }
+    return 0usize;
+}
+
+fn an_register(stage: *AnStage, text: *u8, targets: u32, repeatable: bool) -> bool {
+    var context: *CrustContext = stage -> context;
+    var size: usize = an_name_length(text);
+    var all: u32 = AN_FUNCTION | AN_EXTERN | AN_RECORD | AN_CONST | AN_VARIABLE;
+    if size == 0usize || targets == 0u32 || (targets & ~all) != 0u32 {
+        crust_set_error(
+            context,
+            null(*CrustSource),
+            0usize,
+            "invalid annotation registration"
+        );
+        return false;
+    }
+    var name: *CrustName = crust_try_intern(context, text, size);
+    if name == null(*CrustName) {
+        return false;
+    }
+    if crust_map_get(&stage -> rules, name as usize) != null(*u8) {
+        crust_set_error(
+            context,
+            null(*CrustSource),
+            0usize,
+            "annotation already registered"
+        );
+        return false;
+    }
+    var rule: *AnRule = crust_try_alloc(context, sizeof(AnRule), alignof(AnRule)) as *AnRule;
+    if rule == null(*AnRule) {
+        return false;
+    }
+    rule -> targets = targets;
+    rule -> repeatable = repeatable;
+    return crust_try_map_set(context, &stage -> rules, name as usize, rule as *u8);
+}
+
+fn an_matches(name: *CrustName, text: *u8) -> bool {
+    var i: usize = 0usize;
+    while i < name -> size {
+        if name -> text[i] != text[i] {
+            return false;
+        }
+        i = i + 1usize;
+    }
+    return text[i] == 0u8;
+}
+
+fn an_declarations(stage: *AnStage, node: *CrustDecl) -> *AnAnnotation {
+    return crust_map_get(&stage -> nodes, node as usize) as *AnAnnotation;
+}
+
+fn an_statements(stage: *AnStage, node: *CrustStmt) -> *AnAnnotation {
+    return crust_map_get(&stage -> nodes, node as usize) as *AnAnnotation;
+}
+
+fn an_find(item: *AnAnnotation, text: *u8) -> *AnAnnotation {
+    while item != null(*AnAnnotation) && !an_matches(item -> name, text) {
+        item = item -> next;
+    }
+    return item;
+}
+
+fn an_argument(item: *AnAnnotation, index: usize) -> *AnArgument {
+    var arg: *AnArgument = item -> arguments;
+    while arg != null(*AnArgument) && index != 0usize {
+        arg = arg -> next;
+        index = index - 1usize;
+    }
+    return arg;
+}
+
+fn an_named(item: *AnAnnotation, text: *u8) -> *AnArgument {
+    var arg: *AnArgument = item -> arguments;
+    while arg != null(*AnArgument) {
+        if arg -> name != null(*CrustName) && an_matches(arg -> name, text) {
+            return arg;
+        }
+        arg = arg -> next;
+    }
+    return arg;
+}
+
+fn an_clone_declaration(src: *AnStage, dst: *AnStage, from: *CrustDecl, to: *CrustDecl) -> bool {
+    var list: *AnAnnotation = an_declarations(src, from);
+    return list == null(*AnAnnotation) || crust_try_map_set(
+        dst -> context,
+        &dst -> nodes,
+        to as usize,
+        list as *u8
+    );
+}
+
+fn an_clone_statement(src: *AnStage, dst: *AnStage, from: *CrustStmt, to: *CrustStmt) -> bool {
+    var list: *AnAnnotation = an_statements(src, from);
+    return list == null(*AnAnnotation) || crust_try_map_set(
+        dst -> context,
+        &dst -> nodes,
+        to as usize,
+        list as *u8
+    );
+}

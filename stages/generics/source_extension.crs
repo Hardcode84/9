@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Load the generic and reader models before these composition interfaces.
+extern fn gp_hooks(program: *GsProgram, hooks: *CrustReaderHooks) -> unit = "gp_hooks";
 extern fn gp_read_range_with_hooks(
     program: *GsProgram,
     source: *CrustSource,

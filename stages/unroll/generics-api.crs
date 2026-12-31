@@ -4,3 +4,9 @@
 extern fn gu_init(program: *GsProgram, budget: u64) -> bool = "gu_init";
 extern fn gu_read(program: *GsProgram, source: *CrustSource) -> bool = "gu_read";
 extern fn gu_check(program: *GsProgram) -> bool = "gu_check";
+// Supply one outer hook set. Its next pointer must be null.
+extern fn gu_read_with_hook(
+    program: *GsProgram,
+    source: *CrustSource,
+    outer: *CrustReaderHooks
+) -> bool = "gu_read_with_hook";

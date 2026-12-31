@@ -38,6 +38,10 @@ expression, type, or function ending. Each set has its own `user` pointer and
 handled result wins. A null callback or an unhandled result tries the next set.
 The standard production runs when every set returns unhandled.
 
+With a hook chain, the lexer accepts `@` as `RR_AT`. Select the optional
+[annotation stage](../annotations/README.md) to read declaration and local
+variable annotations. With null hooks, the reader retains the seed grammar.
+
 For independent extensions, use the optional
 [composition stage](../composition/README.md). It checks selection callbacks
 before parsing. An ambiguous token requires an explicit resolver. The root

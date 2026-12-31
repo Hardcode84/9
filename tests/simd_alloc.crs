@@ -34,15 +34,16 @@ fn simd_attempt(library: *CrustSource, client: *CrustSource, state: *SimdAlloc) 
     };
     var program: GsProgram = uninit;
     gp_init(&program, &allocator, 100u64);
+    var tags: *AnStage = an_create(&program.syntax);
     var backend: SimdBackend = uninit;
-    var ok: bool = gu_init(&program, 1048576u64) && gu_read(&program, library) && gu_read(
+    var ok: bool = tags != null(*AnStage) && gu_init(&program, 1048576u64) && simd_read_library(
         &program,
-        client
-    ) && gu_check(&program) && llvm_simd_init(&backend, &program.context) && simd_register(
+        library,
+        tags
+    ) && gu_read(&program, client) && gu_check(&program) && llvm_simd_init(
         &backend,
-        &program,
-        program.syntax.units
-    );
+        &program.context
+    ) && simd_register(&backend, &program, tags);
     var diagnostic: bool = program.syntax.error_count != 0usize || program.context.error_count != 0usize;
     gp_destroy(&program);
     return state -> live == 0usize && ok == (state -> failed == 0usize) && ok != diagnostic;

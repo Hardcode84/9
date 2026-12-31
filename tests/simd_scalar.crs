@@ -8,18 +8,29 @@ var session: *StageSession = stage_open(run, "..", "../build/stage-cache");
 host_source(run, "../stages/generics/model.crs");
 host_source(run, "../stages/generics/source_model.crs");
 host_source(run, "../stages/generics/source_api.crs");
+host_source(run, "../stages/reader/model.crs");
+host_source(run, "../stages/annotations/model.crs");
+host_source(run, "../stages/annotations/api.crs");
 host_source(run, "../stages/unroll/generics-api.crs");
-if session == null(*StageSession) || !stage_import(session, "stages/unroll/generics-package.crs") {
+if session == null(*StageSession) || !stage_import(session, "stages/annotations/package.crs") || !stage_import(
+    session,
+    "stages/unroll/generics-package.crs"
+) {
     return 1i32;
 };
+host_source(run, "../stages/simd/api.crs");
+host_source(run, "../lib/simd/register.crs");
 var program: GsProgram = uninit;
 gp_init(&program, null(*CrustAllocator), 40u64);
+var tags: *AnStage = an_create(&program.syntax);
 var library: *CrustSource = host_input(run, "../lib/simd/simd.crs", 1u64);
 var input: *CrustSource = host_input(run, run -> argv[0usize], 2u64);
-var success: bool = library != null(*CrustSource) && input != null(*CrustSource) && gu_init(
+var success: bool = library != null(*CrustSource) && input != null(*CrustSource) && tags != null(
+    *AnStage
+) && gu_init(&program, 1048576u64) && simd_read_library(&program, library, tags) && gu_read(
     &program,
-    1048576u64
-) && gu_read(&program, library) && gu_read(&program, input) && gu_check(&program);
+    input
+) && gu_check(&program);
 var entry: *CrustDecl = gp_find(&program, "main");
 if success && entry != null(*CrustDecl) {
     var evaluator: *u8 = crust_eval_create(&program.context, null(*CrustEvalOptions));

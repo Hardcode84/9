@@ -46,6 +46,10 @@ class Suite:
     def layouts(self):
         cases = (
             (b"", b""),
+            (
+                b"@ test @gpu . tag(n=1)fn f()->unit{@align(8)var x:u32=0u32;}",
+                b"@test\n@gpu.tag(n = 1)\nfn f() -> unit {\n    @align(8)\n    var x: u32 = 0u32;\n}\n",
+            ),
             (b"const f64x:f64=1.25e-300f64;", b"const f64x: f64 = 1.25e-300f64;\n"),
             (b"const v:f32=1.25e-3f32;", b"const v: f32 = 1.25e-3f32;\n"),
             (b" \r\n\t", b""),

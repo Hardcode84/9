@@ -36,6 +36,9 @@ To use integer parameters in bounds, import [generics-package.crs](generics-pack
 Use `gp_init` or `gp_init_target`, then `gu_init`, `gu_read` for each input,
 and `gu_check`. This adapter specializes generic declarations, expands the
 loops, and checks the concrete program. Use `gp_destroy` to release both contexts.
+Load the [reader model](../reader/model.crs) before the generic unroll API.
+Use `gu_read_with_hook` to supply one outer hook set for an input. Set its
+`next` pointer to null. The adapter supplies the generic and loop hooks.
 See the [SIMD example](../../examples/simd/main.crs).
 
 The stage charges each copied statement, expression, and initializer to the

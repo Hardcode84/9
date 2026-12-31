@@ -67,15 +67,21 @@ link and execution commands. It uses Bun on Linux.
 
 ## Register operations
 
-1. Read the library first. Keep its syntax unit. Read the client and call
-   `gu_check`. Stop on any error.
+1. Load the [annotation stage](../../stages/annotations/README.md) and
+   the [generic unroll adapter](../../stages/unroll/README.md).
+   After `gu_init`, call `an_create(&program.syntax)`. Supply the result to
+   `simd_read_library(&program, library, tags)`. Use this table only for
+   the selected library. Call `gu_read` for each client and then `gu_check`.
+   Stop on any error.
 2. Select the [LLVM package](../../stages/llvm/simd/package.crs) or its
    [wasm32 variant](../../stages/llvm/simd/wasm32-package.crs).
    Call `llvm_simd_init` with the checked context.
-3. Call [simd_register](register.crs) with the backend, program, and library
-   unit. This helper selects instances by their original definition in that
-   unit. For a different provider, use the [callbacks](../../stages/simd/api.crs)
-   directly. Register the concrete records before the functions.
+3. Call [simd_register](register.crs) with the backend, program, and annotation
+   table. The helper selects each instance by its original definition.
+   Use `@simd.vector` and `@simd.mask` on the two generic records.
+   Use `@simd.operation(add)` on a function for addition. The argument
+   must be an operation name from the table above. For a different provider,
+   use the [callbacks](../../stages/simd/api.crs) directly. Register the concrete records before the functions.
 4. Call `llvm_simd_build`. This freezes the registrations. Keep the program and
    providers live until the call returns. The program context owns the tables.
 

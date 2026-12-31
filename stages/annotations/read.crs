@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: Apache-2.0
+
+domain AnArena(AnParser);
+record AnParser {
+    reader: *CrustReader;
+    item: **AnAnnotation;
+    argument: **AnArgument;
+    names: *CrustMap;
+}
+opaque scoped;
+
+fn an_kind(p: read AnParser) -> u32 access(edit, AnArena) {
+    return p.reader -> token.kind;
+}
+
+fn an_advance(p: read AnParser) -> bool access(edit, AnArena) {
+    return rr_next(p.reader);
+}
+
+fn an_close(p: read AnParser) -> bool access(edit, AnArena) {
+    return rr_expect(p.reader, RR_RPAREN, "expected ',' or ')' after annotation argument");
+}
+
+fn an_bad_argument(p: read AnParser) -> bool access(edit, AnArena) {
+    rr_error(
+        p.reader,
+        p.reader -> token.offset,
+        "expected annotation identifier or literal"
+    );
+    return false;
+}
+
+fn an_path(r: *CrustReader) -> *CrustName {
+    var name: *CrustName = rr_name(r);
+    if name == null(*CrustName) || r -> token.kind != RR_DOT {
+        return name;
+    }
+    var path: CsText = make CsText {
+        data: null(*u8),
+        size: 0usize,
+        capacity: 0usize
+    };
+    cs_bytes(r -> context, &path, name -> text, name -> size);
+    while rr_take(r, RR_DOT) {
+        name = rr_name(r);
+        if name == null(*CrustName) {
+            return name;
+        }
+        cs_bytes(r -> context, &path, ".", 1usize);
+        cs_bytes(r -> context, &path, name -> text, name -> size);
+    }
+    if r -> failed || r -> context -> error_count != 0usize {
+        return null(*CrustName);
+    }
+    return crust_try_intern(r -> context, path.data, path.size);
+}
+
+fn an_start(p: read AnParser) -> bool access(edit, AnArena) {
+    var r: *CrustReader = p.reader;
+    var node: *AnAnnotation = rr_alloc(r, sizeof(AnAnnotation), alignof(AnAnnotation)) as *AnAnnotation;
+    if node == null(*AnAnnotation) {
+        return false;
+    }
+    node -> loc = make CrustLoc {
+        source: r -> source,
+        offset: r -> token.offset
+    };
+    if !rr_next(r) {
+        return false;
+    }
+    node -> name = an_path(r);
+    if node -> name == null(*CrustName) {
+        return false;
+    }
+    (*p.item) -> next = node;
+    *p.item = node;
+    *p.argument = null(*AnArgument);
+    *p.names = make CrustMap {
+        entries: null(*CrustMapEntry),
+        count: 0usize,
+        capacity: 0usize
+    };
+    return true;
+}
+
+fn an_push_value(p: read AnParser) -> bool access(edit, AnArena) {
+    var r: *CrustReader = p.reader;
+    var arg: *AnArgument = rr_alloc(r, sizeof(AnArgument), alignof(AnArgument)) as *AnArgument;
+    if arg == null(*AnArgument) {
+        return false;
+    }
+    arg -> value = r -> token;
+    var item: *AnAnnotation = *p.item;
+    if *p.argument == null(*AnArgument) {
+        item -> arguments = arg;
+    } else {
+        (*p.argument) -> next = arg;
+    }
+    * p.argument = arg;
+    item -> argument_count = item -> argument_count + 1usize;
+    return rr_next(r);
+}
+
+fn an_set_named(p: read AnParser) -> bool access(edit, AnArena) {
+    var arg: *AnArgument = *p.argument;
+    var key: usize = arg -> value.name as usize;
+    if crust_map_get(p.names, key) != null(*u8) {
+        rr_error(p.reader, arg -> value.offset, "duplicate named annotation argument");
+        return false;
+    }
+    if !crust_try_map_set(p.reader -> context, p.names, key, arg as *u8) {
+        rr_allocation_failed(p.reader);
+        return false;
+    }
+    arg -> name = arg -> value.name;
+    arg -> value = p.reader -> token;
+    return rr_next(p.reader);
+}
+
+fn an_list(r: *CrustReader) -> *AnAnnotation {
+    var head: AnAnnotation = uninit;
+    head.next = null(*AnAnnotation);
+    var tail: *AnAnnotation = &head;
+    var last: *AnArgument = null(*AnArgument);
+    var names: CrustMap = uninit;
+    domain AnArena {
+        edit AnArena {
+            var parser: AnParser = make AnParser {
+                reader: r,
+                item: &tail,
+                argument: &last,
+                names: &names
+            };
+            if an_parse(read parser) {
+                return head.next;
+            }
+        }
+    }
+    r -> failed = true;
+    return null(*AnAnnotation);
+}

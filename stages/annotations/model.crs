@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const AN_FUNCTION: u32 = 1u32;
+const AN_EXTERN: u32 = 2u32;
+const AN_RECORD: u32 = 4u32;
+const AN_CONST: u32 = 8u32;
+const AN_VARIABLE: u32 = 16u32;
+
+record AnStage {
+    context: *CrustContext;
+    rules: CrustMap;
+    nodes: CrustMap;
+}
+
+record AnAnnotation {
+    loc: CrustLoc;
+    name: *CrustName;
+    arguments: *AnArgument;
+    next: *AnAnnotation;
+    argument_count: usize;
+}
+
+record AnArgument {
+    value: CrustReaderToken;
+    name: *CrustName;
+    next: *AnArgument;
+}

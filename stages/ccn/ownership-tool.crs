@@ -9,4 +9,7 @@ stage_export_as(stage, "ccn_ownership_main", "crust_tool_main");
 stage_sources_since(stage, raw_begin, "raw");
 stage_source_with_option(stage, "../unroll/read.crs", "trusted");
 stage_source_with_option(stage, "../unroll/parse.crs", "");
+stage_source_with_option(stage, "../annotations/model.crs", "raw");
+stage_source_with_option(stage, "../annotations/read.crs", "trusted");
+stage_source_with_option(stage, "../annotations/parse.crs", "");
 stage_include(stage, "../ownership/compile.crs");

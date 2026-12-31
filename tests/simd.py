@@ -251,6 +251,27 @@ def main():
         if os.name != "nt":
             run(clang, "--no-default-config", "-O2", ir, "-o", exe)
             run(exe)
+        provider = source.with_name("provider.crs")
+        paths = [
+            Path(os.path.relpath(f, ROOT / "tests")).as_posix() for f in (provider, source, ir)
+        ]
+        library = (ROOT / "lib/simd/simd.crs").read_text()
+        client = (EXAMPLE / "program.crs").read_text()
+        for old, new in (("simd_add", "plus"), ("Simd", "Lanes")):
+            library = library.replace(old, new)
+            client = client.replace(old, new)
+        source.write_text(client)
+        provider.write_text(library)
+        run(*api, "provider", *paths)
+        assert "fadd <8 x double>" in ir.read_text()
+        provider.write_text(library.replace("@simd.operation(add)", ""))
+        run(*api, "provider", *paths)
+        assert "fadd <8 x double>" not in ir.read_text()
+        provider.write_text(library.replace("operation(sub)", "operation(typo)"))
+        run(*api, "provider", *paths, reject="invalid SIMD annotation")
+        source.write_text("@simd.operation(add) fn fake()->unit{}")
+        compile_source("emit", ir, reject="expected a declaration")
+
         samples = [
             ("floating", floating(), "fcmp une <4 x float>"),
             ("integrate", (EXAMPLE / "program.crs").read_text(), "fmul <8 x double>"),

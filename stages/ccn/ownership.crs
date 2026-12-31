@@ -5,6 +5,31 @@ record CcnReader {
     loops: UnStage;
 }
 
+fn ccn_variable(r: *CrustReader, user: *u8) -> *CrustStmt {
+    if r -> token.kind != RR_AT || an_list(r) == null(*AnAnnotation) {
+        return null(*CrustStmt);
+    }
+    if r -> token.kind != RR_VAR {
+        rr_error(r, r -> token.offset, "expected 'var' after local annotation");
+        return null(*CrustStmt);
+    }
+    return rr_statement(r);
+}
+
+fn ccn_declaration(reader: *CrustReader, owned: *CfStage, program: *OgProgram) -> *CrustDecl {
+    if reader -> token.kind == RR_AT {
+        if an_list(reader) == null(*AnAnnotation) {
+            return null(*CrustDecl);
+        }
+        return rr_declaration(reader);
+    }
+    var d: *CrustDecl = cf_declaration(reader, owned as *u8);
+    if d == null(*CrustDecl) && !reader -> failed {
+        d = og_read_declaration(reader, program as *u8);
+    }
+    return d;
+}
+
 // Read ownership, generics, loop expansion, and owned unions. Root actions remain data.
 fn ccn_ownership_action(
     context: *CrustContext,
@@ -31,8 +56,17 @@ fn ccn_ownership_action(
     var extension: OgExtension = uninit;
     cf_extension(&owned, &extension, ul_read_layout);
     extension.hooks.next = &hooks;
+    var annotations: CrustReaderHooks = make CrustReaderHooks {
+        next: &extension.hooks,
+        function_end: null(fn(*CrustReader, *CrustDecl, *u8) -> bool),
+        user: null(*u8),
+        declaration: null(fn(*CrustReader, *u8) -> *CrustDecl),
+        statement: ccn_variable,
+        prefix: null(fn(*CrustReader, *u8) -> *CrustExpr),
+        type_syntax: null(fn(*CrustReader, *u8) -> *CrustTypeSyntax)
+    };
     var reader: CrustReader = uninit;
-    if !rr_init(&reader, context, source, begin, end, &extension.hooks) {
+    if !rr_init(&reader, context, source, begin, end, &annotations) {
         return false;
     }
     * action = make CrustAction {
@@ -43,10 +77,7 @@ fn ccn_ownership_action(
     if reader.token.kind == RR_EOF {
         return true;
     }
-    action -> declaration = cf_declaration(&reader, &owned as *u8);
-    if action -> declaration == null(*CrustDecl) && !reader.failed {
-        action -> declaration = og_read_declaration(&reader, program as *u8);
-    }
+    action -> declaration = ccn_declaration(&reader, &owned, program);
     if action -> declaration == null(*CrustDecl) && !reader.failed {
         if reader.token.kind == RR_CONST {
             action -> declaration = rr_standard_declaration(&reader);

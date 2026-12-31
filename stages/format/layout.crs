@@ -84,7 +84,7 @@ fn fm_paren_space(layout: *FmLayout, previous: usize) -> bool {
 fn fm_tight(current: u32, previous: u32) -> bool {
     return current == RR_COMMA || current == RR_SEMICOLON || current == RR_COLON || fm_close(
         current
-    ) || current == RR_DOT || previous == RR_DOT;
+    ) || current == RR_DOT || previous == RR_DOT || previous == RR_AT;
 }
 fn fm_space(layout: *FmLayout, index: usize) -> bool {
     if fm_join_hazard(layout, index) {
@@ -141,13 +141,31 @@ fn fm_break(layout: *FmLayout, index: usize, closing: bool) -> bool {
     }
     return previous == RR_RBRACE && !fm_brace_continuation(layout, index);
 }
+fn fm_after_annotation(layout: *FmLayout, index: usize) -> bool {
+    if fm_kind(layout, index) != RR_AT && layout -> result -> lexical.spans[index].kind != HL_KEYWORD {
+        return false;
+    }
+    var cursor: usize = index - 1usize;
+    if fm_kind(layout, cursor) == RR_RPAREN {
+        var open: usize = layout -> tokens[cursor - layout -> first].mate;
+        if open == layout -> first {
+            return false;
+        }
+        cursor = open - 1usize;
+    }
+    while cursor >= layout -> first + 2usize && fm_kind(layout, cursor - 1usize) == RR_DOT {
+        cursor = cursor - 2usize;
+    }
+    return cursor > layout -> first && fm_kind(layout, cursor - 1usize) == RR_AT;
+}
+
 fn fm_before(layout: *FmLayout, index: usize, closing: bool) -> unit {
     if index == layout -> first {
         return;
     }
     var spans: *HlSpan = layout -> result -> lexical.spans;
     var gap: usize = fm_gap(layout, index);
-    var newline: bool = fm_break(layout, index, closing);
+    var newline: bool = fm_break(layout, index, closing) || fm_after_annotation(layout, index);
     if spans[index].kind == HL_COMMENT {
         newline = gap != 0usize;
     }

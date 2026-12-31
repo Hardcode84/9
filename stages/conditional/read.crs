@@ -20,12 +20,18 @@ fn cf_read_test(reader: *CrustReader, test: *CfTest) -> unit {
     rr_expect(reader, RR_INTEGER, "expected a typed integer tag or constant");
 }
 
+// The adapter pairs each conditional reader with its generic ownership reader.
+fn cf_program(reader: *CrustReader, user: *u8) -> *OgProgram {
+    var hooks: *CrustReaderHooks = reader -> hooks;
+    while hooks -> user != user {
+        hooks = hooks -> next;
+    }
+    return hooks -> next -> user as *OgProgram;
+}
+
 fn cf_type(reader: *CrustReader, user: *u8) -> *CrustTypeSyntax {
     var stage: *CfStage = user as *CfStage;
-    var syntax: *CrustTypeSyntax = og_read_type(
-        reader,
-        (*(*(*reader).hooks).next).user
-    );
+    var syntax: *CrustTypeSyntax = og_read_type(reader, cf_program(reader, user) as *u8);
     if syntax == null(*CrustTypeSyntax) && (*reader).token.kind == RR_TYPE {
         syntax = rr_standard_type(reader);
     }
@@ -69,7 +75,7 @@ fn cf_declaration(reader: *CrustReader, user: *u8) -> *CrustDecl {
         }
         (*reader).token.kind = RR_RECORD;
     }
-    var program: *OgProgram = (*(*(*reader).hooks).next).user as *OgProgram;
+    var program: *OgProgram = cf_program(reader, user);
     var decl: *CrustDecl = og_read_declaration(reader, program as *u8);
     if decl == null(*CrustDecl) {
         return null(*CrustDecl);

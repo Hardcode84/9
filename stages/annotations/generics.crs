@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record AnGenerics {
+    source: *AnStage;
+    output: *AnStage;
+}
+
+fn an_generic_declaration(clone: *GsClone, from: *CrustDecl, to: *CrustDecl) -> unit {
+    var env: *GpEnvironment = clone -> user as *GpEnvironment;
+    var tags: *AnGenerics = env -> program -> clone_user as *AnGenerics;
+    an_clone_declaration(tags -> source, tags -> output, from, to);
+}
+
+fn an_generic_statement(clone: *GsClone, from: *CrustStmt, to: *CrustStmt) -> unit {
+    var env: *GpEnvironment = clone -> user as *GpEnvironment;
+    var tags: *AnGenerics = env -> program -> clone_user as *AnGenerics;
+    an_clone_statement(tags -> source, tags -> output, from, to);
+}
+
+// Supply a fresh generic program. Keep tags live until gp_destroy.
+fn an_generic_init(program: *GsProgram, tags: *AnGenerics) -> bool {
+    tags -> source = an_create(&program -> syntax);
+    tags -> output = an_create(&program -> context);
+    if tags -> source == null(*AnStage) || tags -> output == null(*AnStage) {
+        return false;
+    }
+    program -> clone_user = tags as *u8;
+    program -> clone_declaration = an_generic_declaration;
+    program -> clone_statement = an_generic_statement;
+    return true;
+}
+
+fn an_generic_read(program: *GsProgram, input: *CrustSource) -> bool {
+    var tags: *AnGenerics = program -> clone_user as *AnGenerics;
+    var annotations: CrustReaderHooks = uninit;
+    var generics: CrustReaderHooks = uninit;
+    an_hooks(tags -> source, &annotations);
+    gp_hooks(program, &generics);
+    annotations.next = &generics;
+    return gp_read_with_hooks(program, input, &annotations);
+}

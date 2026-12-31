@@ -102,6 +102,7 @@ def main():
             b"Yes(y){emit(y);} No{trap;}}} Empty{}} call(v);"
         ),
         "unroll": b"record V!(T:number,N:usize) where N!=0usize {x:[T;N];} unroll i in 0usize..N { f(i); }",
+        "annotations": b"@gpu.tag(n=1) fn tag()->unit{@watch var gpu:u32=0u32;}",
         "identifiers": (
             b"unroll(in); where(number); "
             b"fn let(when:i32)->i32{return when;} let(7i32); match(v); when(x);"
@@ -186,6 +187,11 @@ def main():
         assert [s for s, k, m in spans if k == "variable" and m == 1] == bindings
     for name in (b"Result", b"Box", b"File", b"cell_new"):
         assert (name, "variable", 0) in results["bindings"]
+    tags = results["annotations"]
+    assert tags.count((b"@", "operator", 0)) == 2
+    for name in (b"gpu", b"tag", b"watch"):
+        assert (name, "property", 0) in tags
+    assert (b"tag", "function", 1) in tags and (b"gpu", "variable", 1) in tags
     for word in (b"unroll", b"in", b"where"):
         assert (word, "keyword", 0) in results["unroll"]
     assert (b"number", "type", 0) in results["unroll"]

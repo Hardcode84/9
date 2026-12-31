@@ -3,6 +3,11 @@
 const GP_READING: u32 = 0u32;
 const GP_LOWERED: u32 = 1u32;
 const GP_CHECKED: u32 = 2u32;
+const GP_OWNERSHIP_CHECKED: u32 = 3u32;
+
+fn gp_is_checked(program: *GsProgram) -> bool {
+    return program -> state == GP_CHECKED || program -> state == GP_OWNERSHIP_CHECKED;
+}
 
 // Use a namespace distinct from all source and imported declaration identities.
 fn gp_init(program: *GsProgram, allocator: *CrustAllocator, namespace: u64) -> unit {
@@ -367,7 +372,7 @@ fn gp_check(program: *GsProgram) -> bool {
     if !gp_lower(program) {
         return false;
     }
-    if (*program).state == GP_CHECKED {
+    if gp_is_checked(program) {
         return true;
     }
     if !crust_collect(&(*program).context) || !crust_resolve(&(*program).context) || !gp_check_arguments(
@@ -385,7 +390,7 @@ fn gp_find(program: *GsProgram, name: *u8) -> *CrustDecl {
     if (*program).syntax.error_count != 0usize || (*context).error_count != 0usize {
         return null(*CrustDecl);
     }
-    if (*program).state == GP_CHECKED {
+    if gp_is_checked(program) {
         var interned: *CrustName = crust_try_intern(context, name, gs_length(name));
         if interned == null(*CrustName) {
             return null(*CrustDecl);
@@ -406,7 +411,7 @@ fn gp_find(program: *GsProgram, name: *u8) -> *CrustDecl {
 
 // Enumerate each completed specialization once. All returned facts borrow the program.
 fn gp_instances(program: *GsProgram) -> *GpInstance {
-    if program -> state != GP_CHECKED {
+    if !gp_is_checked(program) {
         crust_set_error(
             &program -> context,
             null(*CrustSource),

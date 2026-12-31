@@ -178,8 +178,50 @@ fn clone_unknown_kind(which: u32) -> bool {
     return success;
 }
 
+fn clone_check_order(contract: bool, raw: bool) -> bool {
+    var text: *u8 = "extern fn get()->u32=\"get\"; fn run!(T)()->unit{get();}";
+    if contract {
+        text = "extern fn get()->u32 foreign(scalar)=\"get\"; fn run!(T)()->unit{get();}";
+    }
+    var source: CrustSource = make CrustSource {
+        path: "provider",
+        bytes: text,
+        size: clone_length(text),
+        identity: 1u64
+    };
+    var request: CrustSource = make CrustSource {
+        path: "entry",
+        bytes: "run!(u32)",
+        size: clone_length("run!(u32)"),
+        identity: 2u64
+    };
+    var program: OgProgram = uninit;
+    og_init(&program, null(*CrustAllocator), 40u64, null(*OgExtension));
+    var ok: bool = og_read(&program, &source, false) && gp_request(
+        &program.generics,
+        &request
+    ) != null(*GpRequest);
+    if raw {
+        ok = ok && gp_check(&program.generics) && !og_check(&program) && c_equal(
+            &program.generics.context.error[0usize],
+            "ownership generic program has already been lowered"
+        );
+    } else if contract {
+        ok = ok && og_check(&program) && og_check(&program) && program.resources.first_global != null(
+            *RsGlobal
+        ) && gp_instances(&program.generics) != null(*GpInstance);
+    } else {
+        ok = ok && !og_check(&program);
+    }
+    og_destroy(&program);
+    return ok;
+}
+
 fn main(argc: i32, argv: **u8) -> i32 {
-    if argc != 1i32 {
+    if argc != 1i32 || !clone_check_order(false, false) || !clone_check_order(false, true) || !clone_check_order(
+        true,
+        false
+    ) {
         return 1i32;
     }
     var text: *u8 = "domain Graph(Box); record Plain{value:i32;} resource Box!(Element){value:Element;} opaque drop destroy!(Element); fn destroy!(Element)(box:mut Box!(Element))->unit access(reclaim,Graph) {} fn borrow!(Element)(box:read Box!(Element))->read Element access(read,Graph) from box.value{return read box.value;} fn write!(Element)(box:mut Box!(Element),value:Element)->unit access(edit,Graph) modifies(Box!(Element).value){box.value=move value;} resource Ticket!(Element){handle:isize;} owns(handle=-1isize) drop dispose!(Element); fn dispose!(Element)(ticket:mut Ticket!(Element))->unit{ticket.handle=-1isize;} extern fn take(value:isize)->unit foreign(move value:Ticket!(Plain).handle)=\"consume\"; extern fn trace(value:i32)->unit foreign(scalar)=\"trace\"; fn exercise(box:mut Box!(Plain))->unit access(edit,Graph){read Graph{defer trace(1i32);var view:read Plain=borrow!(Plain)(read box);drop view;}write!(Plain)(box,make Plain{value:2i32});}";

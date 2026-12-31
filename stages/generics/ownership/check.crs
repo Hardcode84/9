@@ -65,7 +65,7 @@ fn og_prepare_check(program: *OgProgram) -> bool {
     if (*program).generics.syntax.error_count != 0usize || (*program).generics.context.error_count != 0usize {
         return false;
     }
-    if (*program).generics.state == GP_CHECKED {
+    if (*program).generics.state == GP_OWNERSHIP_CHECKED {
         return true;
     }
     if (*program).generics.state != GP_READING {
@@ -86,13 +86,13 @@ fn og_prepare_check(program: *OgProgram) -> bool {
 }
 
 fn og_finish_check(program: *OgProgram) -> bool {
-    if program -> generics.state == GP_CHECKED {
+    if program -> generics.state == GP_OWNERSHIP_CHECKED {
         return true;
     }
     if !og_check_indexed(program) || !og_checked_receipts(program) {
         return false;
     }
-    (*program).generics.state = GP_CHECKED;
+    (*program).generics.state = GP_OWNERSHIP_CHECKED;
     return true;
 }
 

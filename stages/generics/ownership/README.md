@@ -115,8 +115,11 @@ resource, ownership, and generic model declarations, then this stage's
    state for each program. Keep the callbacks and configuration fixed.
 2. Call `og_read` or `og_read_range` for each source. The stage captures the
    source bytes. Select trust with that read operation.
-3. Call `og_check`. The checked raw program, including cleanup calls and jumps,
-   is in `generics.context`.
+   Use `gp_request` on `program.generics` for an explicit specialization.
+3. Call `og_check`. An earlier call to `gp_lower` or `gp_check` on the embedded
+   program prevents ownership checking. Repeated calls to `og_check` after
+   success preserve the result. Read the checked raw program, including
+   cleanup calls and jumps, from `generics.context`.
 4. Pass these bodies to the selected backend. Call `og_destroy` after all
    consumers have finished.
 

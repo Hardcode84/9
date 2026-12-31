@@ -107,7 +107,7 @@ fn gp_instance_argument(
     index: usize,
     out: *GpArgument
 ) -> bool {
-    if program -> state != GP_CHECKED || instance == null(*GpInstance) || index >= instance -> count {
+    if !gp_is_checked(program) || instance == null(*GpInstance) || index >= instance -> count {
         crust_set_error(
             &program -> context,
             null(*CrustSource),

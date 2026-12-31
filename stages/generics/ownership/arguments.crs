@@ -201,6 +201,7 @@ fn og_conditional_records(arguments: *OgArguments) -> bool {
     return !os_failed(check);
 }
 
+// The ownership stage must have resolved domains.
 fn og_arguments(program: *OgProgram) -> bool {
     var arguments: OgArguments = uninit;
     arguments.visited = make CrustMap {
@@ -209,7 +210,6 @@ fn og_arguments(program: *OgProgram) -> bool {
         capacity: 0usize
     };
     os_check_init(&arguments.check, &(*program).ownership, null(*OsFunction));
-    os_resolve_domains(&arguments.check);
     var instance: *GpInstance = (*program).generics.instances;
     while instance != null(*GpInstance) && !os_failed(&arguments.check) {
         var index: usize = 0usize;

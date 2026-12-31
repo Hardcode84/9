@@ -43,6 +43,10 @@ fn os_join_slot(
 ) -> unit access(edit, OsLifetime) {
     var a: OsHeld = os_state_bound(read left, read slots);
     var b: OsHeld = os_state_bound(read right, read slots);
+    if os_same_binding(read a, read b) {
+        os_select_binding(mut check, mut target, read slots, read a);
+        return;
+    }
     var object: OsPayload = os_slot_payload(read slots);
     var absent_left: bool = os_has_payload(read object) && os_absent_storage(
         mut check,
@@ -60,7 +64,7 @@ fn os_join_slot(
         os_select_binding(mut check, mut target, read slots, read b);
         return;
     }
-    if absent_right || os_same_binding(read a, read b) {
+    if absent_right {
         os_select_binding(mut check, mut target, read slots, read a);
         return;
     }

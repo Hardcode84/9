@@ -396,18 +396,24 @@ fn os_check(stage: *OsStage) -> bool {
     var check: OsCheck = uninit;
     os_check_init(&check, stage, null(*OsFunction));
     os_resolve_domains(&check);
+    return !os_failed(&check) && os_check_resolved(&check);
+}
+
+// All domains in this stage must be resolved.
+fn os_check_resolved(check: *OsCheck) -> bool {
+    var stage: *OsStage = check -> stage;
     var global: *RsGlobal = (*(*stage).resources).first_global;
-    while global != null(*RsGlobal) && !os_failed(&check) {
+    while global != null(*RsGlobal) && !os_failed(check) {
         if (*(*global).source).kind == CRUST_D_RECORD {
-            os_validate_record(&check, global);
+            os_validate_record(check, global);
         }
         global = (*global).next;
     }
-    os_resolve_functions(&check);
+    os_resolve_functions(check);
     if os_check_bodies(stage) {
-        os_check_transfers(&check);
+        os_check_transfers(check);
     }
-    return !os_failed(&check);
+    return !os_failed(check);
 }
 
 fn os_check_bodies(stage: *OsStage) -> bool {

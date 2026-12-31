@@ -45,9 +45,15 @@ fn og_check_indexed(program: *OgProgram) -> bool {
             stage
         ) && os_check_bodies(stage);
     }
-    return og_lower_mixed(program) && os_lower(stage) && og_arguments(program) && og_instance_receipts(
-        program
-    ) && os_verify(stage);
+    if !og_lower_mixed(program) || !os_lower(stage) {
+        return false;
+    }
+    var check: OsCheck = uninit;
+    os_check_init(&check, stage, null(*OsFunction));
+    os_resolve_domains(&check);
+    return !os_failed(&check) && og_arguments(program) && og_instance_receipts(program) && os_check_resolved(
+        &check
+    );
 }
 
 fn og_lower_mixed(program: *OgProgram) -> bool {

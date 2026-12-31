@@ -133,6 +133,9 @@ fn ownership_program(
 }
 
 fn os_erase_domains(stage: *OsStage) -> unit {
+    if stage -> domains.count == 0usize {
+        return;
+    }
     // Domain declarations remain in the source interface, with no target storage.
     var unit_value: *CrustUnit = (*(*(*stage).resources).context).units;
     while unit_value != null(*CrustUnit) {

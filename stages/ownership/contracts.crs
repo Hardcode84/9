@@ -116,6 +116,9 @@ fn os_writes(contract: *OsFunction, field: *CrustField) -> bool {
 }
 
 fn os_resolve_domains(check: *OsCheck) -> unit {
+    if check -> stage -> domains.count == 0usize {
+        return;
+    }
     var global: *RsGlobal = (*(*(*check).stage).resources).first_global;
     while global != null(*RsGlobal) && !os_failed(check) {
         var schema: *OsDomain = crust_map_get(

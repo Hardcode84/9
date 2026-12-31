@@ -48,6 +48,7 @@ var seed_sources: [*u8; _] = {
     "../../stages/asm/model.crs",
     "../../stages/asm/output.crs",
     "../../stages/asm/target_linux.crs",
+    "../../stages/asm/float.crs",
     "../../stages/asm/plan.crs",
     "../../stages/asm/emit.crs",
     "../../stages/asm/program.crs",

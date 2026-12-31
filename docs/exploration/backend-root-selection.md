@@ -13,9 +13,12 @@ ordinary Crust calls. Keep the seed and the whole-unit compilation path
 unchanged. A compilation that omits selection pays no cost for its tables.
 
 The [embedded compute example](../../examples/shader/embedded/README.md)
-implements the first experiment. It selects one concrete compute entry
-and a C host executable. The other adapters, generic entry requests and
-multiple configurations in this document are proposals.
+selects concrete compute entries and one native host executable. The
+[host adapters](../../stages/selection/native.crs) support C, LLVM and
+x86-64 assembly. Each [request](../../stages/shader/embed/model.crs)
+pairs one entry with a scalar host operation and a device configuration.
+Generic entry requests and selection across imported libraries remain
+proposals.
 
 ## Example and current behavior
 
@@ -142,8 +145,10 @@ program supplies the invocation count, execution policy, resources and
 bindings. Validate each configuration separately. Reject conflicts.
 Keep each configuration unchanged through emission.
 
-For the first experiment, use one entry and one interface. Install the
-interface once before collection. Use the following order.
+Install the interface once before collection. For a mixed program,
+[combine the declarations](../../stages/shader/embed/interfaces.crs) for
+source checking. Keep each descriptor table in its own configuration.
+Use the following order for each input path.
 
 - **Raw seed.** Call [shader_prepare](../../stages/shader/api.crs).
   It checks the entry name and workgroup size immediately. Keep the
@@ -485,11 +490,12 @@ and emitter both support the required operations.
 
 Use the [Vulkan host](../../tests/vulkan/main.crs) and exchange shader.
 The separate builds are the control. The [mixed test](../../tests/shader_embed.py)
-checks the embedded module against the separate binary and runs the
-C host. A manual LLVM host experiment with a constant array confirmed
-the data format only.
+compares the exchange module with the separate binary. It runs C, LLVM
+and assembly hosts with zero, one, two and thirteen selected entries.
+The [benchmark](../../benchmarks/shader-embed/README.md) measures the
+host control and the two-entry program for each backend.
 
-1. Build one mixed program with the C host backend. Check ownership on
+1. Build one mixed program with each native host backend. Check ownership on
    the host client and share `add_two` with the shader. Include a resource
    with cleanup on success and early exit. Require exactly one destruction
    on each applicable path. Validate the embedded module and dispatch

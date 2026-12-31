@@ -5,12 +5,39 @@ if !stage_setup(run, "../../..") {
     return 1i32;
 };
 host_source(run, "../../../stages/shader/model.crs");
+host_source(run, "../../../stages/selection/model.crs");
+host_source(run, "../../../stages/shader/embed/model.crs");
 host_source(run, "../../../stages/shader/embed/api.crs");
+extern fn strcmp(a: *u8, b: *u8) -> i32 = "strcmp";
 extern fn puts(message: *u8) -> i32 = "puts";
-if run -> argc < 4i32 || run -> argc > 6i32 {
+if run -> argc < 4i32 || run -> argc > 8i32 {
     puts(
-        "usage: crust examples/shader/embedded/main.crs LLVM_DIRECTORY SPIRV_VAL VULKAN_LIBRARY OUTPUT [PROGRAM [PROVIDER]]"
+        "usage: crust examples/shader/embedded/main.crs LLVM_DIRECTORY SPIRV_VAL VULKAN_LIBRARY OUTPUT [c|asm|llvm CLANG_DIRECTORY] [PROGRAM [PROVIDER]]"
     );
+    return 1i32;
+};
+var backend: RootBackend = make RootBackend {
+    kind: ROOT_C,
+    llvm_directory: null(*u8)
+};
+var first: usize = 4usize;
+if run -> argc > 4i32 {
+    if strcmp(run -> argv[4usize], "llvm") == 0i32 && run -> argc >= 6i32 {
+        backend.kind = ROOT_LLVM;
+        backend.llvm_directory = run -> argv[5usize];
+        first = 6usize;
+    } else {
+        if strcmp(run -> argv[4usize], "asm") == 0i32 {
+            backend.kind = ROOT_ASM;
+        } else if strcmp(run -> argv[4usize], "c") != 0i32 {
+            puts("expected c, asm or llvm CLANG_DIRECTORY");
+            return 1i32;
+        }
+        first = 5usize;
+    }
+};
+if run -> argc as usize > first + 2usize {
+    puts("too many source paths");
     return 1i32;
 };
 var stages: *StageSession = stage_open(run, "../../..", "../../../build/stage-cache");
@@ -43,7 +70,7 @@ var config: ShaderConfig = make ShaderConfig {
     interface_count: 0usize,
     stage: SHADER_COMPUTE,
     resources: &resources[0usize],
-    entry: null(*u8),
+    entry: "compute",
     llvm_directory: run -> argv[0usize],
     validator: run -> argv[1usize],
     resource_count: countof(resources),
@@ -53,6 +80,24 @@ var config: ShaderConfig = make ShaderConfig {
     status_set: 0u32,
     status_binding: 1u32,
     preserve_denorms: false
+};
+var other: [ShaderResource; _] = {
+    resources[0usize]
+};
+other[0usize].name = "other";
+var second: ShaderConfig = config;
+second.entry = "scale";
+second.resources = &other[0usize];
+second.resource_count = countof(other);
+var requests: [ShaderRequest; _] = {
+    make ShaderRequest {
+        config: config,
+        operation: "exchange"
+    },
+    make ShaderRequest {
+        config: second,
+        operation: "multiply"
+    }
 };
 var flags: [*u8; _] = {
     "-O0"
@@ -98,11 +143,11 @@ while index < countof(paths) {
         return 1i32;
     }
     var path: *u8 = host_path(run, paths[index]);
-    if index == 0usize && run -> argc >= 5i32 {
-        path = run -> argv[4usize];
+    if index == 0usize && run -> argc as usize > first {
+        path = run -> argv[first];
     }
-    if index + 1usize == countof(paths) && run -> argc == 6i32 {
-        path = run -> argv[5usize];
+    if index + 1usize == countof(paths) && run -> argc as usize == first + 2usize {
+        path = run -> argv[first + 1usize];
     }
     if path == null(*u8) || !cache_read(run -> context, path, &sources[index]) {
         return 1i32;
@@ -112,7 +157,9 @@ while index < countof(paths) {
 };
 if !shader_embed(
     run -> context,
-    &config,
+    &backend,
+    &requests[0usize],
+    countof(requests),
     &sources[0usize],
     &sources[1usize],
     &sources[2usize],

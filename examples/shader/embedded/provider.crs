@@ -1,9 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 fn exchange(a: f32, b: f32, c: f32, d: f32) -> i32 {
+    return dispatch_module(
+        shader_words_compute(),
+        shader_byte_count_compute(),
+        a,
+        b,
+        c,
+        d
+    );
+}
+fn multiply(a: f32, b: f32, c: f32, d: f32) -> i32 {
+    return dispatch_module(shader_words_scale(), shader_byte_count_scale(), a, b, c, d);
+}
+fn dispatch_module(words: *u32, size: usize, a: f32, b: f32, c: f32, d: f32) -> i32 {
     var code: Input = make Input {
-        bytes: shader_words() as *u8,
-        size: shader_byte_count()
+        bytes: words as *u8,
+        size: size
     };
     var expected: [f32; _] = {
         a,

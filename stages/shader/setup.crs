@@ -170,6 +170,14 @@ fn sp_accessor(out: *CBuffer, resource: *ShaderResource, write: bool) -> unit {
     c_buffer_text(out, "\";\n");
 }
 fn sp_prelude(stage: *SpStage, identity: u64) -> bool {
+    var source: *CrustSource = sp_prelude_source(stage, identity);
+    return source != null(*CrustSource) && crust_read(
+        ll_context(&stage -> llvm),
+        source,
+        &stage -> builtins
+    );
+}
+fn sp_prelude_source(stage: *SpStage, identity: u64) -> *CrustSource {
     var out: CBuffer = uninit;
     ll_buffer(&stage -> llvm, &out);
     c_buffer_text(
@@ -196,7 +204,7 @@ fn sp_prelude(stage: *SpStage, identity: u64) -> bool {
         alignof(CrustSource)
     ) as *CrustSource;
     if source == null(*CrustSource) || !ll_ok(&stage -> llvm) {
-        return false;
+        return null(*CrustSource);
     }
     var bytes: *u8 = crust_try_copy_string(
         ll_context(&stage -> llvm),
@@ -204,7 +212,7 @@ fn sp_prelude(stage: *SpStage, identity: u64) -> bool {
         out.size
     );
     if bytes == null(*u8) {
-        return false;
+        return null(*CrustSource);
     }
     * source = make CrustSource {
         path: "shader-interface",
@@ -212,5 +220,5 @@ fn sp_prelude(stage: *SpStage, identity: u64) -> bool {
         size: out.size,
         identity: identity
     };
-    return crust_read(ll_context(&stage -> llvm), source, &stage -> builtins);
+    return source;
 }

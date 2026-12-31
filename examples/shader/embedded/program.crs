@@ -26,12 +26,21 @@ fn compute() -> unit {
     values_store(index, scratch_load(lane ^ 1u32));
 }
 
+@shader.compute(local_size = 4)
+fn scale() -> unit {
+    var index: u32 = shader_global_x();
+    other_store(index, add_two(other_load(index)) * 2f32);
+}
+
 fn main(argc: i32, argv: **u8) -> i32 {
     var ticket: Dispatch = make Dispatch {
         marker: 10i32
     };
     if argc != 1i32 {
         return 2i32;
+    }
+    if multiply(6f32, 8f32, 10f32, 12f32) != 0i32 {
+        return 1i32;
     }
     return exchange(add_two(2f32), add_two(1f32), add_two(4f32), add_two(3f32));
 }

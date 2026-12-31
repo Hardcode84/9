@@ -787,11 +787,17 @@ fn x64_prepare_declaration(program: *CrustX64Program, declaration: *CrustDecl) -
     return crust_x64_try_prepare_function(program, function);
 }
 
-fn x64_prepare_units(program: *CrustX64Program, aliases: bool) -> bool {
+fn x64_prepare_units(program: *CrustX64Program, aliases: bool, selected: *CrustMap) -> bool {
     var unit_value: *CrustUnit = (*(*program).context).units;
     while unit_value != null(*CrustUnit) {
         var declaration: *CrustDecl = (*unit_value).declarations;
         while declaration != null(*CrustDecl) {
+            if selected != null(*CrustMap) && crust_map_get(selected, declaration as usize) == null(
+                *u8
+            ) {
+                declaration = declaration -> next;
+                continue;
+            }
             if aliases {
                 if (*declaration).kind != CRUST_D_RECORD && !x64_prepare_alias(
                     program,
@@ -822,6 +828,17 @@ fn crust_x64_prepare_with_bodies(
     bodies: *CrustX64Body,
     count: usize
 ) -> bool {
+    return x64_prepare_selection(ctx, result, entry, bodies, count, null(*CrustMap));
+}
+
+fn x64_prepare_selection(
+    ctx: *CrustContext,
+    result: **CrustX64Program,
+    entry: *CrustDecl,
+    bodies: *CrustX64Body,
+    count: usize,
+    selected: *CrustMap
+) -> bool {
     if (*ctx).builtins[CRUST_T_USIZE as usize].size != 8u64 {
         crust_set_error(
             ctx,
@@ -843,7 +860,7 @@ fn crust_x64_prepare_with_bodies(
     (*program).context = ctx;
     (*program).entry = entry;
     (*program).next_identity = 1u64;
-    if !x64_prepare_units(program, true) {
+    if !x64_prepare_units(program, true, selected) {
         return false;
     }
     if entry != null(*CrustDecl) && !x64_prepare_alias(program, entry, false) {
@@ -852,7 +869,7 @@ fn crust_x64_prepare_with_bodies(
     if !x64_register_bodies(program, bodies, count) {
         return false;
     }
-    if !x64_prepare_units(program, false) || !x64_choose_prefix(program) {
+    if !x64_prepare_units(program, false, selected) || !x64_choose_prefix(program) {
         return false;
     }
     * result = program;

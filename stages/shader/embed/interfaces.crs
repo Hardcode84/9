@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn embed_configurations(p: *EmbedProgram, total: *usize) -> bool {
+    var ctx: *CrustContext = p -> resources.context;
+    var i: usize = 0usize;
+    while i < p -> count {
+        var item: *EmbedEntry = &p -> entries[i];
+        if item -> kernel == null(*CrustDecl) {
+            return native_error(ctx, "missing @shader.compute entry");
+        }
+        if item -> operation == null(*CrustDecl) {
+            return embed_error(
+                ctx,
+                &item -> kernel -> loc,
+                "missing module operation in interface"
+            );
+        }
+        var stage: SpStage = uninit;
+        sp_init(&stage, ctx, &item -> config);
+        var ok: bool = sp_config(&stage);
+        ll_destroy(&stage.llvm);
+        if !ok {
+            return false;
+        }
+        if item -> config.resource_count > ~0usize - *total {
+            return native_error(ctx, "too many shader resources");
+        }
+        * total = *total + item -> config.resource_count;
+        i = i + 1usize;
+    }
+    return true;
+}
+
+fn embed_union(p: *EmbedProgram, all: *ShaderConfig) -> bool {
+    var ctx: *CrustContext = p -> resources.context;
+    var total: usize = 0usize;
+    if !embed_configurations(p, &total) {
+        return false;
+    }
+    * all = p -> entries[0usize].config;
+    if p -> count == 1usize || total == 0usize {
+        return true;
+    }
+    all -> resources = crust_try_grow_array(
+        ctx,
+        null(*u8),
+        0usize,
+        total,
+        sizeof(ShaderResource),
+        alignof(ShaderResource)
+    ) as *ShaderResource;
+    var names: *CrustMap = crust_try_alloc(ctx, sizeof(CrustMap), alignof(CrustMap)) as *CrustMap;
+    if all -> resources == null(*ShaderResource) || names == null(*CrustMap) {
+        return false;
+    }
+    all -> resource_count = 0usize;
+    var i: usize = 0usize;
+    while i < p -> count {
+        var config: *ShaderConfig = &p -> entries[i].config;
+        var j: usize = 0usize;
+        while j < config -> resource_count {
+            var r: *ShaderResource = &config -> resources[j];
+            var key: *CrustName = crust_try_intern(ctx, r -> name, c_length(r -> name));
+            if key == null(*CrustName) {
+                return false;
+            }
+            var prev: *ShaderResource = crust_map_get(names, key as usize) as *ShaderResource;
+            if prev == null(*ShaderResource) {
+                if !crust_try_map_set(ctx, names, key as usize, r as *u8) {
+                    return false;
+                }
+                all -> resources[all -> resource_count] = *r;
+                all -> resource_count = all -> resource_count + 1usize;
+            } else if prev -> kind != r -> kind {
+                return embed_error(
+                    ctx,
+                    &p -> entries[i].kernel -> loc,
+                    "incompatible resource declarations for compute entries"
+                );
+            }
+            j = j + 1usize;
+        }
+        i = i + 1usize;
+    }
+    return true;
+}
+
+fn embed_builtins(p: *EmbedProgram) -> bool {
+    var ctx: *CrustContext = p -> resources.context;
+    var all: ShaderConfig = uninit;
+    if !embed_union(p, &all) {
+        return false;
+    }
+    var identity: u64 = p -> entry -> unit_identity ^ 1u64;
+    if identity == p -> entries[0usize].operation -> unit_identity {
+        identity = identity ^ 2u64;
+    }
+    var stage: SpStage = uninit;
+    sp_init(&stage, ctx, &all);
+    var source: *CrustSource = sp_prelude_source(&stage, identity);
+    ll_destroy(&stage.llvm);
+    if source == null(*CrustSource) || !os_read(
+        &p -> ownership,
+        source,
+        0usize,
+        source -> size
+    ) {
+        return false;
+    }
+    var d: *CrustDecl = ctx -> last_unit -> declarations;
+    while d != null(*CrustDecl) {
+        var contract: *OsFunction = crust_map_get(&p -> ownership.functions, d as usize) as *OsFunction;
+        contract -> foreign = OS_SCALAR;
+        if !crust_try_map_set(ctx, &p -> builtins, d as usize, d as *u8) {
+            return false;
+        }
+        d = d -> next;
+    }
+    return true;
+}

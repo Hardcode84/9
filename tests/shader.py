@@ -6,6 +6,8 @@ import argparse
 import os
 import shlex
 import struct
+import subprocess
+import sys
 from pathlib import Path
 
 from shader_atomics import check_atomic_interfaces, check_atomics
@@ -31,7 +33,23 @@ def main():
     parser.add_argument("--profile", choices=("linux_x64", "windows_x64"), default="linux_x64")
     parser.add_argument("--cc", default="cc")
     parser.add_argument("--wgsl-validator", type=Path)
+    parser.add_argument("--host-llvm", type=Path)
     args = parser.parse_args()
+    host_llvm = args.host_llvm
+    if host_llvm is None:
+        host_llvm = Path(
+            subprocess.check_output(
+                [
+                    sys.executable,
+                    "tools/fetch_llvm.py",
+                    "release",
+                    "--locked",
+                    "--profile",
+                    args.profile,
+                ],
+                text=True,
+            ).strip()
+        )
     build = args.build.resolve()
     work = build / "shader-tests"
     if args.profile == "windows_x64":
@@ -340,7 +358,9 @@ fn compute()->unit {
             env=environment,
         )
         if name == "exchange":
-            check_embedding(host, llvm, tools, output.read_bytes(), environment)
+            check_embedding(
+                host, llvm, tools, output.read_bytes(), environment, host_llvm.resolve()
+            )
     fault_native, fault_environment = host.failures(native)
     fixture = work / "zero-shared.expected"
     for fault, status, diagnostic in (

@@ -30,6 +30,14 @@ fn llvm_emit_stage(
         process_status: 0i32
     };
     var success: bool = c_driver_validate(&driver) && ll_emit(stage, entry);
+    return llvm_finish(stage, &driver, success, compile);
+}
+fn llvm_finish(
+    stage: *LlStage,
+    driver: *CDriver,
+    success: bool,
+    compile: fn(*CDriver, *u8, *u8, u32) -> bool
+) -> i32 {
     if success {
         c_buffer_bytes(
             &stage -> memory.header,
@@ -38,5 +46,5 @@ fn llvm_emit_stage(
         );
         success = ll_ok(stage);
     }
-    return c_driver_finish(&driver, success, compile);
+    return c_driver_finish(driver, success, compile);
 }

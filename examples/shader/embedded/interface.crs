@@ -1,3 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
 
 extern fn exchange(a: f32, b: f32, c: f32, d: f32) -> i32 foreign(scalar) = "vulkan_exchange";
+extern fn multiply(a: f32, b: f32, c: f32, d: f32) -> i32 foreign(scalar) = "vulkan_multiply";

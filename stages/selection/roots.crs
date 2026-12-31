@@ -165,12 +165,16 @@ fn root_statements(set: *RootSet, from: *RootUse, s: *CrustStmt, depth: usize) -
     return true;
 }
 
-// The input must contain checked, final host statements. Keep provider descriptors live.
+// Use fresh output units with final checked statements. Unnamed definitions
+// become private. Keep imported provider descriptors live through emission.
 fn root_collect(set: *RootSet, units: *CrustUnit) -> bool {
     var u: *CrustUnit = units;
     while u != null(*CrustUnit) {
         var d: *CrustDecl = u -> declarations;
         while d != null(*CrustDecl) {
+            if d -> link_name == null(*u8) && d -> kind != CRUST_D_EXTERN {
+                d -> link_name = "";
+            }
             if !crust_try_map_set(set -> context, &set -> local, d as usize, d as *u8) {
                 return false;
             }

@@ -482,7 +482,7 @@ check-tutorials: all test-tools
 .PHONY: check-shader
 check-shader: all test-tools
 	python3 tests/prepare.py --build $(BUILD) --compile-package tests/shader_alloc_package.crs --output $(BUILD)/shader-alloc$(EXE) --cflags='$(CFLAGS)' --ldflags='$(BUILD)/libcrust0.a $(BUILD)/libcrust0_host.a $(LDFLAGS)'
-	python3 tests/shader.py --profile $(PROFILE) --build $(BUILD) --cc '$(CC)' --llvm '$(LLVM_DIRECTORY)' --spirv-tools '$(SPIRV_TOOLS)' $(if $(VULKAN_INCLUDE),--vulkan-include '$(VULKAN_INCLUDE)') $(if $(VULKAN_LIBRARY),--vulkan-library '$(VULKAN_LIBRARY)') $(if $(WGSL_VALIDATOR),--wgsl-validator '$(WGSL_VALIDATOR)')
+	python3 tests/shader.py --profile $(PROFILE) --build $(BUILD) --cc '$(CC)' --llvm '$(LLVM_DIRECTORY)' --spirv-tools '$(SPIRV_TOOLS)' $(if $(CRUST_LLVM_DIRECTORY),--host-llvm '$(CRUST_LLVM_DIRECTORY)') $(if $(VULKAN_INCLUDE),--vulkan-include '$(VULKAN_INCLUDE)') $(if $(VULKAN_LIBRARY),--vulkan-library '$(VULKAN_LIBRARY)') $(if $(WGSL_VALIDATOR),--wgsl-validator '$(WGSL_VALIDATOR)')
 
 
 ifeq ($(PROFILE),windows_x64)

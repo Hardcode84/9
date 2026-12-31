@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Pair the annotated entry in config.entry with one scalar host operation.
+record ShaderRequest {
+    config: ShaderConfig;
+    operation: *u8;
+}

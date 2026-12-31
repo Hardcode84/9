@@ -466,12 +466,16 @@ fn ll_emit_binding(stage: *LlStage, binding: *LlBinding) -> unit {
     );
     ll_function(stage, binding, internal);
 }
-fn ll_bind_units(stage: *LlStage) -> unit {
+fn ll_bind_units(stage: *LlStage, selected: *CrustMap) -> unit {
     var unit_value: *CrustUnit = ll_context(stage) -> units;
     while unit_value != null(*CrustUnit) && ll_ok(stage) {
         var declaration: *CrustDecl = unit_value -> declarations;
         while declaration != null(*CrustDecl) && ll_ok(stage) {
-            if declaration -> kind != CRUST_D_RECORD {
+            if declaration -> kind != CRUST_D_RECORD && (
+                selected == null(*CrustMap) || crust_map_get(selected, declaration as usize) != null(
+                    *u8
+                )
+            ) {
                 ll_bind(stage, declaration, true);
             }
             declaration = declaration -> next;
@@ -482,6 +486,9 @@ fn ll_bind_units(stage: *LlStage) -> unit {
 // Emit complete checked raw bodies. Keep input storage live through stage destruction.
 // Empty native names select private definitions. Output buffers belong to the stage.
 fn ll_emit(stage: *LlStage, entry: *CrustDecl) -> bool {
+    return ll_emit_selection(stage, entry, null(*CrustMap));
+}
+fn ll_emit_selection(stage: *LlStage, entry: *CrustDecl, selected: *CrustMap) -> bool {
     if ll_context(stage) -> builtins[CRUST_T_USIZE as usize].size != LLVM_ADDRESS_BYTES {
         ll_error(stage, "LLVM target address width differs from the checked profile");
         return false;
@@ -493,7 +500,7 @@ fn ll_emit(stage: *LlStage, entry: *CrustDecl) -> bool {
     if !ll_install_entry(stage, entry) {
         return false;
     }
-    ll_bind_units(stage);
+    ll_bind_units(stage, selected);
     var entry_name: *u8 = null(*u8);
     if entry != null(*CrustDecl) && ll_ok(stage) {
         entry_name = ll_global(stage, entry);

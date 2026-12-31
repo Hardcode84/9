@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Build a checked host executable and one compute entry. The scalar interface
-// declares the trusted provider operation. Keep all sources and flags live until return.
+// Build a checked host executable. Give each compute entry one request.
+// For zero requests, supply an empty interface.
+// Keep the scalar interface, provider sources, requests and flags live until return.
 extern fn shader_embed(
     context: *CrustContext,
-    config: *ShaderConfig,
+    backend: *RootBackend,
+    requests: *ShaderRequest,
+    request_count: usize,
     program: *CrustSource,
     interface: *CrustSource,
     provider: *CrustSource,

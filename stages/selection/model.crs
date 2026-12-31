@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+
+const ROOT_C: u32 = 0u32;
+const ROOT_LLVM: u32 = 1u32;
+const ROOT_ASM: u32 = 2u32;
+
+record RootBackend {
+    llvm_directory: *u8;
+    kind: u32;
+}

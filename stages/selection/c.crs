@@ -6,11 +6,7 @@ fn root_c_bind(stage: *CStage, set: *RootSet) -> bool {
         var d: *CrustDecl = u -> declarations;
         while d != null(*CrustDecl) {
             if d -> kind != CRUST_D_RECORD && root_contains(set, d) {
-                var name: *u8 = d -> link_name;
-                if name == null(*u8) {
-                    name = "";
-                }
-                if c_bind_link(stage, d, d -> kind != CRUST_D_EXTERN, name) == null(*CBinding) {
+                if c_bind(stage, d, d -> kind != CRUST_D_EXTERN) == null(*CBinding) {
                     return false;
                 }
             }

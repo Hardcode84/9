@@ -1,16 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
+record EmbedEntry {
+    config: ShaderConfig;
+    kernel: *CrustDecl;
+    operation: *CrustDecl;
+    path: *u8;
+    accessor: *CrustDecl;
+}
+
 record EmbedProgram {
     resources: RsStage;
     ownership: OsStage;
-    config: ShaderConfig;
     globals: CrustMap;
-    device_decls: CrustMap;
+    kernels: CrustMap;
+    operations: CrustMap;
+    exports: CrustMap;
+    builtins: CrustMap;
+    backend: *RootBackend;
     host: *RootSet;
-    device: *RootSet;
-    builtins: *CrustUnit;
-    kernel: *CrustDecl;
-    operation: *CrustDecl;
+    entries: *EmbedEntry;
+    count: usize;
     entry: *CrustDecl;
 }
 
@@ -19,10 +28,67 @@ fn embed_error(ctx: *CrustContext, loc: *CrustLoc, message: *u8) -> bool {
     return false;
 }
 
+fn embed_register(ctx: *CrustContext, map: *CrustMap, name: *u8, value: *u8) -> bool {
+    var key: *CrustName = crust_try_intern(ctx, name, c_length(name));
+    if key == null(*CrustName) {
+        return false;
+    }
+    if crust_map_get(map, key as usize) != null(*u8) {
+        return native_error(ctx, "duplicate shader entry or module operation");
+    }
+    return crust_try_map_set(ctx, map, key as usize, value);
+}
+
+fn embed_requests(p: *EmbedProgram, requests: *ShaderRequest, count: usize) -> bool {
+    var ctx: *CrustContext = p -> resources.context;
+    if count == 0usize {
+        return true;
+    }
+    if requests == null(*ShaderRequest) {
+        return native_error(ctx, "expected compute shader requests");
+    }
+    p -> entries = crust_try_grow_array(
+        ctx,
+        null(*u8),
+        0usize,
+        count,
+        sizeof(EmbedEntry),
+        alignof(EmbedEntry)
+    ) as *EmbedEntry;
+    if p -> entries == null(*EmbedEntry) {
+        return false;
+    }
+    p -> count = count;
+    var i: usize = 0usize;
+    while i < count {
+        var item: *EmbedEntry = &p -> entries[i];
+        item -> config = requests[i].config;
+        if item -> config.stage != SHADER_COMPUTE || !sp_identifier(item -> config.entry) || !sp_identifier(
+            requests[i].operation
+        ) {
+            return native_error(ctx, "expected a compute entry and a scalar operation name");
+        }
+        if !embed_register(ctx, &p -> kernels, item -> config.entry, item as *u8) || !embed_register(
+            ctx,
+            &p -> operations,
+            requests[i].operation,
+            item as *u8
+        ) {
+            return false;
+        }
+        i = i + 1usize;
+    }
+    return true;
+}
+
 fn embed_tag(p: *EmbedProgram, d: *CrustDecl, tag: *AnAnnotation) -> bool {
     var ctx: *CrustContext = p -> resources.context;
-    if p -> kernel != null(*CrustDecl) {
-        return embed_error(ctx, &tag -> loc, "expected one compute entry");
+    var item: *EmbedEntry = crust_map_get(&p -> kernels, d -> name as usize) as *EmbedEntry;
+    if item == null(*EmbedEntry) {
+        return embed_error(ctx, &tag -> loc, "no configuration for @shader.compute entry");
+    }
+    if item -> kernel != null(*CrustDecl) {
+        return embed_error(ctx, &tag -> loc, "duplicate compute entry");
     }
     var size: *AnArgument = an_named(tag, "local_size");
     if tag -> argument_count != 1usize || size == null(*AnArgument) || size -> value.kind != RR_COUNT || size -> value.integer == 0u64 || size -> value.integer > 128u64 {
@@ -35,19 +101,11 @@ fn embed_tag(p: *EmbedProgram, d: *CrustDecl, tag: *AnAnnotation) -> bool {
     if d -> param_count != 0usize || d -> syntax_type -> kind != CRUST_T_UNIT {
         return embed_error(ctx, &tag -> loc, "shader entry requires fn()->unit");
     }
-    if p -> config.local_size != 0u32 && p -> config.local_size != size -> value.integer as u32 {
+    if item -> config.local_size != 0u32 && item -> config.local_size != size -> value.integer as u32 {
         return embed_error(ctx, &tag -> loc, "conflicting compute workgroup sizes");
     }
-    if p -> config.entry != null(*u8) && !c_equal(p -> config.entry, d -> name -> text) {
-        return embed_error(
-            ctx,
-            &tag -> loc,
-            "configured entry differs from annotated compute entry"
-        );
-    }
-    p -> config.local_size = size -> value.integer as u32;
-    p -> config.entry = d -> name -> text;
-    p -> kernel = d;
+    item -> config.local_size = size -> value.integer as u32;
+    item -> kernel = d;
     return true;
 }
 
@@ -74,23 +132,23 @@ fn embed_read(p: *EmbedProgram, source: *CrustSource) -> bool {
         }
         d = d -> next;
     }
-    if p -> kernel == null(*CrustDecl) {
-        return native_error(ctx, "missing @shader.compute entry");
-    }
     if p -> entry == null(*CrustDecl) || !c_driver_is_entry(p -> entry) {
         return native_error(ctx, "expected main(i32, **u8) -> i32");
     }
     return true;
 }
 
-fn embed_interface(p: *EmbedProgram, source: *CrustSource) -> bool {
+fn embed_operation(p: *EmbedProgram, d: *CrustDecl) -> bool {
     var ctx: *CrustContext = p -> resources.context;
-    if !os_read(&p -> ownership, source, 0usize, source -> size) {
-        return false;
-    }
-    var d: *CrustDecl = ctx -> last_unit -> declarations;
-    if d == null(*CrustDecl) || d -> next != null(*CrustDecl) || d -> kind != CRUST_D_EXTERN {
-        return native_error(ctx, "the module interface requires one scalar extern");
+    var item: *EmbedEntry = crust_map_get(&p -> operations, d -> name as usize) as *EmbedEntry;
+    if d -> kind != CRUST_D_EXTERN || item == null(*EmbedEntry) || item -> operation != null(
+        *CrustDecl
+    ) {
+        return embed_error(
+            ctx,
+            &d -> loc,
+            "expected one scalar extern for each module operation"
+        );
     }
     var contract: *OsFunction = crust_map_get(&p -> ownership.functions, d as usize) as *OsFunction;
     if contract -> foreign != OS_SCALAR {
@@ -103,57 +161,61 @@ fn embed_interface(p: *EmbedProgram, source: *CrustSource) -> bool {
         }
         param = param -> next;
     }
-    p -> operation = d;
-    return true;
+    item -> operation = d;
+    return embed_register(ctx, &p -> exports, d -> link_name, d as *u8);
 }
 
-fn embed_builtins(p: *EmbedProgram) -> bool {
+fn embed_interface(p: *EmbedProgram, source: *CrustSource) -> bool {
     var ctx: *CrustContext = p -> resources.context;
-    var identity: u64 = p -> kernel -> unit_identity ^ 1u64;
-    if identity == p -> operation -> unit_identity {
-        identity = identity ^ 2u64;
-    }
-    p -> builtins = shader_prepare(p -> device -> context, &p -> config, identity);
-    if p -> builtins == null(*CrustUnit) {
-        return false;
-    }
-    var source: *CrustSource = p -> builtins -> source;
     if !os_read(&p -> ownership, source, 0usize, source -> size) {
         return false;
     }
-    var raw: *CrustDecl = p -> builtins -> declarations;
     var d: *CrustDecl = ctx -> last_unit -> declarations;
     while d != null(*CrustDecl) {
-        var contract: *OsFunction = crust_map_get(&p -> ownership.functions, d as usize) as *OsFunction;
-        contract -> foreign = OS_SCALAR;
-        if !crust_try_map_set(ctx, &p -> device_decls, d as usize, raw as *u8) {
+        if !embed_operation(p, d) {
             return false;
         }
         d = d -> next;
-        raw = raw -> next;
+    }
+    return true;
+}
+
+fn embed_host_decl(p: *EmbedProgram, g: *RsGlobal) -> bool {
+    var ctx: *CrustContext = p -> resources.context;
+    var d: *CrustDecl = g -> source;
+    if crust_map_get(&p -> kernels, d -> name as usize) != null(*u8) || crust_map_get(
+        &p -> builtins,
+        d as usize
+    ) != null(*u8) {
+        return root_forbid(p -> host, g -> lowered);
+    }
+    if d -> kind == CRUST_D_EXTERN {
+        var key: *CrustName = crust_try_intern(ctx, d -> link_name, c_length(d -> link_name));
+        if key == null(*CrustName) {
+            return false;
+        }
+        var operation: *CrustDecl = crust_map_get(&p -> exports, key as usize) as *CrustDecl;
+        if operation != null(*CrustDecl) {
+            if operation != d {
+                return embed_error(ctx, &d -> loc, "duplicate native module operation");
+            }
+            var item: *EmbedEntry = crust_map_get(&p -> operations, d -> name as usize) as *EmbedEntry;
+            item -> operation = g -> lowered;
+        }
     }
     return true;
 }
 
 fn embed_host_roots(p: *EmbedProgram) -> bool {
     var ctx: *CrustContext = p -> resources.context;
-    var global: *RsGlobal = p -> resources.first_global;
-    while global != null(*RsGlobal) {
-        var d: *CrustDecl = global -> source;
-        if d == p -> kernel || crust_map_get(&p -> device_decls, d as usize) != null(*u8) {
-            if !root_forbid(p -> host, global -> lowered) {
-                return false;
-            }
-        } else if d -> kind == CRUST_D_EXTERN && d != p -> operation && c_equal(
-            d -> link_name,
-            p -> operation -> link_name
-        ) {
-            return embed_error(ctx, &d -> loc, "duplicate native module operation");
+    var g: *RsGlobal = p -> resources.first_global;
+    while g != null(*RsGlobal) {
+        if !embed_host_decl(p, g) {
+            return false;
         }
-        global = global -> next;
+        g = g -> next;
     }
     p -> entry = rs_global(&p -> resources, p -> entry -> name) -> lowered;
-    p -> operation = rs_global(&p -> resources, p -> operation -> name) -> lowered;
     return root_need(p -> host, p -> entry, null(*RootUse), &p -> entry -> loc) && root_collect(
         p -> host,
         ctx -> units

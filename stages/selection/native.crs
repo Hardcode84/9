@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record RootDriver {
+    driver: CDriver;
+    backend: *RootBackend;
+    assembly: *CrustX64Program;
+}
+
+extern fn root_close(stream: *u8) -> i32 = "fclose";
+
+fn root_assembler(driver: *CDriver, source: *u8, output: *u8, mode: u32) -> bool {
+    var ctx: *CrustContext = driver -> stage -> status.context;
+    var stream: *u8 = asm_open(ctx, source);
+    if stream == null(*u8) {
+        return native_error(ctx, "cannot open temporary assembly output");
+    }
+    var ok: bool = crust_x64_emit_program((driver as *RootDriver) -> assembly, stream);
+    if root_close(stream) != 0i32 {
+        return native_error(ctx, "cannot close temporary assembly output");
+    }
+    if !ok {
+        return false;
+    }
+    var args: **u8 = driver -> command;
+    args[0usize] = "gcc";
+    var i: usize = 0usize;
+    while i < driver -> options -> cflag_count {
+        args[i + 1usize] = driver -> options -> cflags[i];
+        i = i + 1usize;
+    }
+    args[i + 1usize] = "-c";
+    args[i + 2usize] = "-x";
+    args[i + 3usize] = "assembler";
+    args[i + 4usize] = source;
+    args[i + 5usize] = "-o";
+    args[i + 6usize] = output;
+    return c_driver_run(driver, i + 7usize, mode);
+}
+
+fn root_clang(driver: *CDriver, source: *u8, output: *u8, mode: u32) -> bool {
+    return llvm_compile_object(
+        driver,
+        source,
+        output,
+        mode,
+        (driver as *RootDriver) -> backend -> llvm_directory,
+        0u32
+    );
+}
+
+fn root_backend_valid(ctx: *CrustContext, backend: *RootBackend) -> bool {
+    if backend -> kind > ROOT_ASM {
+        return native_error(ctx, "unknown native backend");
+    }
+    if backend -> kind == ROOT_LLVM && (
+        backend -> llvm_directory == null(*u8) || *backend -> llvm_directory == 0u8
+    ) {
+        return native_error(ctx, "LLVM host requires a Clang installation directory");
+    }
+    return true;
+}
+
+// The caller owns the prepared declarations and supplies their final native names.
+fn root_build(
+    backend: *RootBackend,
+    set: *RootSet,
+    entry: *CrustDecl,
+    options: *BackendOptions
+) -> bool {
+    var ctx: *CrustContext = set -> context;
+    if backend -> kind == ROOT_C {
+        return root_c_build(set, ctx, entry, options);
+    }
+    var driver: RootDriver = make RootDriver {
+        driver: make CDriver {
+            stage: null(*CStage),
+            options: options,
+            command: null(**u8),
+            temporary: null(*CDriverTemp),
+            process_status: 0i32
+        },
+        backend: backend,
+        assembly: null(*CrustX64Program)
+    };
+    if backend -> kind == ROOT_LLVM {
+        var llvm: LlStage = uninit;
+        ll_init(&llvm, ctx);
+        driver.driver.stage = &llvm.memory;
+        var valid: bool = ll_emit_selection(&llvm, entry, &set -> uses);
+        var status: i32 = llvm_finish(&llvm, &driver.driver, valid, root_clang);
+        ll_destroy(&llvm);
+        return status == 0i32;
+    }
+    var stage: CStage = uninit;
+    c_stage_init(&stage, ctx);
+    driver.driver.stage = &stage;
+    var ready: bool = x64_prepare_selection(
+        ctx,
+        &driver.assembly,
+        entry,
+        null(*CrustX64Body),
+        0usize,
+        &set -> uses
+    );
+    var result: i32 = c_driver_finish(&driver.driver, ready, root_assembler);
+    c_stage_destroy(&stage);
+    return result == 0i32;
+}

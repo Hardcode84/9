@@ -70,7 +70,7 @@ fn st_attempt(
     return valid && state.live == 0usize;
 }
 fn main(argc: i32, argv: **u8) -> i32 {
-    if argc != 4i32 && argc < 8i32 {
+    if argc != 4i32 && argc < 10i32 {
         return 2i32;
     }
     var resources: [ShaderResource; _] = {
@@ -118,7 +118,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
         status_binding: 1u32,
         preserve_denorms: false
     };
-    if argc >= 8i32 {
+    if argc >= 10i32 {
         var ctx: CrustContext = uninit;
         crust_context_init(&ctx, null(*CrustAllocator));
         var ok: bool = st_embed_inputs(&ctx, &config, argc, argv);

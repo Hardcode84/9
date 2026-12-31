@@ -65,7 +65,13 @@ fn x64_emit_constants(emitter: *CrustX64Emitter) -> unit {
         var declaration: *CrustDecl = (*unit_value).declarations;
         while declaration != null(*CrustDecl) &&!(*emitter).failed {
             if (*declaration).kind == CRUST_D_CONST {
-                x64_default_constant(emitter, declaration);
+                var alias: *CrustX64Alias = crust_map_get(
+                    &emitter -> program -> alias_map,
+                    declaration as usize
+                ) as *CrustX64Alias;
+                if alias != null(*CrustX64Alias) && alias -> definition {
+                    x64_default_constant(emitter, declaration);
+                }
             }
             declaration = (*declaration).next;
         }

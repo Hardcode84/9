@@ -6,6 +6,9 @@ record EmbedReference {
     next: *EmbedReference;
 }
 record EmbedBody {
+    device_decls: CrustMap;
+    device: *RootSet;
+    kernel: *CrustDecl;
     program: *EmbedProgram;
     context: *CrustContext;
     from: *RootUse;
@@ -33,16 +36,36 @@ fn embed_reference(body: *EmbedBody, source: *CrustExpr, target: *CrustExpr) -> 
         return true;
     }
     var d: *CrustDecl = g -> source;
-    if d -> kind == CRUST_D_EXTERN && crust_map_get(&p -> device_decls, d as usize) == null(*u8) {
+    if d != body -> kernel && crust_map_get(&p -> kernels, d -> name as usize) != null(*u8) {
         return root_error(
-            p -> device,
+            body -> device,
+            &source -> loc,
+            body -> from,
+            d,
+            "device reaches another entry: "
+        );
+    }
+    if d -> kind == CRUST_D_EXTERN && crust_map_get(&body -> device_decls, d as usize) == null(
+        *u8
+    ) {
+        if crust_map_get(&p -> builtins, d as usize) != null(*u8) {
+            return root_error(
+                body -> device,
+                &source -> loc,
+                body -> from,
+                d,
+                "missing resource in compute module: "
+            );
+        }
+        return root_error(
+            body -> device,
             &source -> loc,
             body -> from,
             d,
             "device reaches host import: "
         );
     }
-    if !root_need(p -> device, d, body -> from, &source -> loc) {
+    if !root_need(body -> device, d, body -> from, &source -> loc) {
         return false;
     }
     var ref: *EmbedReference = crust_try_alloc(
@@ -195,7 +218,7 @@ fn embed_declaration(body: *EmbedBody, g: *RsGlobal) -> bool {
     copy -> body = embed_statements(body, g -> flow, 0usize);
     return ctx -> error_count == 0usize && crust_try_map_set(
         ctx,
-        &body -> program -> device_decls,
+        &body -> device_decls,
         d as usize,
         copy as *u8
     );
@@ -208,14 +231,14 @@ fn embed_check_device(body: *EmbedBody) -> bool {
     if u == null(*CrustUnit) {
         return false;
     }
-    u -> source = p -> kernel -> loc.source;
+    u -> source = body -> kernel -> loc.source;
     ctx -> last_unit -> next = u;
     ctx -> last_unit = u;
     var tail: **CrustDecl = &u -> declarations;
     var g: *RsGlobal = p -> resources.first_global;
     while g != null(*RsGlobal) {
-        if g -> source -> kind != CRUST_D_EXTERN && root_contains(p -> device, g -> source) {
-            var d: *CrustDecl = crust_map_get(&p -> device_decls, g -> source as usize) as *CrustDecl;
+        if g -> source -> kind != CRUST_D_EXTERN && root_contains(body -> device, g -> source) {
+            var d: *CrustDecl = crust_map_get(&body -> device_decls, g -> source as usize) as *CrustDecl;
             *tail = d;
             tail = &d -> next;
         }
@@ -227,7 +250,7 @@ fn embed_check_device(body: *EmbedBody) -> bool {
     var ref: *EmbedReference = body -> references;
     while ref != null(*EmbedReference) {
         if ref -> expression -> symbol -> decl as *u8 != crust_map_get(
-            &p -> device_decls,
+            &body -> device_decls,
             ref -> source as usize
         ) {
             return embed_error(
@@ -241,25 +264,63 @@ fn embed_check_device(body: *EmbedBody) -> bool {
     return true;
 }
 
-fn embed_device(p: *EmbedProgram) -> bool {
-    if !root_need(p -> device, p -> kernel, null(*RootUse), &p -> kernel -> loc) {
+fn embed_device_builtins(body: *EmbedBody, stage: *SpStage) -> bool {
+    var p: *EmbedProgram = body -> program;
+    if !sp_prelude(stage, body -> kernel -> unit_identity ^ 1u64) {
         return false;
     }
-    var body: EmbedBody = make EmbedBody {
-        program: p,
-        context: p -> device -> context,
-        from: p -> device -> first,
-        references: null(*EmbedReference)
-    };
-    while body.from != null(*RootUse) {
-        var d: *CrustDecl = body.from -> declaration;
+    var raw: *CrustDecl = stage -> builtins -> declarations;
+    while raw != null(*CrustDecl) {
+        var name: *CrustName = embed_name(p -> resources.context, raw -> name);
+        if name == null(*CrustName) {
+            return false;
+        }
+        var source: *CrustDecl = rs_global(&p -> resources, name) -> source;
+        if !crust_try_map_set(
+            body -> context,
+            &body -> device_decls,
+            source as usize,
+            raw as *u8
+        ) {
+            return false;
+        }
+        raw = raw -> next;
+    }
+    return true;
+}
+
+fn embed_device(p: *EmbedProgram, kernel: *CrustDecl, stage: *SpStage) -> bool {
+    var ctx: *CrustContext = ll_context(&stage -> llvm);
+    var body: *EmbedBody = crust_try_alloc(ctx, sizeof(EmbedBody), alignof(EmbedBody)) as *EmbedBody;
+    if body == null(*EmbedBody) {
+        return false;
+    }
+    body -> program = p;
+    body -> kernel = kernel;
+    body -> context = ctx;
+    body -> device = root_set(ctx);
+    if body -> device == null(*RootSet) || !embed_device_builtins(body, stage) || !root_need(
+        body -> device,
+        kernel,
+        null(*RootUse),
+        &kernel -> loc
+    ) {
+        return false;
+    }
+    body -> from = body -> device -> first;
+    while body -> from != null(*RootUse) {
+        var d: *CrustDecl = body -> from -> declaration;
         if d -> kind != CRUST_D_EXTERN && !embed_declaration(
-            &body,
+            body,
             rs_global(&p -> resources, d -> name)
         ) {
             return false;
         }
-        body.from = body.from -> next;
+        body -> from = body -> from -> next;
     }
-    return embed_check_device(&body);
+    if !embed_check_device(body) {
+        return false;
+    }
+    stage -> entry = crust_map_get(&body -> device_decls, kernel as usize) as *CrustDecl;
+    return true;
 }

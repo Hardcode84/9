@@ -2,7 +2,8 @@
 
 fn st_embed_attempt(
     state: *StAllocator,
-    config: *ShaderConfig,
+    requests: *ShaderRequest,
+    backend: *RootBackend,
     inputs: *CrustSource,
     count: usize,
     options: *BackendOptions
@@ -16,7 +17,9 @@ fn st_embed_attempt(
     crust_context_init(&ctx, &allocator);
     var built: bool = shader_embed(
         &ctx,
-        config,
+        backend,
+        requests,
+        2usize,
         inputs,
         &inputs[1usize],
         &inputs[2usize],
@@ -31,12 +34,16 @@ fn st_embed_attempt(
         st_puts(&ctx.error[0usize]);
     }
     crust_context_destroy(&ctx);
+    if state -> live != 0usize {
+        st_puts("embedded build leaked arena storage");
+    }
     return valid && state -> live == 0usize;
 }
 
 fn st_sweep_embedded(
     ctx: *CrustContext,
-    config: *ShaderConfig,
+    requests: *ShaderRequest,
+    backend: *RootBackend,
     inputs: *CrustSource,
     count: usize,
     options: *BackendOptions
@@ -46,7 +53,7 @@ fn st_sweep_embedded(
         fail_at: 0usize,
         live: 0usize
     };
-    if !st_embed_attempt(&state, config, inputs, count, options) {
+    if !st_embed_attempt(&state, requests, backend, inputs, count, options) {
         return false;
     }
     var calls: usize = state.calls;
@@ -57,7 +64,7 @@ fn st_sweep_embedded(
     while state.fail_at < calls {
         state.fail_at = state.fail_at + 1usize;
         state.calls = 0usize;
-        if !st_embed_attempt(&state, config, inputs, count, options) {
+        if !st_embed_attempt(&state, requests, backend, inputs, count, options) {
             return false;
         }
         var current: CrustSource = uninit;
@@ -73,7 +80,7 @@ fn st_sweep_embedded(
 }
 
 fn st_embed_inputs(ctx: *CrustContext, config: *ShaderConfig, argc: i32, argv: **u8) -> bool {
-    var count: usize = (argc - 5i32) as usize;
+    var count: usize = (argc - 7i32) as usize;
     var inputs: *CrustSource = crust_try_grow_array(
         ctx,
         null(*u8),
@@ -87,7 +94,7 @@ fn st_embed_inputs(ctx: *CrustContext, config: *ShaderConfig, argc: i32, argv: *
     }
     var i: usize = 0usize;
     while i < count {
-        if !cache_read(ctx, argv[i + 5usize], &inputs[i]) {
+        if !cache_read(ctx, argv[i + 7usize], &inputs[i]) {
             return false;
         }
         inputs[i].identity = i as u64 + 1u64;
@@ -102,5 +109,32 @@ fn st_embed_inputs(ctx: *CrustContext, config: *ShaderConfig, argc: i32, argv: *
         ldflag_count: 1usize,
         mode: CRUST_OUTPUT_EXECUTABLE
     };
-    return st_sweep_embedded(ctx, config, inputs, count, &options);
+    var backend: RootBackend = make RootBackend {
+        kind: ROOT_C,
+        llvm_directory: argv[6usize]
+    };
+    if c_equal(argv[5usize], "asm") {
+        backend.kind = ROOT_ASM;
+    } else if c_equal(argv[5usize], "llvm") {
+        backend.kind = ROOT_LLVM;
+    } else if !c_equal(argv[5usize], "c") {
+        return false;
+    }
+    var other: ShaderResource = config -> resources[0usize];
+    other.name = "other";
+    var second: ShaderConfig = *config;
+    second.entry = "scale";
+    second.resource_count = 1usize;
+    second.resources = &other;
+    var requests: [ShaderRequest; _] = {
+        make ShaderRequest {
+            config: second,
+            operation: "multiply"
+        },
+        make ShaderRequest {
+            config: *config,
+            operation: "exchange"
+        }
+    };
+    return st_sweep_embedded(ctx, &requests[0usize], &backend, inputs, count, &options);
 }

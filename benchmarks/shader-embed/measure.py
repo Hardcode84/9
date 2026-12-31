@@ -45,17 +45,26 @@ def instrument(root):
     for file, anchor, marker in [
         (build, "fn embed_prepare(", CLOCK),
         (build, "var host: CrustContext", stamp("start")),
-        (build, "if !root_contains(p -> host", stamp("host-select")),
-        (build, "var stage: SpStage", stamp("device-select-check")),
+        (build, "var selected: bool = false", stamp("host-select")),
+        (
+            build,
+            "crust_context_destroy(&device);",
+            r"""
+            c_driver_stderr("arena-bytes ");
+            c_driver_print_number((ctx -> arena.bytes_reserved + device.arena.bytes_reserved
+                + driver -> stage -> status.context -> arena.bytes_reserved) as u64);
+            c_driver_stderr("\n");
+        """,
+        ),
         (build, "ll_destroy(&stage.llvm);", stamp("device-tools")),
-        (provider, "var export: *CrustDecl", stamp("provider-prepare")),
-        (provider, "return root_c_build(set,", stamp("provider-select")),
+        (provider, "var set: *RootSet", stamp("provider-prepare")),
+        (provider, "return root_build(p -> backend, set,", stamp("provider-select")),
         (
             build,
             "c_stage_destroy(&stage);",
             r"""
             c_driver_stderr("arena-bytes ");
-            c_driver_print_number((host.arena.bytes_reserved + device.arena.bytes_reserved
+            c_driver_print_number((host.arena.bytes_reserved
                 + support.arena.bytes_reserved) as u64);
             c_driver_stderr("\n");
         """,
@@ -71,10 +80,15 @@ def instrument(root):
     )
     replace(
         build,
+        "&& sp_check(&stage) && sp_emit(",
+        "&& sp_check(&stage);" + stamp("device-select-check") + "ok = ok && sp_emit(",
+    )
+    replace(
+        build,
         "&& sp_emit(&stage) && sp_tools(",
         "&& sp_emit(&stage);" + stamp("device-emit") + "ok = ok && sp_tools(",
     )
-    finish = "var status: i32 = c_finish_emission(&driver, ok);"
+    native = "selection/native.crs"
 
     def c_stamp(phase):
         return (
@@ -85,7 +99,21 @@ def instrument(root):
             + "}"
         )
 
-    replace("selection/c.crs", finish, c_stamp("emit") + finish + c_stamp("tools"))
+    for file, finish in [
+        ("selection/c.crs", "var status: i32 = c_finish_emission(&driver, ok);"),
+        (native, "var status: i32 = llvm_finish(&llvm, &driver.driver, valid, root_clang);"),
+    ]:
+        replace(file, finish, c_stamp("emit") + finish + c_stamp("tools"))
+    marker = "var args: **u8 = driver -> command;"
+    replace(
+        native,
+        marker,
+        "var entry:*CrustDecl=(driver as *RootDriver) -> assembly -> entry;"
+        + c_stamp("emit")
+        + marker,
+    )
+    marker = "c_stage_destroy(&stage);"
+    replace(native, marker, c_stamp("tools") + marker)
 
 
 def sample(command, output, module, mixed):
@@ -97,12 +125,12 @@ def sample(command, output, module, mixed):
     for line in proc.stderr.decode().splitlines():
         key, value = line.split()
         if key == "arena-bytes":
-            row[key] = int(value)
+            row[key] = max(row.get(key, 0), int(value))
         else:
             if key != "start":
-                row[key] = (int(value) - last) / 1e6
+                row[key] = row.get(key, 0) + (int(value) - last) / 1e6
             last = int(value)
-    expected = b"Vulkan result and status match\n\n" if mixed else b"\n"
+    expected = b"Vulkan result and status match\n" * (2 if mixed else 0) + b"\n"
     if subprocess.check_output([output]) != expected or output.read_bytes().count(module) != int(
         mixed
     ):
@@ -124,8 +152,8 @@ def main():
     example = root / "examples/shader/embedded"
     source = example / "program.crs"
     control = work / "host-only.crs"
-    before, after = source.read_text().split("return exchange(")
-    control.write_text(before + "return 0i32;" + after.split(";", 1)[1])
+    before, _ = source.read_text().split("if multiply(")
+    control.write_text(before + "return 0i32;}\n")
     llvm = Path(os.environ["LLVM_DIRECTORY"]).resolve()
     validator = Path(os.environ["SPIRV_TOOLS"]).resolve() / "spirv-val"
     crust = Path("build/crust").resolve()
@@ -134,13 +162,24 @@ def main():
     subprocess.run(standalone, check=True)
     module = (work / "exchange.spv").read_bytes()
     base = [crust, example / "main.crs", llvm, validator, "-Wl,-l:libvulkan.so.1", binary]
-    commands = {"host": base + [control], "mixed": base + [source]}
+    host_llvm = Path(os.environ["CRUST_LLVM_DIRECTORY"]).resolve()
+    commands = {
+        f"{backend}-{kind}": base
+        + [backend]
+        + ([host_llvm] if backend == "llvm" else [])
+        + [program]
+        for backend in ("c", "llvm", "asm")
+        for kind, program in (("host", control), ("mixed", source))
+    }
     files = [
         crust,
         llvm / "bin/llc",
         llvm / "bin/opt",
         validator,
-        Path(shutil.which("cc")),
+        host_llvm / "bin/clang",
+        Path(shutil.which("gcc")),
+        Path(shutil.which("as")),
+        Path(shutil.which("objcopy")),
         Path(shutil.which("ld")),
         control,
         work / "exchange.spv",
@@ -156,7 +195,7 @@ def main():
     rows = {k: [] for k in commands}
     for i in range(args.rounds + 2):
         for kind in reversed(commands) if i % 2 else commands:
-            row = sample(commands[kind], binary, module, kind == "mixed")
+            row = sample(commands[kind], binary, module, kind.endswith("-mixed"))
             if i >= 2:
                 rows[kind].append(row)
     (work / "samples.json").write_text(json.dumps(rows, indent=2))

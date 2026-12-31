@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn embed_words(stage: *CStage, path: *u8, source: *CrustSource) -> bool {
+fn embed_words(stage: *CStage, item: *EmbedEntry) -> bool {
     var ctx: *CrustContext = stage -> status.context;
     var module: CrustSource = uninit;
-    if !cache_read(ctx, path, &module) {
+    if !cache_read(ctx, item -> path, &module) {
         return false;
     }
     if module.size < 20usize || module.size % 4usize != 0usize {
         return native_error(ctx, "invalid SPIR-V word count");
     }
     var out: *CBuffer = &stage -> body;
-    c_buffer_text(out, "const embedded_code:[u32;_]={");
+    c_buffer_text(out, "const embedded_code_");
+    c_buffer_text(out, item -> config.entry);
+    c_buffer_text(out, ":[u32;_]={");
     var index: usize = 0usize;
     while index < module.size && !stage -> status.failed {
         var word: u32 = 0u32;
@@ -26,12 +28,37 @@ fn embed_words(stage: *CStage, path: *u8, source: *CrustSource) -> bool {
         c_buffer_text(out, "u32");
         index = index + 4usize;
     }
-    c_buffer_text(
-        out,
-        "};\nfn shader_words()->*u32{return &embedded_code[0usize];}\nfn shader_byte_count()->usize{return countof(embedded_code)*4usize;}\n"
-    );
-    *source = make CrustSource {
-        path: "embedded-module",
+    c_buffer_text(out, "};\nfn shader_words_");
+    c_buffer_text(out, item -> config.entry);
+    c_buffer_text(out, "()->*u32{return &embedded_code_");
+    c_buffer_text(out, item -> config.entry);
+    c_buffer_text(out, "[0usize];}\nfn shader_byte_count_");
+    c_buffer_text(out, item -> config.entry);
+    c_buffer_text(out, "()->usize{return countof(embedded_code_");
+    c_buffer_text(out, item -> config.entry);
+    c_buffer_text(out, ")*4usize;}\n");
+    return !stage -> status.failed;
+}
+
+// Declare unused accessors for checking. Reject any selected path to them.
+fn embed_accessors(stage: *CStage, p: *EmbedProgram, source: *CrustSource) -> bool {
+    var out: *CBuffer = &stage -> body;
+    var i: usize = 0usize;
+    while i < p -> count && !stage -> status.failed {
+        var item: *EmbedEntry = &p -> entries[i];
+        if item -> path == null(*u8) {
+            c_buffer_text(out, "extern fn shader_words_");
+            c_buffer_text(out, item -> config.entry);
+            c_buffer_text(out, "()->*u32=\"unselected_words\";\nextern fn shader_byte_count_");
+            c_buffer_text(out, item -> config.entry);
+            c_buffer_text(out, "()->usize=\"unselected_size\";\n");
+        } else if !embed_words(stage, item) {
+            return false;
+        }
+        i = i + 1usize;
+    }
+    * source = make CrustSource {
+        path: "embedded-modules",
         bytes: c_buffer_end(out),
         size: out -> size,
         identity: 0u64
@@ -64,7 +91,6 @@ fn embed_export(ctx: *CrustContext, operation: *CrustDecl) -> *CrustDecl {
 fn embed_provider(
     stage: *CStage,
     p: *EmbedProgram,
-    path: *u8,
     provider: *CrustSource,
     count: usize,
     options: *BackendOptions
@@ -76,7 +102,7 @@ fn embed_provider(
         alignof(CrustSource)
     ) as *CrustSource;
     var parsed: *CrustUnit = null(*CrustUnit);
-    if words == null(*CrustSource) || !embed_words(stage, path, words) || !crust_read(
+    if words == null(*CrustSource) || !embed_accessors(stage, p, words) || !crust_read(
         ctx,
         words,
         &parsed
@@ -93,19 +119,54 @@ fn embed_provider(
     if !crust_collect(ctx) || !crust_resolve(ctx) || !crust_check(ctx) {
         return false;
     }
-    var export: *CrustDecl = embed_export(ctx, p -> operation);
     var set: *RootSet = root_set(ctx);
-    if export == null(*CrustDecl) || set == null(*RootSet) || !root_need(
-        set,
-        export,
-        null(*RootUse),
-        &export -> loc
-    ) || !root_collect(set, ctx -> units) {
+    if set == null(*RootSet) || !embed_provider_roots(p, set) {
         return false;
     }
-    var accessor: *CrustDecl = ctx -> units -> declarations -> next;
-    if !root_contains(set, accessor) || !root_contains(set, accessor -> next) {
-        return native_error(ctx, "module provider must use shader_words and shader_byte_count");
+    return root_build(p -> backend, set, null(*CrustDecl), options);
+}
+
+fn embed_provider_roots(p: *EmbedProgram, set: *RootSet) -> bool {
+    var ctx: *CrustContext = set -> context;
+    var d: *CrustDecl = ctx -> units -> declarations;
+    var i: usize = 0usize;
+    while i < p -> count {
+        var item: *EmbedEntry = &p -> entries[i];
+        if item -> path == null(*u8) {
+            if !root_forbid(set, d) || !root_forbid(set, d -> next) {
+                return false;
+            }
+        } else {
+            var export: *CrustDecl = embed_export(ctx, item -> operation);
+            if export == null(*CrustDecl) || !root_need(
+                set,
+                export,
+                null(*RootUse),
+                &export -> loc
+            ) {
+                return false;
+            }
+            d = d -> next;
+            item -> accessor = d;
+        }
+        d = d -> next -> next;
+        i = i + 1usize;
     }
-    return root_c_build(set, ctx, null(*CrustDecl), options);
+    if !root_collect(set, ctx -> units) {
+        return false;
+    }
+    i = 0usize;
+    while i < p -> count {
+        var accessor: *CrustDecl = p -> entries[i].accessor;
+        if accessor != null(*CrustDecl) && (
+            !root_contains(set, accessor) || !root_contains(set, accessor -> next)
+        ) {
+            return native_error(
+                ctx,
+                "module provider must use shader_words and shader_byte_count for each selected entry"
+            );
+        }
+        i = i + 1usize;
+    }
+    return true;
 }

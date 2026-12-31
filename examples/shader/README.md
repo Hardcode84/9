@@ -7,7 +7,7 @@ buffer, add two, exchange values through workgroup memory, and write the
 result. The compiler stage is a Crust library. The root selects its source,
 resource interface, LLVM installation, and output file.
 
-To include the module in a checked host executable, use the
+To include multiple modules in a checked C, LLVM or assembly host, use the
 [embedded compute example](embedded/README.md).
 
 ## Build the shader
@@ -276,6 +276,10 @@ and SPIRV-Tools. Set the tool paths explicitly:
 make check-shader LLVM_DIRECTORY="$CRUST_LLVM" \
   SPIRV_TOOLS="$(dirname "$(command -v spirv-val)")"
 ```
+
+The embedded tests also use Clang from the locked LLVM release. To use
+a local release installation, set `CRUST_LLVM_DIRECTORY` to its root.
+Keep `LLVM_DIRECTORY` set to the build with SPIR-V support.
 
 Use `VULKAN_INCLUDE` if the Vulkan headers are outside the compiler's include
 path. The [Vulkan runner](../../tests/vulkan/package.crs) is written in Crust.

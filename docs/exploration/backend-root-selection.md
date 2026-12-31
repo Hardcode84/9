@@ -123,9 +123,11 @@ units, including the builtin declarations.
 Require a concrete application for each generic entry. Call
 [gp_request](../../stages/generics/source_api.crs) during reading, even
 if no function calls the entry. For example, request `compute!(u32)`
-for a parameterized entry. Use the embedded generic program for ownership.
+for a parameterized entry. For ownership, submit requests to
+`program.generics` and call `og_check` on the enclosing program.
+An earlier call to `gp_lower` or `gp_check` prevents ownership checking.
 Reject missing arguments and late requests. Read `GpRequest.declaration`
-only after a successful check. Require one checked `fn() -> unit`
+only after the selected check succeeds. Require one checked `fn() -> unit`
 definition per request.
 
 ### Separate source declarations from dispatch settings
@@ -186,6 +188,35 @@ folded `sizeof`, a field offset or a generic instance. A change to a
 descriptor number alone permits reuse of the checked source. Each
 backend must accept its checked layout. Resolve roots within their owning
 contexts. Keep the mapping across contexts in the producing stage.
+
+### Authorize builtins in captured generic helpers
+
+A [generic ownership library](../../stages/generics/ownership/README.md#independent-libraries)
+must contain a declaration for each name that its definitions use.
+For example, a helper that calls `shader_global_x` needs that declaration
+at publication. The [artifact](../../stages/generics/ownership/library_bytes.crs)
+records provider units in source order. Its proof receipts and extension
+profile give no permission to use a device operation.
+
+1. When the compilation program generates a provider interface, record each
+   operation and the position of its generated declaration. Count units
+   and declarations within a unit from zero, in artifact order. Keep
+   this mapping with the trusted publication receipt. Bind the mapping
+   to the exact artifact digest. Keep it under compilation program control.
+2. Call [og_library_import](../../stages/generics/ownership/library.crs)
+   on a fresh program. After successful authentication, resolve each
+   authorized position in the restored syntax before reading client inputs.
+   Check the external declaration, signature and ownership contract against
+   the operation. Reject a different receipt, an invalid position or
+   conflicting assignments. Use the restored declaration identity from
+   this point through cloning and `rs_publish`.
+3. Reuse each authorized declaration in the combined interface. Generate
+   only missing declarations. Reject a name collision with an unauthorized
+   declaration, even if its signature matches. An ordinary imported helper
+   needs no grant. A device path to an unauthorized external function fails.
+4. Apply the resource and execution rules for each selected output.
+   Include the authorized mapping in any selection cache key. The same
+   library can have different permissions in different compilations.
 
 ### Keep structured device code and explicit host cleanup
 
@@ -351,7 +382,10 @@ Filter unused registrations only after resolving the live groups.
 Bind a hosted entry before emitting definitions, even if the wrapper
 is its only caller. Preserve the declaration and native name for an
 imported entry. Resolve target defaults for imported declarations on
-first use. Close public registration before emission.
+first use. Check registrations against local declarations and explicitly
+bound providers. A cached operand gives no authority. Check the reserved
+name `main` against earlier bindings when installing the hosted adapter.
+Close public registration before emission.
 
 For example, let `raw` and `alias` both refer to the symbol `fallback`.
 Register a body that adds 20 on `alias`. If only `raw(3)` occurs in the
@@ -469,6 +503,10 @@ the data format only.
    non-block root, incompatible dispatch settings and an unused ownership
    error. Request an uncalled generic entry. Check its builtin identities
    after `rs_publish`. Reject the same entry without concrete arguments.
+   Import a generic helper that calls `shader_global_x`. With the grant,
+   require one declaration and the correct lane indices. Remove the grant
+   or substitute a different receipt and require rejection. Check a captured
+   helper with no builtin dependencies in both configurations.
    Check a single-statement body through both input paths. Verify that
    the checked provider keeps the word pointer private.
    Reject a host-bound scalar constant before substitution. Accept the

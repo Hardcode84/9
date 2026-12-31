@@ -94,6 +94,11 @@ Use `ll_text` and the instruction helpers to write the body. Use
 Keep all strings, callbacks, and user data live through emission.
 
 Register before `ll_emit` or `llvm_stage_build`. Use the stage once.
+Register a local function or the exact provider declaration given to
+`crust_bind`. The client can bind it under a different name. The registration
+applies even when only a native alias occurs in the code. A call to
+`ll_global` alone cannot authorize a registration. A hosted entry reserves
+the native name `main` even for references obtained before emission.
 An external function gets a local implementation. A definition keeps its
 visibility. All aliases, calls, and function pointers use one implementation.
 Conflicting bodies stop emission. To combine replacements with SIMD, use

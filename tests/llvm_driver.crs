@@ -24,7 +24,7 @@ fn llvm_test_read(
     }
     var first: i32 = 2i32;
     if imported != null(*CrustDecl) {
-        if !crust_bind(context, imported -> name, imported) {
+        if !llvm_test_bind(context, imported, argv[1usize]) {
             return false;
         }
         first = 3i32;
@@ -32,6 +32,25 @@ fn llvm_test_read(
     return c_driver_parse(cli, argc, argv, first) && c_cli_read(cli) && crust_collect(context) && crust_resolve(
         context
     ) && crust_check(context);
+}
+fn llvm_test_bind(context: *CrustContext, imported: *CrustDecl, mode: *u8) -> bool {
+    if c_equal(mode, "import-foreign") {
+        return true;
+    }
+    var name: *CrustName = imported -> name;
+    if c_equal(mode, "import-body") {
+        name = crust_try_intern(context, "client_alias", 12usize);
+    }
+    return name != null(*CrustName) && crust_bind(context, name, imported);
+}
+fn llvm_test_register(stage: *LlStage, imported: *CrustDecl, mode: *u8) -> bool {
+    if c_equal(mode, "import-early") || c_equal(mode, "import-foreign") {
+        ll_global(stage, imported);
+    }
+    if c_equal(mode, "import-body") || c_equal(mode, "import-foreign") {
+        return ll_register_body(stage, imported, "  %v = add i32 %p0, 20\n  ret i32 %v", false);
+    }
+    return ll_ok(stage);
 }
 fn llvm_test_import(argc: i32, argv: **u8) -> i32 {
     if argc < 3i32 {
@@ -75,7 +94,12 @@ fn llvm_test_emit(argc: i32, argv: **u8, imported: *CrustDecl) -> i32 {
     var stage: LlStage = uninit;
     ll_init(&stage, &context);
     if success {
-        success = llvm_test_output(&cli, &stage, entry, argv[1usize]);
+        success = llvm_test_register(&stage, imported, argv[1usize]) && llvm_test_output(
+            &cli,
+            &stage,
+            entry,
+            argv[1usize]
+        );
     }
     if !c_driver_cleanup(&cli.driver, null(*u8)) {
         success = false;
@@ -99,10 +123,13 @@ fn main(argc: i32, argv: **u8) -> i32 {
     if c_equal(argv[1usize], "allocation") {
         return llvm_test_allocation(argc, argv);
     }
-    if c_equal(argv[1usize], "import") {
+    var mode: *u8 = argv[1usize];
+    if c_equal(mode, "import") || c_equal(mode, "import-early") || c_equal(mode, "import-body") || c_equal(
+        mode,
+        "import-foreign"
+    ) {
         return llvm_test_import(argc, argv);
     }
-    var mode: *u8 = argv[1usize];
     if !c_equal(mode, "raw") && !c_equal(mode, "single-exit") && !c_equal(mode, "override") && !c_equal(
         mode,
         "bad-override"

@@ -59,6 +59,22 @@ fn ll_direct_character(c: u8, index: usize) -> bool {
         index > 0usize && c >= 48u8 && c <= 57u8
     );
 }
+const LL_MAIN_CONFLICT: *u8 = "native symbol main conflicts with the hosted entry adapter";
+
+fn ll_install_entry(stage: *LlStage, entry: *CrustDecl) -> bool {
+    if entry != null(*CrustDecl) && stage -> native_names.count != 0usize {
+        var key: *CrustName = crust_try_intern(ll_context(stage), "main", 4usize);
+        if key == null(*CrustName) {
+            return false;
+        }
+        if crust_map_get(&stage -> native_names, key as usize) != null(*u8) {
+            ll_error(stage, LL_MAIN_CONFLICT);
+            return false;
+        }
+    }
+    stage -> entry = entry;
+    return true;
+}
 fn ll_name_valid(stage: *LlStage, declaration: *CrustDecl) -> bool {
     var name: *u8 = declaration -> link_name;
     if name == null(*u8) {
@@ -70,7 +86,7 @@ fn ll_name_valid(stage: *LlStage, declaration: *CrustDecl) -> bool {
         return false;
     }
     if stage -> entry != null(*CrustDecl) && c_equal(name, "main") {
-        ll_error(stage, "native symbol main conflicts with the hosted entry adapter");
+        ll_error(stage, LL_MAIN_CONFLICT);
         return false;
     }
     var index: usize = 0usize;
@@ -474,7 +490,9 @@ fn ll_emit(stage: *LlStage, entry: *CrustDecl) -> bool {
         ll_error(stage, "LLVM stage already emitted");
         return false;
     }
-    stage -> entry = entry;
+    if !ll_install_entry(stage, entry) {
+        return false;
+    }
     ll_bind_units(stage);
     var entry_name: *u8 = null(*u8);
     if entry != null(*CrustDecl) && ll_ok(stage) {

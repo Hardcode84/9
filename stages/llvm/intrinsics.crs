@@ -109,18 +109,52 @@ fn ll_set_body(stage: *LlStage, binding: *LlBinding, item: *LlBody) -> bool {
     binding -> replacement = item;
     return true;
 }
-fn ll_resolve_bodies(stage: *LlStage) -> bool {
-    var item: *LlBody = stage -> bodies;
-    while item != null(*LlBody) {
-        var binding: *LlBinding = crust_map_get(
-            &stage -> bindings,
-            item -> declaration as usize
-        ) as *LlBinding;
-        if binding == null(*LlBinding) {
-            ll_error(stage, "LLVM function is outside this output");
+// A provider can be bound under any client name. Index imports only when
+// a registration needs one. A cached LLVM operand alone grants no membership.
+fn ll_index_imports(context: *CrustContext, imports: *CrustMap) -> bool {
+    var i: usize = 0usize;
+    while i < context -> globals.capacity {
+        var sym: *CrustSymbol = context -> globals.entries[i].value as *CrustSymbol;
+        if sym != null(*CrustSymbol) && sym -> kind == CRUST_SYM_FUNCTION && sym != sym -> decl -> symbol && !crust_try_map_set(
+            context,
+            imports,
+            sym -> decl as usize,
+            sym as *u8
+        ) {
             return false;
         }
-        if !ll_set_body(stage, binding, item) {
+        i = i + 1usize;
+    }
+    return true;
+}
+fn ll_body_member(stage: *LlStage, imports: *CrustMap, d: *CrustDecl) -> bool {
+    var context: *CrustContext = ll_context(stage);
+    var local: *CrustSymbol = crust_map_get(&context -> globals, d -> name as usize) as *CrustSymbol;
+    if local != null(*CrustSymbol) && local -> decl == d {
+        return true;
+    }
+    if imports -> count == 0usize && !ll_index_imports(context, imports) {
+        return false;
+    }
+    if crust_map_get(imports, d as usize) == null(*u8) {
+        ll_error(stage, "LLVM function is outside this output");
+        return false;
+    }
+    return true;
+}
+fn ll_resolve_bodies(stage: *LlStage) -> bool {
+    var imports: CrustMap = make CrustMap {
+        entries: null(*CrustMapEntry),
+        count: 0usize,
+        capacity: 0usize
+    };
+    var item: *LlBody = stage -> bodies;
+    while item != null(*LlBody) {
+        if !ll_body_member(stage, &imports, item -> declaration) {
+            return false;
+        }
+        var binding: *LlBinding = ll_resolve_binding(stage, item -> declaration);
+        if binding == null(*LlBinding) || !ll_set_body(stage, binding, item) {
             return false;
         }
         item = item -> next;

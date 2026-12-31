@@ -126,6 +126,33 @@ def imported_roots(suite):
         suite.execute(ir)
 
 
+def imported_bindings(suite):
+    provider = suite.work / "provider-alias.crs"
+    client = suite.work / "client-alias.crs"
+    provider.write_text("fn main(argc:i32,argv:**u8)->i32{return 0i32;}")
+    client.write_text("fn helper()->i32{return 3i32;}")
+    for mode in ("import", "import-early"):
+        result = check([suite.driver, mode, provider, "--emit", client], 1)
+        assert b"main conflicts with the hosted entry" in result.stderr, result.stderr
+
+    provider.write_text('extern fn alias(v:i32)->i32="fallback";')
+    main = "fn main(argc:i32,argv:**u8)->i32{return %s(3i32);}"
+    for name in ("raw", "client_alias"):
+        prefix = 'extern fn raw(v:i32)->i32="fallback";' if name == "raw" else ""
+        ir = suite.emit(
+            f"import-{name}", prefix + main % name, mode="import-body", provider=provider
+        )
+        assert "fallback" not in Path(str(ir) + ".symbols").read_text()
+        suite.execute(ir, expected=23)
+
+    client.write_text('extern fn raw(v:i32)->i32="fallback";' + main % "raw")
+    result = check([suite.driver, "import-foreign", provider, "--emit", client], 1)
+    assert b"outside this output" in result.stderr, result.stderr
+    provider.write_text('extern fn alias(v:i64)->i32="fallback";')
+    result = check([suite.driver, "import-body", provider, "--emit", client], 1)
+    assert b"conflicting native ABI" in result.stderr, result.stderr
+
+
 def registered_bodies(suite):
     source = """const constant: usize = 1usize;
 fn plus(x: usize) -> usize { return x + 1usize; }
@@ -499,6 +526,7 @@ def main():
 
     check_syscall(check, [suite.driver, "raw", "--emit"], suite.work, syscall_binaries)
     imported_roots(suite)
+    imported_bindings(suite)
     registered_bodies(suite)
     task_atomics(suite)
     raw(suite)

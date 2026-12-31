@@ -18,8 +18,6 @@ def combine(entries, target, controls):
     for i, entry in enumerate(entries):
         sources = entry["sources"]
         variants = {key: sources[key][0] for key in (*POSITIVE, "trap")}
-        if target == "asm":
-            del variants["numeric"]
         if controls:
             variants["mutant"] = first_write(sources)
         for key, text in variants.items():

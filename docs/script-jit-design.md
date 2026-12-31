@@ -338,8 +338,7 @@ machine code, cached code images and script-supplied backend operations.
 
 The current [assembly stage](../stages/asm/README.md) emits text for native
 programs. Its [emitter](../stages/asm/emit.crs) can take a native stack
-address and copy bytes through native pointers. Its
-[Linux target](../stages/asm/target_linux.crs) rejects floating-point code.
+address and copy bytes through native pointers.
 Use a dedicated byte emitter for the script profile.
 
 ## Instance memory

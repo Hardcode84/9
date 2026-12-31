@@ -411,13 +411,6 @@ class Targets:
                 self.state(paths)
             elif target == "generics":
                 self.generic(sources, paths)
-            elif target == "asm":
-                self.command(
-                    "asm.float",
-                    [self.build / "crust0", "-S", "-o", self.work / "float.s", paths["numeric"]],
-                    status=1,
-                    message="ASM backend requires C or LLVM backend for f32 or f64 values",
-                )
             elif target == "mutation":
                 entry["mutations"] = self.mutation(sources, paths)
             elif target == "coverage":

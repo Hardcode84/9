@@ -473,22 +473,8 @@ def main():
         # A typed C function can have a different pointer signature from its Crust declaration.
         symbol = re.search(rb"extern uintptr_t (\w+)\(", emitted)
         assert symbol and re.search(rb"=\s*" + symbol[1] + rb"\(", emitted), emitted
-    for name, kind in (("float", b"f32"), ("double", b"f64")):
-        path = f"tests/{name}.crs"
-        if args.backend == "c" or WINDOWS:
-            command([executable(name, inputs=[path], libraries=[native])])
-        else:
-            rejected = command([compiler, "--prepare", path], expected=1)
-            assert kind in rejected.stderr and b"LLVM" in rejected.stderr, rejected.stderr
-    if args.backend == "x64" and not WINDOWS:
-        source = work / "binary64.crs"
-        for text in (
-            "fn identity(x:f64)->f64{return x;}",
-            "fn cast()->i32{return 1f64 as i32;}",
-        ):
-            source.write_text(text)
-            rejected = command([compiler, "--prepare", "--library", source], expected=1)
-            assert b"f64" in rejected.stderr and b"LLVM" in rejected.stderr, rejected.stderr
+    for name in ("float", "double"):
+        command([executable(name, inputs=[f"tests/{name}.crs"], libraries=[native])])
     intrusive = executable("intrusive", inputs=["examples/intrusive/raw.crs"])
     assert command([intrusive]).stdout == b"intrusive: ok\n"
     command(

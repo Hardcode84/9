@@ -46,7 +46,7 @@ individual targets. Use `all` for every target.
 | fast | negative | Require a specific syntax, name or type error. Check integer traps in the evaluator and JIT separately. |
 | fast | ownership | Check a pair of mutable arguments. Require rejection when both arguments refer to the same variable. |
 | fast | generics | Move nested resources, borrow the payload and check the cleanup order. Reject a second drop and a drop during a loan. |
-| backends | asm, c, llvm | Compile, link and execute both programs and a required trap. Check C and LLVM at optimization levels 0 and 2. Verify LLVM IR with `llvm-as`. Require the ASM diagnostic for floating-point code. |
+| backends | asm, c, llvm | Compile, link and execute both programs and a required trap. Check C and LLVM at optimization levels 0 and 2. Verify LLVM IR with `llvm-as`. Run floating-point cases on all three backends. |
 | backends | wasm | Execute LLVM wasm32 output at optimization level 2 with Bun. Check the result and each required trap. |
 | Individual | coverage | Record GCC arc counters for a separate build of the script stage. |
 | Individual | proof | Run the [script proof checks](script-jit-design.md). Validate final code and check specific rejection reasons. |

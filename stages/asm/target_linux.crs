@@ -12,7 +12,6 @@ const X64_SYSV_REG_COUNT: usize = countof(X64_SYSV_REGS);
 
 extern fn x64_errno() -> *i32 = "__errno_location";
 const X64_RODATA: *u8 = "\t.section .rodata\n";
-const X64_FLOAT: bool = false;
 
 fn x64_symbol_address(emitter: *CrustX64Emitter, declaration: *CrustDecl) -> unit {
     if (*emitter).failed {
@@ -28,67 +27,185 @@ fn x64_symbol_address(emitter: *CrustX64Emitter, declaration: *CrustDecl) -> uni
     x64_output_text(emitter, "@GOTPCREL(%rip), %rax\n");
 }
 
+const X64_SYSV_FP: [*u8; _] = {
+    "xmm0",
+    "xmm1",
+    "xmm2",
+    "xmm3",
+    "xmm4",
+    "xmm5",
+    "xmm6",
+    "xmm7"
+};
+
+record SysVArguments {
+    integer: usize;
+    floating: usize;
+    stack: u64;
+}
+
+fn x64_sysv_register(args: *SysVArguments, type: *CrustType) -> *u8 {
+    if crust_type_float(type) {
+        if args -> floating < countof(X64_SYSV_FP) {
+            args -> floating = args -> floating + 1usize;
+            return X64_SYSV_FP[args -> floating - 1usize];
+        }
+    } else if args -> integer < X64_SYSV_REG_COUNT {
+        args -> integer = args -> integer + 1usize;
+        return X64_SYSV_REGS[args -> integer - 1usize];
+    }
+    args -> stack = args -> stack + 8u64;
+    return null(*u8);
+}
+
 fn x64_emit_call(emitter: *CrustX64Emitter, expression: *CrustExpr) -> unit {
-    if (*emitter).failed {
+    if emitter -> failed {
         return;
     }
     var plan: *CrustX64Expr = x64_expression_plan(emitter, expression);
-    var index: usize = uninit;
-    var choice_0: u64 = uninit;
-    if ((*expression).arg_count > X64_SYSV_REG_COUNT) {
-        choice_0 = ((((*expression).arg_count - X64_SYSV_REG_COUNT)) as u64 * 8u64);
-    } else {
-        choice_0 = 0u64;
-    }
-    var stack_size: u64 = choice_0;
-    stack_size = ((stack_size + 15u64) & (~15u64));
-    x64_emit_expression(emitter, (*expression).left);
-    x64_save_slot64(emitter, (*plan).scratch.offset);
-    index = 0usize;
-    while (index < (*expression).arg_count) {
-        x64_emit_expression(emitter, (*expression).args[index]);
-        x64_save_slot64(
-            emitter,
-            ((*plan).arguments.offset - ((index) as u64 * 8u64))
-        );
+    x64_emit_expression(emitter, expression -> left);
+    x64_save_slot64(emitter, plan -> scratch.offset);
+    var args: SysVArguments = make SysVArguments {
+        integer: 0usize,
+        floating: 0usize,
+        stack: 0u64
+    };
+    var index: usize = 0usize;
+    while index < expression -> arg_count {
+        var arg: *CrustExpr = expression -> args[index];
+        x64_emit_expression(emitter, arg);
+        x64_save_slot64(emitter, plan -> arguments.offset - index as u64 * 8u64);
+        x64_sysv_register(&args, arg -> type);
         index = index + 1usize;
     }
+    var stack_size: u64 = (args.stack + 15u64) & ~15u64;
     x64_reserve_stack(emitter, stack_size);
-    index = X64_SYSV_REG_COUNT;
-    while (index < (*expression).arg_count) {
-        x64_load_slot64(
-            emitter,
-            ((*plan).arguments.offset - ((index) as u64 * 8u64)),
-            "rax"
-        );
-        x64_output_text(emitter, "\tmovabsq $");
-        x64_output_number(
-            emitter,
-            (((index - X64_SYSV_REG_COUNT)) as u64 * 8u64),
-            10u64,
-            0usize
-        );
-        x64_output_text(emitter, ", %r10\n\taddq %rsp, %r10\n\tmovq %rax, (%r10)\n");
-        index = index + 1usize;
-    }
+    args = make SysVArguments {
+        integer: 0usize,
+        floating: 0usize,
+        stack: 0u64
+    };
     index = 0usize;
-    while ((index < (*expression).arg_count) && (index < X64_SYSV_REG_COUNT)) {
-        x64_load_slot64(
-            emitter,
-            ((*plan).arguments.offset - ((index) as u64 * 8u64)),
-            X64_SYSV_REGS[index]
-        );
+    while index < expression -> arg_count {
+        var reg: *u8 = x64_sysv_register(&args, expression -> args[index] -> type);
+        var offset: u64 = plan -> arguments.offset - index as u64 * 8u64;
+        if reg == null(*u8) {
+            x64_load_slot64(emitter, offset, "rax");
+            x64_output_text(emitter, "\tmovabsq $");
+            x64_output_number(emitter, args.stack - 8u64, 10u64, 0usize);
+            x64_output_text(emitter, ", %r10\n\taddq %rsp, %r10\n\tmovq %rax, (%r10)\n");
+        } else if offset > 2147483647u64 {
+            x64_load_slot64(emitter, offset, "rax");
+            x64_output_text(emitter, "\tmovq %rax, %");
+            x64_output_text(emitter, reg);
+            x64_output_text(emitter, "\n");
+        } else {
+            x64_load_slot64(emitter, offset, reg);
+        }
         index = index + 1usize;
     }
-    x64_load_slot64(emitter, (*plan).scratch.offset, "r11");
+    x64_load_slot64(emitter, plan -> scratch.offset, "r11");
     x64_output_text(emitter, "\tcall *%r11\n");
     if stack_size != 0u64 {
         x64_output_text(emitter, "\tmovabsq $");
         x64_output_number(emitter, stack_size, 10u64, 0usize);
         x64_output_text(emitter, ", %r10\n\taddq %r10, %rsp\n");
     }
-    if ((*(*expression).type).kind != CRUST_T_UNIT) {
-        x64_normalize(emitter, (*expression).type);
+    if crust_type_float(expression -> type) {
+        x64_output_text(emitter, "\tmovq %xmm0, %rax\n");
+    } else if expression -> type -> kind != CRUST_T_UNIT {
+        x64_normalize(emitter, expression -> type);
+    }
+}
+
+const X64_SYSV_BYTE: [*u8; _] = {
+    "dil",
+    "sil",
+    "dl",
+    "cl",
+    "r8b",
+    "r9b"
+};
+const X64_SYSV_WORD: [*u8; _] = {
+    "di",
+    "si",
+    "dx",
+    "cx",
+    "r8w",
+    "r9w"
+};
+const X64_SYSV_DWORD: [*u8; _] = {
+    "edi",
+    "esi",
+    "edx",
+    "ecx",
+    "r8d",
+    "r9d"
+};
+
+fn x64_sysv_spill(
+    emitter: *CrustX64Emitter,
+    slot: *CrustX64Slot,
+    reg: *u8,
+    index: usize,
+    type: *CrustType
+) -> unit {
+    var op: *u8 = "\tmovq %";
+    if crust_type_float(type) {
+        if type -> size == 4u64 {
+            op = "\tmovd %";
+        }
+    } else if type -> size == 1u64 {
+        op = "\tmovb %";
+        reg = X64_SYSV_BYTE[index];
+    } else if type -> size == 2u64 {
+        op = "\tmovw %";
+        reg = X64_SYSV_WORD[index];
+    } else if type -> size == 4u64 {
+        op = "\tmovl %";
+        reg = X64_SYSV_DWORD[index];
+    }
+    x64_output_text(emitter, op);
+    x64_output_text(emitter, reg);
+    x64_output_text(emitter, ", -");
+    x64_output_number(emitter, slot -> offset, 10u64, 0usize);
+    x64_output_text(emitter, "(%rbp)\n");
+}
+
+fn x64_sysv_parameter(
+    emitter: *CrustX64Emitter,
+    args: *SysVArguments,
+    parameter: *CrustParam
+) -> unit {
+    var slot: *CrustX64Slot = crust_map_get(
+        &emitter -> function -> symbols,
+        parameter -> symbol as usize
+    ) as *CrustX64Slot;
+    var index: usize = args -> integer;
+    var reg: *u8 = x64_sysv_register(args, parameter -> type);
+    if reg != null(*u8) && slot -> offset <= 2147483647u64 {
+        x64_sysv_spill(emitter, slot, reg, index, parameter -> type);
+        return;
+    }
+    if reg != null(*u8) {
+        x64_output_text(emitter, "\tmovq %");
+        x64_output_text(emitter, reg);
+        x64_output_text(emitter, ", %rax\n");
+    } else {
+        x64_output_text(emitter, "\tmovabsq $");
+        x64_output_number(emitter, args -> stack + 8u64, 10u64, 0usize);
+        x64_output_text(emitter, ", %r10\n\taddq %rbp, %r10\n\tmovq (%r10), %rax\n");
+    }
+    x64_address_slot(emitter, slot -> offset, "r10");
+    var size: u64 = parameter -> type -> size;
+    if size == 1u64 {
+        x64_output_text(emitter, "\tmovb %al, (%r10)\n");
+    } else if size == 2u64 {
+        x64_output_text(emitter, "\tmovw %ax, (%r10)\n");
+    } else if size == 4u64 {
+        x64_output_text(emitter, "\tmovl %eax, (%r10)\n");
+    } else {
+        x64_output_text(emitter, "\tmovq %rax, (%r10)\n");
     }
 }
 
@@ -96,34 +213,6 @@ fn x64_default_function(emitter: *CrustX64Emitter, function: *CrustX64Function) 
     if (*emitter).failed {
         return;
     }
-    var narrow_registers: [[*u8; 6]; 3] = {
-        make [*u8; 6] {
-            "dil",
-            "sil",
-            "dl",
-            "cl",
-            "r8b",
-            "r9b"
-        },
-        make [*u8; 6] {
-            "di",
-            "si",
-            "dx",
-            "cx",
-            "r8w",
-            "r9w"
-        },
-        make [*u8; 6] {
-            "edi",
-            "esi",
-            "edx",
-            "ecx",
-            "r8d",
-            "r9d"
-        }
-    };
-    var parameter: *CrustParam = uninit;
-    var index: usize = uninit;
     (*emitter).function = function;
     (*emitter).return_label = x64_next_label(emitter);
     x64_output_text(emitter, "\t.text\n");
@@ -138,84 +227,21 @@ fn x64_default_function(emitter: *CrustX64Emitter, function: *CrustX64Function) 
     x64_output_number(emitter, (*function).identity, 10u64, 0usize);
     x64_output_text(emitter, ":\n\tpushq %rbp\n\tmovq %rsp, %rbp\n");
     x64_reserve_stack(emitter, (*function).frame_size);
-    parameter = (*(*function).declaration).params;
-    index = 0usize;
+    var args: SysVArguments = make SysVArguments {
+        integer: 0usize,
+        floating: 0usize,
+        stack: 0u64
+    };
+    var parameter: *CrustParam = function -> declaration -> params;
     while parameter != null(*CrustParam) {
-        var slot: *CrustX64Slot = (
-            crust_map_get((&(*function).symbols), ((*parameter).symbol) as usize)
-        ) as *CrustX64Slot;
-        if ((index < X64_SYSV_REG_COUNT) && ((*slot).offset <= 2147483647u64)) {
-            var choice_1: u32 = uninit;
-            if ((*(*parameter).type).size == 1u64) {
-                choice_1 = 0u32;
-            } else {
-                var choice_2: u32 = uninit;
-                if ((*(*parameter).type).size == 2u64) {
-                    choice_2 = 1u32;
-                } else {
-                    choice_2 = 2u32;
-                }
-                choice_1 = choice_2;
-            }
-            var width: u32 = choice_1;
-            var reg: *u8 = x64_text_if(
-                ((*(*parameter).type).size == 8u64),
-                X64_SYSV_REGS[index],
-                narrow_registers[(width) as usize][index]
-            );
-            var instruction: *u8 = x64_text_if(
-                ((*(*parameter).type).size == 1u64),
-                "movb",
-                x64_text_if(
-                    ((*(*parameter).type).size == 2u64),
-                    "movw",
-                    x64_text_if(((*(*parameter).type).size == 4u64), "movl", "movq")
-                )
-            );
-            x64_output_text(emitter, "\t");
-            x64_output_text(emitter, instruction);
-            x64_output_text(emitter, " %");
-            x64_output_text(emitter, reg);
-            x64_output_text(emitter, ", -");
-            x64_output_number(emitter, (*slot).offset, 10u64, 0usize);
-            x64_output_text(emitter, "(%rbp)\n");
-            parameter = (*parameter).next;
-            index = index + 1usize;
-            continue;
-        }
-        if (index < X64_SYSV_REG_COUNT) {
-            x64_output_text(emitter, "\tmovq %");
-            x64_output_text(emitter, X64_SYSV_REGS[index]);
-            x64_output_text(emitter, ", %rax\n");
-        } else {
-            x64_output_text(emitter, "\tmovabsq $");
-            x64_output_number(
-                emitter,
-                (16u64 + (((index - X64_SYSV_REG_COUNT)) as u64 * 8u64)),
-                10u64,
-                0usize
-            );
-            x64_output_text(emitter, ", %r10\n\taddq %rbp, %r10\n\tmovq (%r10), %rax\n");
-        }
-        x64_address_slot(emitter, (*slot).offset, "r10");
-        if ((*(*parameter).type).size == 1u64) {
-            x64_output_text(emitter, "\tmovb %al, (%r10)\n");
-        } else {
-            if ((*(*parameter).type).size == 2u64) {
-                x64_output_text(emitter, "\tmovw %ax, (%r10)\n");
-            } else {
-                if ((*(*parameter).type).size == 4u64) {
-                    x64_output_text(emitter, "\tmovl %eax, (%r10)\n");
-                } else {
-                    x64_output_text(emitter, "\tmovq %rax, (%r10)\n");
-                }
-            }
-        }
-        parameter = (*parameter).next;
-        index = index + 1usize;
+        x64_sysv_parameter(emitter, &args, parameter);
+        parameter = parameter -> next;
     }
-    x64_emit_statement(emitter, (*(*function).declaration).body);
-    x64_emit_label(emitter, (*emitter).return_label);
+    x64_emit_statement(emitter, function -> declaration -> body);
+    x64_emit_label(emitter, emitter -> return_label);
+    if crust_type_float(function -> declaration -> type -> base) {
+        x64_output_text(emitter, "\tmovq %rax, %xmm0\n");
+    }
     x64_output_text(emitter, "\tleave\n\tret\n\t.size ");
     x64_output_text(emitter, &((*(*emitter).program).label_prefix)[0usize]);
     x64_output_text(emitter, "function_");
@@ -281,7 +307,4 @@ fn x64_hosted_entry(emitter: *CrustX64Emitter) -> unit {
 }
 fn x64_program_end(emitter: *CrustX64Emitter) -> unit {
     x64_output_text(emitter, "\t.section .note.GNU-stack,\"\",@progbits\n");
-}
-fn x64_float_expression(emitter: *CrustX64Emitter, expression: *CrustExpr) -> bool {
-    return false;
 }

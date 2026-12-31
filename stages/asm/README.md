@@ -38,8 +38,9 @@ Each function reserves its outgoing argument area in its fixed frame, saves
 the nonvolatile registers it uses, probes the stack through `___chkstk_ms`,
 and emits Windows unwind records. RSP does not change in the function body.
 Frames that exceed the supported unwind encoding size are rejected.
-Floating-point operations and saturating casts use SSE registers. The Linux
-provider rejects floating-point operations and call signatures. See the
+Both platforms use SSE registers for floating-point operations and saturating casts.
+The Linux provider uses independent integer and SSE argument registers.
+See the
 [Windows checks](../../tests/windows_backends.py) for ABI and generation tests.
 
 `crust_x64_prepare` requires checked declarations with assigned native names.

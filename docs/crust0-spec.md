@@ -74,9 +74,8 @@ The native execution profiles are `linux_x64` and `windows_x64`. Both are
 little endian, with 8-bit bytes and 64-bit data pointers. Linux uses the System V
 AMD64 scalar calling convention. Windows uses the Windows x64 scalar calling
 convention. Windows supports the seed evaluator, explicit native DLL inputs, and
-source-built C, LLVM, and ASM stages with validated artifact reuse. The Windows
-ASM provider supports binary32 and binary64 operations and the Windows scalar ABI.
-On Linux, use C or LLVM for floating-point code.
+source-built C, LLVM, and ASM stages with validated artifact reuse. Both ASM
+providers support binary32 and binary64 operations and scalar calls.
 
 | Type | Size and alignment in bytes | Value representation |
 |---|---:|---|
@@ -399,9 +398,7 @@ Bit operations, shifts, and remainder require integer operands.
 The host numeric profile requires round-to-nearest, ties-to-even, untrapped
 floating exceptions, and enabled subnormals. Foreign code must restore this
 environment before it returns to Crust code.
-The evaluator, C and LLVM backends, and Windows assembly backend implement
-this profile. The Linux assembly backend rejects floating-point operations
-and floating-point call signatures.
+The evaluator and the C, LLVM and x86-64 assembly backends implement this profile.
 
 ### Integer and boolean operations
 

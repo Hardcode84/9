@@ -314,7 +314,7 @@ keep the scalar call. An emission failure after selection stops the build.
    Use the scalar SIMD body as the reference for partial overlap because the
    original loop can read a value written by an earlier iteration.
 5. Compare the evaluator, C, ASM, LLVM, and wasm32 where each supports the
-   scalar types. Linux ASM currently rejects scalar floating point. The
+   scalar types. The
    [script JIT](../../stages/script/program.crs) needs a frontend adapter to
    accept expanded library source. Test accelerated and scalar variants with
    the same generated programs in the [fuzzer](../fuzzing.md).

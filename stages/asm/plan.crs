@@ -385,9 +385,6 @@ fn x64_prepare_alias(program: *CrustX64Program, declaration: *CrustDecl, definit
     if alias != null(*CrustX64Alias) && (!definition || (*alias).definition) {
         return true;
     }
-    if !x64_numeric_signature(program, declaration -> type, &declaration -> loc) {
-        return false;
-    }
     var name: *CrustName = null(*CrustName);
     if !x64_link_name(program, declaration, definition, &name) {
         return false;
@@ -597,13 +594,6 @@ fn x64_prepare_expression(
 ) -> bool {
     if expression == null(*CrustExpr) {
         return true;
-    }
-    if !X64_FLOAT && crust_type_float(expression -> type) {
-        return x64_error(
-            (*program).context,
-            &(*expression).loc,
-            "ASM backend requires C or LLVM backend for f32 or f64 values"
-        );
     }
     if (*expression).kind == CRUST_E_STRING && !x64_prepare_string(program, expression) {
         return false;
@@ -866,25 +856,5 @@ fn crust_x64_prepare_with_bodies(
         return false;
     }
     * result = program;
-    return true;
-}
-
-fn x64_numeric_signature(program: *CrustX64Program, type: *CrustType, location: *CrustLoc) -> bool {
-    if type -> kind != CRUST_T_FUNCTION {
-        return true;
-    }
-    var floating: bool = crust_type_float(type -> base);
-    var index: usize = 0usize;
-    while index < type -> param_count {
-        floating = floating || crust_type_float(type -> params[index]);
-        index = index + 1usize;
-    }
-    if floating && !X64_FLOAT {
-        return x64_error(
-            program -> context,
-            location,
-            "ASM backend requires C or LLVM backend for f32 or f64 values"
-        );
-    }
     return true;
 }

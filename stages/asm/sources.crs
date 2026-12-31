@@ -7,7 +7,7 @@ stage_source(stage, stage_provider(stage -> root, "../../lib/syscall/", ".crs"))
 stage_api(stage, "crust0.crs");
 stage_api(stage, "../stages/asm/model.crs");
 stage_source(stage, stage_provider(stage -> root, "target_", ".crs"));
-stage_include(stage, stage_provider(stage -> root, "extra_", ".crs"));
+stage_source(stage, "float.crs");
 stage_source(stage, "output.crs");
 stage_source(stage, "plan.crs");
 stage_source(stage, "emit.crs");

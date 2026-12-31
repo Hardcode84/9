@@ -13,9 +13,34 @@ fn wg_type(stage: *SpStage, kind: u32) -> unit {
     }
     sp_text(stage, text);
 }
+fn wg_identifier(stage: *SpStage, name: *CrustName, prefix: *u8) -> unit {
+    if sp_identifier(name -> text) && c_length(name -> text) == name -> size {
+        sp_text(stage, prefix);
+        sp_text(stage, name -> text);
+        return;
+    }
+    // Reserve a separate prefix for generated names that contain punctuation.
+    sp_text(stage, "x");
+    sp_text(stage, prefix);
+    var digits: *u8 = "0123456789abcdef";
+    var i: usize = 0usize;
+    while i < name -> size {
+        var byte: u8 = name -> text[i];
+        c_buffer_bytes(
+            &stage -> llvm.memory.header,
+            &digits[(byte >> 4u8) as usize],
+            1usize
+        );
+        c_buffer_bytes(
+            &stage -> llvm.memory.header,
+            &digits[(byte & 15u8) as usize],
+            1usize
+        );
+        i = i + 1usize;
+    }
+}
 fn wg_name(stage: *SpStage, name: *CrustName) -> unit {
-    sp_text(stage, "s_");
-    sp_text(stage, name -> text);
+    wg_identifier(stage, name, "s_");
 }
 fn wg_literal(stage: *SpStage, input: *CrustExpr) -> unit {
     if input -> type -> kind == CRUST_T_BOOL {
@@ -78,7 +103,16 @@ fn wg_binary(stage: *SpStage, input: *CrustExpr) -> unit {
         return;
     }
     sp_text(stage, "(");
+    var wrapping: bool = input -> type -> kind == CRUST_T_U32 && (
+        op == CRUST_OP_ADD || op == CRUST_OP_SUB || op == CRUST_OP_MUL
+    );
+    if wrapping {
+        sp_text(stage, "runtime_u32(");
+    }
     wg_expression(stage, input -> left);
+    if wrapping {
+        sp_text(stage, ")");
+    }
     sp_text(stage, " ");
     if op == CRUST_OP_AND {
         sp_text(stage, "&&");
@@ -135,7 +169,7 @@ fn wg_expression(stage: *SpStage, input: *CrustExpr) -> unit {
 fn wg_unary(stage: *SpStage, input: *CrustExpr) -> unit {
     var op: *u8 = "-";
     if input -> type -> kind == CRUST_T_U32 {
-        op = "0u - ";
+        op = "runtime_u32(0u) - ";
     }
     if input -> op == CRUST_OP_NOT {
         op = "!";

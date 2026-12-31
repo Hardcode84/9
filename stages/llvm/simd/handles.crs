@@ -90,15 +90,26 @@ fn sv_vector_text(stage: *LlStage, count: u64, scalar: *u8) -> *u8 {
         ll_join(stage, " x ", ll_join(stage, scalar, ">"))
     );
 }
+fn sv_callee(e: *CrustExpr) -> *CrustDecl {
+    if e -> kind != CRUST_E_CALL {
+        return null(*CrustDecl);
+    }
+    var callee: *CrustExpr = e -> left;
+    while callee -> kind == CRUST_E_GROUP {
+        callee = callee -> left;
+    }
+    if callee -> kind != CRUST_E_NAME || callee -> symbol -> kind != CRUST_SYM_FUNCTION {
+        return null(*CrustDecl);
+    }
+    return callee -> symbol -> decl;
+}
 fn sv_expression(f: *LlFunction, e: *CrustExpr) -> *u8 {
-    if e -> kind != CRUST_E_CALL || e -> left -> kind != CRUST_E_NAME || e -> left -> symbol -> kind != CRUST_SYM_FUNCTION {
+    var declaration: *CrustDecl = sv_callee(e);
+    if declaration == null(*CrustDecl) {
         return ll_expression(f, e);
     }
     var table: *SvTable = f -> stage -> user as *SvTable;
-    var op: *SvOperation = crust_map_get(
-        &table -> operations,
-        e -> left -> symbol -> decl as usize
-    ) as *SvOperation;
+    var op: *SvOperation = crust_map_get(&table -> operations, declaration as usize) as *SvOperation;
     if op == null(*SvOperation) || !sv_native(
         op -> code,
         op -> shape -> base -> kind,
@@ -106,11 +117,12 @@ fn sv_expression(f: *LlFunction, e: *CrustExpr) -> *u8 {
     ) {
         return ll_expression(f, e);
     }
-    if ll_has_replacement(f -> stage, e -> left -> symbol -> decl) {
-        return ll_expression(f, e);
-    }
-    if !ll_ok(f -> stage) {
+    var binding: *LlBinding = ll_resolve_binding(f -> stage, declaration);
+    if binding == null(*LlBinding) || !ll_ok(f -> stage) {
         return "";
+    }
+    if binding -> replacement != null(*LlBody) {
+        return ll_expression(f, e);
     }
     domain SvArena {
         edit SvArena {

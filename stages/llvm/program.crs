@@ -120,7 +120,7 @@ fn ll_binding_name(stage: *LlStage, name: *u8) -> *u8 {
     return ll_join(stage, "@", name);
 }
 
-fn ll_add_binding(stage: *LlStage, declaration: *CrustDecl, link_name: *u8) -> *LlBinding {
+fn ll_allocate_binding(stage: *LlStage, declaration: *CrustDecl) -> *LlBinding {
     var binding: *LlBinding = c_alloc(
         &stage -> memory.status,
         sizeof(LlBinding),
@@ -133,16 +133,20 @@ fn ll_add_binding(stage: *LlStage, declaration: *CrustDecl, link_name: *u8) -> *
         replacement: null(*LlBody),
         declaration: declaration,
         definition: null(*CrustDecl),
-        name: ll_binding_name(stage, link_name),
+        name: null(*u8),
         next: null(*LlBinding)
     };
+    return binding;
+}
+// Give a binding an output name only when the module needs a scalar symbol.
+fn ll_publish_binding(stage: *LlStage, binding: *LlBinding, link_name: *u8) -> unit {
+    binding -> name = ll_binding_name(stage, link_name);
     if stage -> last == null(*LlBinding) {
         stage -> first = binding;
     } else {
         stage -> last -> next = binding;
     }
     stage -> last = binding;
-    return binding;
 }
 fn ll_native_key(stage: *LlStage, declaration: *CrustDecl) -> *CrustName {
     var name: *u8 = declaration -> link_name;
@@ -150,21 +154,6 @@ fn ll_native_key(stage: *LlStage, declaration: *CrustDecl) -> *CrustName {
         return null(*CrustName);
     }
     return crust_try_intern(ll_context(stage), name, c_length(name));
-}
-fn ll_has_replacement(stage: *LlStage, declaration: *CrustDecl) -> bool {
-    if stage -> bodies == null(*LlBody) {
-        return false;
-    }
-    var binding: *LlBinding = crust_map_get(&stage -> bindings, declaration as usize) as *LlBinding;
-    if binding == null(*LlBinding) {
-        // Imported aliases need a native lookup before their first emitted use.
-        var key: *CrustName = ll_native_key(stage, declaration);
-        if key == null(*CrustName) {
-            return false;
-        }
-        binding = crust_map_get(&stage -> native_names, key as usize) as *LlBinding;
-    }
-    return binding != null(*LlBinding) && binding -> replacement != null(*LlBody);
 }
 fn ll_new_binding(stage: *LlStage, declaration: *CrustDecl) -> *LlBinding {
     if !ll_name_valid(stage, declaration) || !ll_default_body(stage, declaration) {
@@ -183,7 +172,7 @@ fn ll_new_binding(stage: *LlStage, declaration: *CrustDecl) -> *LlBinding {
         }
         return binding;
     }
-    binding = ll_add_binding(stage, declaration, declaration -> link_name);
+    binding = ll_allocate_binding(stage, declaration);
     if binding == null(*LlBinding) {
         return binding;
     }
@@ -197,7 +186,7 @@ fn ll_new_binding(stage: *LlStage, declaration: *CrustDecl) -> *LlBinding {
     }
     return binding;
 }
-fn ll_bind(stage: *LlStage, declaration: *CrustDecl, owned: bool) -> *LlBinding {
+fn ll_resolve_binding(stage: *LlStage, declaration: *CrustDecl) -> *LlBinding {
     var binding: *LlBinding = crust_map_get(&stage -> bindings, declaration as usize) as *LlBinding;
     if binding == null(*LlBinding) {
         binding = ll_new_binding(stage, declaration);
@@ -210,6 +199,16 @@ fn ll_bind(stage: *LlStage, declaration: *CrustDecl, owned: bool) -> *LlBinding 
             declaration as usize,
             binding as *u8
         );
+    }
+    return binding;
+}
+fn ll_bind(stage: *LlStage, declaration: *CrustDecl, owned: bool) -> *LlBinding {
+    var binding: *LlBinding = ll_resolve_binding(stage, declaration);
+    if binding == null(*LlBinding) {
+        return binding;
+    }
+    if binding -> name == null(*u8) {
+        ll_publish_binding(stage, binding, declaration -> link_name);
     }
     if owned && declaration -> kind != CRUST_D_EXTERN {
         if binding -> definition != null(*CrustDecl) {

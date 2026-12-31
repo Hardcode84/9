@@ -187,7 +187,7 @@ fn sp_bind_functions(stage: *SpStage) -> bool {
         var declaration: *CrustDecl = unit_value -> declarations;
         while declaration != null(*CrustDecl) {
             if crust_map_get(&stage -> used, declaration as usize) != null(*u8) {
-                var binding: *LlBinding = ll_add_binding(&stage -> llvm, declaration, "");
+                var binding: *LlBinding = ll_allocate_binding(&stage -> llvm, declaration);
                 if binding == null(*LlBinding) || !crust_try_map_set(
                     context,
                     &stage -> llvm.bindings,
@@ -196,6 +196,7 @@ fn sp_bind_functions(stage: *SpStage) -> bool {
                 ) {
                     return false;
                 }
+                ll_publish_binding(&stage -> llvm, binding, "");
                 if unit_value != stage -> builtins {
                     binding -> definition = declaration;
                 }

@@ -92,8 +92,7 @@ fn wg_function(stage: *SpStage, decl: *CrustDecl) -> unit {
         if p != decl -> params {
             sp_text(stage, ", ");
         }
-        sp_text(stage, "p_");
-        sp_text(stage, p -> name -> text);
+        wg_identifier(stage, p -> name, "p_");
         sp_text(stage, ": ");
         wg_type(stage, p -> type -> kind);
         p = p -> next;
@@ -108,8 +107,8 @@ fn wg_function(stage: *SpStage, decl: *CrustDecl) -> unit {
     while p != null(*CrustParam) {
         sp_text(stage, "var ");
         wg_name(stage, p -> name);
-        sp_text(stage, " = p_");
-        sp_text(stage, p -> name -> text);
+        sp_text(stage, " = ");
+        wg_identifier(stage, p -> name, "p_");
         sp_text(stage, ";\n");
         p = p -> next;
     }

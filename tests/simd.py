@@ -249,8 +249,17 @@ def main():
         for binding in ("independent", "alias"):
             run(*api, "import", binding, relative_ir)
             body = ir.read_text()
-            assert ("add <8 x i32>" in body) == (binding == "independent"), body
-            assert ("call void @" in body) == (binding == "alias"), body
+            assert body.count("add <8 x i32>") == (2 if binding == "independent" else 0), body
+            assert body.count("call void @") == (2 if binding == "alias" else 0), body
+        for binding in ("direct-first", "pointer-first"):
+            run(*api, "import", binding, relative_ir)
+            body = ir.read_text()
+            assert body.count("add <8 x i32>") == 1, body
+            assert body.count("call void %") == 1, body
+            assert body.count("declare void @") == 1, body
+        for binding in ("reserved-only", "reserved"):
+            run(*api, "import", binding, relative_ir, reject="crust_linux_x64_syscall6")
+        run(*api, "import", "conflict", relative_ir, reject="conflicting native ABI")
         run(*api, "emit", relative_ir)
         assert ir.read_text().count("add <8 x i32>") == 1
         assert "ret i32 42" in ir.read_text()

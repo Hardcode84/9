@@ -10,7 +10,7 @@ from pathlib import Path
 
 from shader_atomics import check_atomic_interfaces, check_atomics
 from shader_collectives import check_collectives
-from shader_composition import check_composition
+from shader_composition import check_composition, check_shader_calls
 from shader_features import check_features, check_resource_names
 from shader_graphics import check_graphics
 from shader_policy import check_policy
@@ -86,6 +86,9 @@ def main():
     check_atomic_interfaces(run, compiler, root, llvm, tools, work, environment)
     check_composition(
         run, compiler, root, llvm, tools, work, native, environment, args.wgsl_validator
+    )
+    check_shader_calls(
+        host, compiler, root, llvm, tools, work, native, environment, args.wgsl_validator
     )
     check_features(run, command, tools, source, output, environment)
     check_policy(run, compiler, root, llvm, tools, work, native, environment)

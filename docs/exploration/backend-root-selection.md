@@ -93,26 +93,53 @@ its declaration.
    reader hooks and stages. Register the allowed annotation names and
    targets in the compilation program. Read inputs and their annotations
    before symbol collection.
-2. Use the annotated declaration for the entry and its `local_size` for
-   the workgroup size. The compilation program supplies the invocation
-   count, execution policy, resources and bindings. Reject conflicts.
-   Transfer the entry identity through specialization and lowering.
-   Require one concrete `fn() -> unit` definition per requested entry.
-3. Validate the complete dispatch configuration. Install the device
-   declarations once before collection. [shader_prepare](../../stages/shader/api.crs)
-   validates the entry and workgroup size immediately. A second call in
-   the same context duplicates `shader_global_x`. Use a separate context
-   for a different configuration. Keep each interface and its resource
-   and execution settings unchanged through emission.
-4. For a raw device context, use the returned builtin unit. For an
-   ownership input, use the same interface generator with the ownership
-   reader. Give each generated scalar extern an explicit `foreign(scalar)`
-   contract. The current raw reader creates no `OsFunction` entries.
-   Reject a missing contract. Keep device policy checks for barriers,
-   resource access and invocation failure in the shader stage.
-5. Associate each device-only declaration with its source and concrete
-   identities. Only the compilation program can supply builtin authority.
-   Source spelling, location and native aliases cannot grant it.
+2. Use the annotated declaration and its `local_size`. The compilation
+   program supplies the invocation count, execution policy, resources
+   and bindings. Reject conflicts. Validate the complete configuration
+   before you generate the interface. Use one configuration per context.
+   Keep the interface and the configuration unchanged through emission.
+3. For each generic entry, require a concrete application from the
+   compilation program. Submit it with
+   [gp_request](../../stages/generics/requests.crs) during reading, even
+   if no function calls the entry. For example, request `compute!(u32)`
+   for a parameterized entry. Reject missing arguments and late requests.
+   After lowering, use `GpRequest.declaration` for the concrete identity.
+   Require one checked `fn() -> unit` definition per requested entry.
+4. Retain the identity of each device declaration through each transformation.
+   Only the compilation program can supply builtin authority. Source
+   spelling, location and native aliases cannot grant it.
+
+Install the interface once at the point where its declarations survive
+collection. Choose the sequence for the input.
+
+- **Raw seed.** Call [shader_prepare](../../stages/shader/api.crs) before
+  collection. It checks the entry name and workgroup size immediately.
+  Keep the returned builtin unit. A second call in the same
+  context duplicates `shader_global_x`.
+- **Raw generics.** Call `gp_read` for each source and submit the requests.
+  Call [gp_lower](../../stages/generics/source.crs). Then call
+  `shader_prepare` on `program.context` and finish with `gp_check`.
+  `gp_lower_registered` replaces the output unit list. It removes any
+  interface installed before lowering. The
+  [composition test](../../tests/shader_composition.py) checks this order
+  with a specialized helper, WGSL validation and Vulkan dispatch.
+- **Ownership.** Use the same interface generator with the ownership
+  reader before declaration collection. Give each generated scalar extern an explicit
+  `foreign(scalar)` contract. The raw reader creates no `OsFunction` entries.
+  Reject a missing contract. For generic ownership, use `og_read` and
+  [og_check](../../stages/generics/ownership/check.crs). Submit requests
+  on the embedded generic program before checking. Follow the cloned
+  declarations and then `RsGlobal.lowered` through
+  [rs_publish](../../stages/resources/types.crs). It replaces the units.
+  Use the final checked identities for entry and builtin checks.
+
+The current shader API validates an identifier in `ShaderConfig.entry`.
+A generated name such as `$generic_40_1` fails that check. For selection,
+separate interface preparation from entry lookup. Pass the concrete
+entry by identity. Keep the external entry name separate. Map generated
+identifiers to legal, distinct names in each output. Use the same mapping
+at definitions and references. Keep barrier, resource and invocation
+failure checks in the shader stage.
 
 Repeat preparation from retained sources when the layout, bindings or
 source transformations differ. A change to `usize` can change a folded
@@ -129,6 +156,13 @@ points to a source statement. Liveness and ownership subsequently read
 that graph. The seed checks the lowered units. Publish results only after
 the required checks succeed, including checks of unused functions.
 Keep ownership verification local to each body and its contracts.
+
+The ownership input must have a block at each function root.
+[rs_lower_block](../../stages/resources/control.crs) consumes the child
+statements of that block. If a producer supplies one statement, put it
+inside a block before `rs_flow`. Preserve its location. For raw seed
+input, check and emit the root statement directly, including a single
+call, return or trap.
 
 The two outputs need different statements for the exchange example.
 
@@ -217,12 +251,11 @@ report the context diagnostic and discard the incomplete output.
    Report the first path and the offending location, for example
    `main → lane → shader_global_x`. A native provider with the same symbol
    must never change this decision.
-2. Classify the declaration by its provider before following its body
-   or initializer. [crust_bind](../../src/check.c) installs a symbol
-   without adding a unit. Retain the imported signature, type and link
-   facts. Stop at the provider boundary. The provider owns its code,
-   constant storage and initializer dependencies. Preserve each required
-   descriptor even when two descriptors share a native binding.
+2. Identify which output supplies the final code or storage. Use the
+   checked definitions and the producer's binding information. Track
+   proof status separately. For an external provider, retain the signature,
+   type and link facts. Stop at the provider boundary. Preserve each
+   required descriptor even when two descriptors share a native binding.
 3. Visit signatures, local and declared types, field types, array elements,
    pointer bases and function types. Mark each type before descending.
    Use bounded traversal or a work list. Use checked values for layout
@@ -230,7 +263,9 @@ report the context diagnostic and discard the incomplete output.
 4. For owned constants, follow every initializer, including nested arrays
    of callbacks. For functions, apply the implementation rules below.
    Mark each required definition on insertion. This terminates cycles.
-   The device checker must still reject recursion.
+   Check the device call graph for cycles with an explicit stack.
+   Reject calls to an active ancestor. Apply the syntax depth limit
+   separately to each function. A shared callee can occur on many paths.
 5. Walk the complete effective body. Include both branch arms, loop bodies,
    labels and jumps. Visit each statement's expressions and type operands
    with the normal depth bound. Resolve names through checked symbols.
@@ -243,6 +278,24 @@ report the context diagnostic and discard the incomplete output.
    Preserve requested export order where the format requires it.
    The [import test](../../tests/x64_test.c) requires one local definition
    and four references from two providers.
+
+### Determine who supplies a definition
+
+[os_interface_read](../../stages/ownership/interface.crs) marks every
+declaration in an ownership interface as imported. This records where the
+contract came from. Determine emission from the final checked program.
+
+| Input | Action for the consumer |
+| --- | --- |
+| Symbol from [crust_bind](../../src/check.c) without a local definition | Retain a reference. The provider owns the code, storage and initializer dependencies. |
+| Interface function with an external implementation | Retain the required reference and its ABI. |
+| Interface constant with a local initializer | Select the local definition and visit its initializer dependencies. |
+| [Captured generic](../../stages/generics/ownership/library.crs) specialized in the consumer | Select the concrete local body and its dependencies. Use the receipt for ownership checks. |
+
+For example, export `const ANSWER: i32 = 42i32;` in an interface and
+export only `get` from the provider object. Compile a client that reads
+`ANSWER` with the interface and no provider source. The client must
+return 42 without an external reference to `ANSWER`.
 
 ### Backend replacements
 
@@ -268,9 +321,12 @@ select a linked fallback that returns 5.
   call, export or function value requires it. A replaced call cannot
   satisfy that request.
 - Use the same implementation decision for selection and emission.
-  A lookup must leave the set of output bindings unchanged. The
-  [SIMD import test](../../tests/simd_import.crs) covers an independent
-  replacement and a replacement on a native alias.
+  Ignore parentheses around a direct callee. Check reserved names and
+  the ABI of each referenced symbol even when a vector instruction
+  replaces the call. Resolution can keep an internal binding. Emit the
+  scalar symbol only if a use requires it. The
+  [SIMD import test](../../tests/simd_import.crs) covers independent
+  replacements, native aliases and both orders of direct and indirect use.
 - Require an opaque emitter to specify its dependencies. Reject selected
   emission if it cannot do so. The caller can choose whole-unit emission.
 
@@ -318,7 +374,12 @@ no host call to the shader entry.
    Check the provider under the host profile and link the declared symbols.
 5. Keep the words in read-only storage for the program lifetime. Pass
    `&words[0usize]` to `pCode` and `countof(words) * 4usize` to `codeSize`.
-   The raw provider must prevent writes through the pointer.
+   Each raw caller must preserve read-only access. The type `*u32` carries
+   no write permission information. The seed can accept
+   `*get_words() = 0u32;` even when the pointer refers to a constant.
+   This write violates the [raw contract](../crust0-spec.md). Keep the
+   address inside the trusted provider for checked clients. Reject a
+   checked client that tries to obtain the pointer.
 
 Use a separate publication step. The current `shader_publish` replaces
 a file immediately after validation. For a combined request, finish
@@ -351,10 +412,17 @@ the data format only.
    example at `-O0`, the native alias case and both orders of direct and
    indirect SIMD uses. Load a library with only implicit ABI exports.
    Reverse consumer order and compare selections and native names.
+   Run the interface constant example, a captured specialization and a
+   provider reference installed with `crust_bind`. Check where each
+   definition occurs and which dependencies each output retains.
 3. Reject a host path to a builtin even with a matching native provider.
    Reject a device path to a host import, a recursive shader, an illegal
    non-block root, incompatible dispatch settings and an unused ownership
-   error. Inject allocation, validation, provider and link failures.
+   error. Request an uncalled generic entry. Check its builtin identities
+   after `rs_publish`. Reject the same entry without concrete arguments.
+   Check a single-statement body through both input paths. Verify that
+   the checked provider keeps the word pointer private.
+   Inject allocation, validation, provider and link failures.
    Check diagnostics, previous outputs and temporary storage.
 4. Record preparation, selection, emission, external tool time and peak
    arena bytes separately. Compare the same sources and flags for one

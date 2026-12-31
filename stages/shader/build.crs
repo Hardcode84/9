@@ -65,6 +65,9 @@ fn sp_init(stage: *SpStage, context: *CrustContext, config: *ShaderConfig) -> un
     stage -> config = config;
     stage -> builtins = null(*CrustUnit);
     stage -> entry = null(*CrustDecl);
+    stage -> pending = null(**CrustDecl);
+    stage -> count = 0usize;
+    stage -> capacity = 0usize;
     stage -> depth = 0usize;
 }
 fn shader_prepare(context: *CrustContext, config: *ShaderConfig, identity: u64) -> *CrustUnit {

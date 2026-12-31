@@ -7,6 +7,9 @@ record SpStage {
     config: *ShaderConfig;
     builtins: *CrustUnit;
     entry: *CrustDecl;
+    pending: **CrustDecl;
+    count: usize;
+    capacity: usize;
     depth: usize;
     reachable: bool;
     floating: bool;

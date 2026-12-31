@@ -41,7 +41,7 @@ fn sp_call_check(stage: *SpStage, input: *CrustExpr) -> bool {
     if stage -> reachable && !sp_mark_used(stage, declaration) {
         return false;
     }
-    if !sp_function_check(stage, declaration) {
+    if !sp_schedule(stage, declaration) {
         return false;
     }
     var index: usize = 0usize;
@@ -153,7 +153,7 @@ fn sp_statement_body(stage: *SpStage, input: *CrustStmt) -> bool {
     );
 }
 
-fn sp_function_check(stage: *SpStage, declaration: *CrustDecl) -> bool {
+fn sp_schedule(stage: *SpStage, declaration: *CrustDecl) -> bool {
     var context: *CrustContext = ll_context(&stage -> llvm);
     var state: *u8 = crust_map_get(&stage -> functions, declaration as usize);
     if state == SP_BUILTIN as *u8 {
@@ -168,6 +168,30 @@ fn sp_function_check(stage: *SpStage, declaration: *CrustDecl) -> bool {
     if state != SP_LOCAL as *u8 {
         return sp_error(stage, "shader foreign functions require a stage-provided interface");
     }
+    if stage -> count == stage -> capacity {
+        var capacity: usize = 16usize;
+        if stage -> capacity != 0usize {
+            capacity = stage -> capacity * 2usize;
+        }
+        var pending: **CrustDecl = crust_try_grow_array(
+            context,
+            stage -> pending as *u8,
+            stage -> count,
+            capacity,
+            sizeof(*CrustDecl),
+            alignof(*CrustDecl)
+        ) as **CrustDecl;
+        if pending == null(**CrustDecl) {
+            return false;
+        }
+        stage -> pending = pending;
+        stage -> capacity = capacity;
+    }
+    stage -> pending[stage -> count] = declaration;
+    stage -> count = stage -> count + 1usize;
+    return true;
+}
+fn sp_check_body(stage: *SpStage, declaration: *CrustDecl) -> bool {
     if !sp_scalar(stage, declaration -> type -> base) {
         return false;
     }
@@ -178,23 +202,39 @@ fn sp_function_check(stage: *SpStage, declaration: *CrustDecl) -> bool {
         }
         parameter = parameter -> next;
     }
-    if !crust_try_map_set(
-        context,
-        &stage -> functions,
-        declaration as usize,
-        SP_VISITING as *u8
-    ) {
+    return sp_statement_check(stage, declaration -> body);
+}
+fn sp_function_check(stage: *SpStage, root: *CrustDecl) -> bool {
+    if !sp_schedule(stage, root) {
         return false;
     }
-    if !sp_statement_check(stage, declaration -> body) {
-        return false;
+    var context: *CrustContext = ll_context(&stage -> llvm);
+    while stage -> count != 0usize {
+        var top: usize = stage -> count - 1usize;
+        var declaration: *CrustDecl = stage -> pending[top];
+        var key: usize = declaration as usize;
+        var state: *u8 = crust_map_get(&stage -> functions, key);
+        if state == SP_LOCAL as *u8 {
+            // Only active ancestors are visiting. Keep this frame below its callees.
+            if !crust_try_map_set(context, &stage -> functions, key, SP_VISITING as *u8) || !sp_check_body(
+                stage,
+                declaration
+            ) {
+                return false;
+            }
+        } else {
+            stage -> count = top;
+            if state == SP_VISITING as *u8 && !crust_try_map_set(
+                context,
+                &stage -> functions,
+                key,
+                SP_VISITED as *u8
+            ) {
+                return false;
+            }
+        }
     }
-    return crust_try_map_set(
-        context,
-        &stage -> functions,
-        declaration as usize,
-        SP_VISITED as *u8
-    );
+    return true;
 }
 fn sp_collect_functions(stage: *SpStage) -> bool {
     var context: *CrustContext = ll_context(&stage -> llvm);

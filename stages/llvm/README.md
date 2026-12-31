@@ -99,9 +99,12 @@ visibility. All aliases, calls, and function pointers use one implementation.
 Conflicting bodies stop emission. To combine replacements with SIMD, use
 [llvm_simd_attach](simd/extension.crs) before emission. A registered
 body takes precedence over SIMD call emission for that function. This rule
-also applies to an imported function with the same native symbol. A call
-that uses a vector instruction needs no import for the scalar operation.
-A separate use of the function value still requires its binding.
+also applies to an imported function with the same native symbol.
+Parentheses around the function name preserve a direct call.
+LLVM checks the native name, reserved symbol rules and ABI even when
+a vector instruction replaces the call. A vector instruction needs no
+scalar import. A separate use of the function value requires the scalar
+binding in either order. See the [import tests](../../tests/simd_import.crs).
 
 The provider is trusted. It must preserve the checked ABI, effects, and
 ownership contract. Text emission passes the supplied IR to the output.

@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Compose device parsing, an AST edit, emission and publication."""
 
+import json
 import struct
+from pathlib import Path
 
 
 def check_composition(run, compiler, root, llvm, tools, work, native, environment, wgsl_validator):
@@ -92,3 +94,96 @@ if ok {
             result = run(command, expected=1, env=environment)
             assert diagnostic in result.stdout, result
             assert output.read_bytes() == previous
+
+
+def check_shader_calls(host, compiler, root, llvm, tools, work, native, environment, validator):
+    run = host.run
+    source = work / "calls.crs"
+    wgsl = work / "calls.wgsl"
+    spv = work / "calls.spv"
+
+    def compile_both(driver):
+        run([compiler, driver, llvm, tools / "spirv-val", spv, source], env=environment)
+        run([compiler, driver, "wgsl", "unused", wgsl, source], env=environment)
+        if validator:
+            run([validator.resolve(), wgsl])
+
+    # The same acyclic graph must fit the syntax budget in either call order.
+    chain = "".join(f"fn step{i}()->unit{{step{i + 1}();}}\n" for i in range(1, 170))
+    for calls in ("step1();step100();", "step100();step1();"):
+        source.write_text(
+            "fn compute()->unit{"
+            + calls
+            + "}\n"
+            + chain
+            + "fn step170()->unit{shader_require(true);}"
+        )
+        compile_both(root)
+        assert wgsl.read_text().count("fn s_step") == 170
+    source.write_text("fn compute()->unit{step1();}\n" + chain + "fn step170()->unit{step1();}")
+    for mode, output in (("wgsl", wgsl), (llvm, spv)):
+        result = run([compiler, root, mode, tools / "spirv-val", output, source], expected=1)
+        assert b"shader functions cannot recurse" in result.stdout, result
+
+    # Install the device interface in the concrete generic output before checking.
+    driver = work / "generic-shader.crs"
+    text = root.read_text(encoding="utf-8").split("var context: CrustContext", 1)[0]
+    stages = Path(__file__).resolve().parents[1] / "stages"
+    for dependency in (
+        "reader/model",
+        "generics/model",
+        "generics/source_model",
+        "generics/source_api",
+    ):
+        path = host.path(stages / f"{dependency}.crs")
+        text += f"host_source(run, {json.dumps(path, ensure_ascii=False)});\n"
+    driver.write_text(
+        text
+        + """
+if !stage_import(stages, "stages/generics/package.crs") { return 1i32; };
+var program: GsProgram = uninit;
+gp_init(&program, null(*CrustAllocator), 40u64);
+var source: CrustSource = uninit;
+var ctx: *CrustContext = &program.context;
+var ok: bool = cache_read(&program.syntax, run -> argv[3usize], &source) &&
+    gp_read(&program, &source) && gp_lower(&program);
+var out: CrustSource = uninit;
+if ok {
+    var builtins: *CrustUnit = shader_prepare(ctx, &config, 100u64);
+    ok = builtins != null(*CrustUnit) && gp_check(&program);
+    if ok {
+        if cache_strcmp(run -> argv[0usize], "wgsl") == 0i32 {
+            ok = shader_wgsl(ctx, &config, builtins, &out) &&
+                crust0_host_write_file(run -> argv[2usize], out.bytes, out.size) == 0i32;
+        } else {
+            ok = shader_emit(ctx, &config, builtins, &out) &&
+                shader_publish(ctx, &config, &out, run -> argv[2usize]);
+        }
+    }
+};
+if !ok { puts(&ctx -> error[0usize]); puts(&program.syntax.error[0usize]); };
+gp_destroy(&program);
+return (!ok) as i32;
+""",
+        encoding="utf-8",
+    )
+    source.write_text(
+        """
+fn twice!(T)(x:T)->T { return x+x; }
+fn _generic_40_1(x:u32)->u32 { return x+1u32; }
+fn compute()->unit {
+    var i:u32=shader_global_x();
+    shader_require(4294967295u32 + 1u32 == 0u32);
+    shader_require(0u32 - 1u32 == 4294967295u32);
+    shader_require(4294967295u32 * 2u32 == 4294967294u32);
+    shader_require(-1u32 == 4294967295u32);
+    values_store(i, _generic_40_1(twice!(u32)(i)) as f32);
+}
+"""
+    )
+    compile_both(driver)
+    code = wgsl.read_text()
+    assert "$" not in code and "fn s__generic_40_1(" in code
+    expected = work / "calls.expected"
+    expected.write_bytes(struct.pack("<4f4I", 1, 3, 5, 7, 0, 0, 0, 0))
+    run([native, spv, expected], env=environment)

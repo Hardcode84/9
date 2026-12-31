@@ -134,12 +134,7 @@ if ok {
         ok = backend.vector(backend.user, d, element, 4usize);
     } else if ok && run -> argc == 3i32 && cache_strcmp(run -> argv[0usize], "import") == 0i32 {
         var path: *u8 = host_path(run, run -> argv[2usize]);
-        ok = path != null(*u8) && simd_import(
-            d,
-            combine,
-            cache_strcmp(run -> argv[1usize], "alias") == 0i32,
-            path
-        );
+        ok = path != null(*u8) && simd_import(d, combine, run -> argv[1usize], path);
     } else if ok {
         ok = backend.vector(backend.user, d, element, 8usize) && backend.operation(
             backend.user,

@@ -10,18 +10,19 @@ extern fn shader_build(
     output: *u8
 ) -> bool = "shader_build";
 
-// Add device declarations before collection. Retain resource/execution configuration through emission.
+// Call once before collection. Retain the interface unit and resource and execution
+// configuration unchanged through emission.
 // The returned unit identifies the declarations; null reports a context diagnostic.
 extern fn shader_prepare(context: *CrustContext, config: *ShaderConfig, identity: u64) -> *CrustUnit = "shader_prepare";
 // Require collected, resolved, checked units and the unchanged prepared resource/execution configuration.
-// Emit device-checked LLVM source into context-owned storage.
+// Emit device-checked LLVM source into context-owned storage. Preserve input link names.
 extern fn shader_emit(
     context: *CrustContext,
     config: *ShaderConfig,
     builtins: *CrustUnit,
     ir: *CrustSource
 ) -> bool = "shader_emit";
-// Emit WGSL from checked shader input. The context owns the returned source.
+// Emit WGSL from checked shader input. Preserve input link names. The context owns the result.
 extern fn shader_wgsl(
     context: *CrustContext,
     config: *ShaderConfig,

@@ -48,6 +48,7 @@ host_source(run, "../stages/llvm/extension.crs");
 host_source(run, "../stages/llvm/simd/api.crs");
 host_source(run, "../stages/llvm/simd/extension.crs");
 host_source(run, "simd_alloc.crs");
+host_source(run, "simd_import.crs");
 if !stage_import(session, "stages/annotations/package.crs") || !stage_import(
     session,
     "stages/unroll/generics-package.crs"
@@ -131,6 +132,14 @@ if ok {
     );
     if ok && run -> argc > 0i32 && cache_strcmp(run -> argv[0usize], "shape") == 0i32 {
         ok = backend.vector(backend.user, d, element, 4usize);
+    } else if ok && run -> argc == 3i32 && cache_strcmp(run -> argv[0usize], "import") == 0i32 {
+        var path: *u8 = host_path(run, run -> argv[2usize]);
+        ok = path != null(*u8) && simd_import(
+            d,
+            combine,
+            cache_strcmp(run -> argv[1usize], "alias") == 0i32,
+            path
+        );
     } else if ok {
         ok = backend.vector(backend.user, d, element, 8usize) && backend.operation(
             backend.user,

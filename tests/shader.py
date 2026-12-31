@@ -84,7 +84,9 @@ def main():
     check_graphics(host, compiler, llvm, tools, work, environment)
     check_atomics(run, compiler, root, llvm, tools, work, native, environment, args.wgsl_validator)
     check_atomic_interfaces(run, compiler, root, llvm, tools, work, environment)
-    check_composition(run, compiler, root, llvm, tools, work, native, environment)
+    check_composition(
+        run, compiler, root, llvm, tools, work, native, environment, args.wgsl_validator
+    )
     check_features(run, command, tools, source, output, environment)
     check_policy(run, compiler, root, llvm, tools, work, native, environment)
     check_collectives(
@@ -362,6 +364,7 @@ fn compute()->unit {
         assert b"COUNT(0..4)" in result.stdout
     rejected = {
         "trap": ("fn compute()->unit{trap;}", "shader_require"),
+        "record": ("record Data { x:u32; } fn compute()->unit{}", "shader record declarations"),
         "pointer": ("fn compute()->unit{var p:*u32=null(*u32);}", "shader values"),
         "fixed array": ("fn compute()->unit{var a:[u32;_]={1u32,};}", "shader values"),
         "array count": (

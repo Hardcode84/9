@@ -2,6 +2,8 @@
 
 const SP_VISITING: usize = 1usize;
 const SP_VISITED: usize = 2usize;
+const SP_LOCAL: usize = 3usize;
+const SP_BUILTIN: usize = 4usize;
 
 fn sp_scalar(stage: *SpStage, type: *CrustType) -> bool {
     var k: u32 = type -> kind;
@@ -16,8 +18,13 @@ fn sp_scalar(stage: *SpStage, type: *CrustType) -> bool {
         "shader values require i32, u32, f32, bool or unit; resources use generated accessors"
     );
 }
-fn sp_builtin(stage: *SpStage, declaration: *CrustDecl) -> bool {
-    return declaration -> loc.source == stage -> builtins -> source;
+fn sp_mark_used(stage: *SpStage, declaration: *CrustDecl) -> bool {
+    return crust_try_map_set(
+        ll_context(&stage -> llvm),
+        &stage -> used,
+        declaration as usize,
+        declaration as *u8
+    );
 }
 fn sp_call_check(stage: *SpStage, input: *CrustExpr) -> bool {
     var callee: *CrustExpr = input -> left;
@@ -31,22 +38,11 @@ fn sp_call_check(stage: *SpStage, input: *CrustExpr) -> bool {
     if declaration == stage -> entry {
         return sp_error(stage, "shader entry cannot be called by shader code");
     }
-    if stage -> reachable {
-        crust_try_map_set(
-            ll_context(&stage -> llvm),
-            &stage -> used,
-            declaration as usize,
-            declaration as *u8
-        );
+    if stage -> reachable && !sp_mark_used(stage, declaration) {
+        return false;
     }
-    if sp_builtin(stage, declaration) {
-        if !sp_builtin_policy(stage, declaration) {
-            return false;
-        }
-    } else {
-        if !sp_function_check(stage, declaration) {
-            return false;
-        }
+    if !sp_function_check(stage, declaration) {
+        return false;
     }
     var index: usize = 0usize;
     while index < input -> arg_count {
@@ -160,13 +156,16 @@ fn sp_statement_body(stage: *SpStage, input: *CrustStmt) -> bool {
 fn sp_function_check(stage: *SpStage, declaration: *CrustDecl) -> bool {
     var context: *CrustContext = ll_context(&stage -> llvm);
     var state: *u8 = crust_map_get(&stage -> functions, declaration as usize);
+    if state == SP_BUILTIN as *u8 {
+        return sp_builtin_policy(stage, declaration);
+    }
     if state == SP_VISITED as *u8 {
         return true;
     }
     if state == SP_VISITING as *u8 {
         return sp_error(stage, "shader functions cannot recurse");
     }
-    if declaration -> kind != CRUST_D_FUNCTION {
+    if state != SP_LOCAL as *u8 {
         return sp_error(stage, "shader foreign functions require a stage-provided interface");
     }
     if !sp_scalar(stage, declaration -> type -> base) {
@@ -187,12 +186,8 @@ fn sp_function_check(stage: *SpStage, declaration: *CrustDecl) -> bool {
     ) {
         return false;
     }
-    var child: *CrustStmt = declaration -> body -> body;
-    while child != null(*CrustStmt) {
-        if !sp_statement_check(stage, child) {
-            return false;
-        }
-        child = child -> next;
+    if !sp_statement_check(stage, declaration -> body) {
+        return false;
     }
     return crust_try_map_set(
         context,
@@ -201,41 +196,56 @@ fn sp_function_check(stage: *SpStage, declaration: *CrustDecl) -> bool {
         SP_VISITED as *u8
     );
 }
-fn sp_find_entry(stage: *SpStage) -> unit {
+fn sp_collect_functions(stage: *SpStage) -> bool {
     var context: *CrustContext = ll_context(&stage -> llvm);
     var unit_value: *CrustUnit = context -> units;
     while unit_value != null(*CrustUnit) {
         var declaration: *CrustDecl = unit_value -> declarations;
         while declaration != null(*CrustDecl) {
-            declaration -> link_name = "";
-            if sp_builtin(stage, declaration) {
-                declaration -> link_name = declaration -> name -> text;
-            } else {
-                if c_equal(declaration -> name -> text, stage -> config -> entry) {
-                    stage -> entry = declaration;
-                }
+            var state: usize = SP_LOCAL;
+            if unit_value == stage -> builtins {
+                state = SP_BUILTIN;
+            } else if declaration -> kind == CRUST_D_FUNCTION && c_equal(
+                declaration -> name -> text,
+                stage -> config -> entry
+            ) {
+                stage -> entry = declaration;
+            }
+            if (state == SP_BUILTIN || declaration -> kind == CRUST_D_FUNCTION) && !crust_try_map_set(
+                context,
+                &stage -> functions,
+                declaration as usize,
+                state as *u8
+            ) {
+                return false;
             }
             declaration = declaration -> next;
         }
         unit_value = unit_value -> next;
     }
+    return true;
+}
+fn sp_declaration_check(stage: *SpStage, declaration: *CrustDecl) -> bool {
+    if declaration -> kind == CRUST_D_RECORD {
+        return sp_error(stage, "shader record declarations are unsupported");
+    }
+    if declaration -> kind == CRUST_D_CONST {
+        return sp_scalar(stage, declaration -> type);
+    }
+    return sp_function_check(stage, declaration);
 }
 fn sp_check(stage: *SpStage) -> bool {
-    sp_find_entry(stage);
-    if stage -> entry == null(*CrustDecl) || stage -> entry -> kind != CRUST_D_FUNCTION {
+    if !sp_collect_functions(stage) {
+        return false;
+    }
+    if stage -> entry == null(*CrustDecl) {
         return sp_error(stage, "shader entry function was not found");
     }
     if stage -> entry -> type -> base -> kind != CRUST_T_UNIT || stage -> entry -> param_count != 0usize {
         return sp_error(stage, "shader entry requires fn()->unit");
     }
     stage -> reachable = true;
-    crust_try_map_set(
-        ll_context(&stage -> llvm),
-        &stage -> used,
-        stage -> entry as usize,
-        stage -> entry as *u8
-    );
-    if !sp_function_check(stage, stage -> entry) {
+    if !sp_mark_used(stage, stage -> entry) || !sp_function_check(stage, stage -> entry) {
         return false;
     }
     stage -> reachable = false;
@@ -243,16 +253,8 @@ fn sp_check(stage: *SpStage) -> bool {
     while unit_value != null(*CrustUnit) {
         var declaration: *CrustDecl = unit_value -> declarations;
         while declaration != null(*CrustDecl) {
-            if !sp_builtin(stage, declaration) {
-                if declaration -> kind == CRUST_D_CONST {
-                    if !sp_scalar(stage, declaration -> type) {
-                        return false;
-                    }
-                } else {
-                    if !sp_function_check(stage, declaration) {
-                        return false;
-                    }
-                }
+            if unit_value != stage -> builtins && !sp_declaration_check(stage, declaration) {
+                return false;
             }
             declaration = declaration -> next;
         }

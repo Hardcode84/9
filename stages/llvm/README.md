@@ -98,7 +98,10 @@ An external function gets a local implementation. A definition keeps its
 visibility. All aliases, calls, and function pointers use one implementation.
 Conflicting bodies stop emission. To combine replacements with SIMD, use
 [llvm_simd_attach](simd/extension.crs) before emission. A registered
-body takes precedence over SIMD call emission for that function.
+body takes precedence over SIMD call emission for that function. This rule
+also applies to an imported function with the same native symbol. A call
+that uses a vector instruction needs no import for the scalar operation.
+A separate use of the function value still requires its binding.
 
 The provider is trusted. It must preserve the checked ABI, effects, and
 ownership contract. Text emission passes the supplied IR to the output.

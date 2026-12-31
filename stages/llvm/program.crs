@@ -120,30 +120,12 @@ fn ll_binding_name(stage: *LlStage, name: *u8) -> *u8 {
     return ll_join(stage, "@", name);
 }
 
-fn ll_new_binding(stage: *LlStage, declaration: *CrustDecl) -> *LlBinding {
-    if !ll_name_valid(stage, declaration) || !ll_default_body(stage, declaration) {
-        return null(*LlBinding);
-    }
-    var name: *CrustName = null(*CrustName);
-    var binding: *LlBinding = null(*LlBinding);
-    if declaration -> link_name[0usize] != 0u8 {
-        name = crust_try_intern(
-            ll_context(stage),
-            declaration -> link_name,
-            c_length(declaration -> link_name)
-        );
-        if name == null(*CrustName) {
-            return null(*LlBinding);
-        }
-        binding = crust_map_get(&stage -> native_names, name as usize) as *LlBinding;
-    }
-    if binding != null(*LlBinding) {
-        if !ll_binding_compatible(stage, binding, declaration) {
-            return null(*LlBinding);
-        }
-        return binding;
-    }
-    binding = c_alloc(&stage -> memory.status, sizeof(LlBinding), alignof(LlBinding)) as *LlBinding;
+fn ll_add_binding(stage: *LlStage, declaration: *CrustDecl, link_name: *u8) -> *LlBinding {
+    var binding: *LlBinding = c_alloc(
+        &stage -> memory.status,
+        sizeof(LlBinding),
+        alignof(LlBinding)
+    ) as *LlBinding;
     if binding == null(*LlBinding) {
         return binding;
     }
@@ -151,7 +133,7 @@ fn ll_new_binding(stage: *LlStage, declaration: *CrustDecl) -> *LlBinding {
         replacement: null(*LlBody),
         declaration: declaration,
         definition: null(*CrustDecl),
-        name: ll_binding_name(stage, declaration -> link_name),
+        name: ll_binding_name(stage, link_name),
         next: null(*LlBinding)
     };
     if stage -> last == null(*LlBinding) {
@@ -160,6 +142,51 @@ fn ll_new_binding(stage: *LlStage, declaration: *CrustDecl) -> *LlBinding {
         stage -> last -> next = binding;
     }
     stage -> last = binding;
+    return binding;
+}
+fn ll_native_key(stage: *LlStage, declaration: *CrustDecl) -> *CrustName {
+    var name: *u8 = declaration -> link_name;
+    if name[0usize] == 0u8 {
+        return null(*CrustName);
+    }
+    return crust_try_intern(ll_context(stage), name, c_length(name));
+}
+fn ll_has_replacement(stage: *LlStage, declaration: *CrustDecl) -> bool {
+    if stage -> bodies == null(*LlBody) {
+        return false;
+    }
+    var binding: *LlBinding = crust_map_get(&stage -> bindings, declaration as usize) as *LlBinding;
+    if binding == null(*LlBinding) {
+        // Imported aliases need a native lookup before their first emitted use.
+        var key: *CrustName = ll_native_key(stage, declaration);
+        if key == null(*CrustName) {
+            return false;
+        }
+        binding = crust_map_get(&stage -> native_names, key as usize) as *LlBinding;
+    }
+    return binding != null(*LlBinding) && binding -> replacement != null(*LlBody);
+}
+fn ll_new_binding(stage: *LlStage, declaration: *CrustDecl) -> *LlBinding {
+    if !ll_name_valid(stage, declaration) || !ll_default_body(stage, declaration) {
+        return null(*LlBinding);
+    }
+    var name: *CrustName = ll_native_key(stage, declaration);
+    var binding: *LlBinding = null(*LlBinding);
+    if name != null(*CrustName) {
+        binding = crust_map_get(&stage -> native_names, name as usize) as *LlBinding;
+    } else if !ll_ok(stage) {
+        return null(*LlBinding);
+    }
+    if binding != null(*LlBinding) {
+        if !ll_binding_compatible(stage, binding, declaration) {
+            return null(*LlBinding);
+        }
+        return binding;
+    }
+    binding = ll_add_binding(stage, declaration, declaration -> link_name);
+    if binding == null(*LlBinding) {
+        return binding;
+    }
     if name != null(*CrustName) {
         crust_try_map_set(
             ll_context(stage),
@@ -341,7 +368,7 @@ fn ll_rename(stage: *LlStage, binding: *LlBinding) -> unit {
     }
     c_buffer_text(out, "\"\n");
 }
-fn ll_signature(stage: *LlStage, binding: *LlBinding, out: *CBuffer) -> unit {
+fn ll_signature(stage: *LlStage, binding: *LlBinding, out: *CBuffer, internal: bool) -> unit {
     var definition: bool = binding -> definition != null(*CrustDecl) || binding -> replacement != null(
         *LlBody
     );
@@ -350,9 +377,7 @@ fn ll_signature(stage: *LlStage, binding: *LlBinding, out: *CBuffer) -> unit {
     } else {
         c_buffer_text(out, "declare ");
     }
-    if binding -> declaration -> link_name[0usize] == 0u8 || (
-        binding -> replacement != null(*LlBody) && binding -> definition == null(*CrustDecl)
-    ) {
+    if internal {
         c_buffer_text(out, "internal ");
     }
     var type: *CrustType = binding -> declaration -> type;
@@ -419,11 +444,14 @@ fn ll_emit_binding(stage: *LlStage, binding: *LlBinding) -> unit {
         return;
     }
     if binding -> definition == null(*CrustDecl) && binding -> replacement == null(*LlBody) {
-        ll_signature(stage, binding, &stage -> memory.body);
+        ll_signature(stage, binding, &stage -> memory.body, false);
         c_buffer_text(&stage -> memory.body, "\n");
         return;
     }
-    ll_function(stage, binding);
+    var internal: bool = binding -> declaration -> link_name[0usize] == 0u8 || binding -> definition == null(
+        *CrustDecl
+    );
+    ll_function(stage, binding, internal);
 }
 // Emit complete checked raw bodies. Keep input storage live through stage destruction.
 // Empty native names select private definitions. Output buffers belong to the stage.

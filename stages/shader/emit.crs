@@ -180,7 +180,36 @@ fn sp_status(stage: *SpStage) -> unit {
         "  %failed = load i1, ptr addrspace(10) @sp_failed\n  %code = zext i1 %failed to i32\n  %previous = load i32, ptr addrspace(11) %p, align 4\n  %statuscode = or i32 %previous, %code\n  store i32 %statuscode, ptr addrspace(11) %p, align 4\n"
     );
 }
+fn sp_bind_functions(stage: *SpStage) -> bool {
+    var context: *CrustContext = ll_context(&stage -> llvm);
+    var unit_value: *CrustUnit = context -> units;
+    while unit_value != null(*CrustUnit) {
+        var declaration: *CrustDecl = unit_value -> declarations;
+        while declaration != null(*CrustDecl) {
+            if crust_map_get(&stage -> used, declaration as usize) != null(*u8) {
+                var binding: *LlBinding = ll_add_binding(&stage -> llvm, declaration, "");
+                if binding == null(*LlBinding) || !crust_try_map_set(
+                    context,
+                    &stage -> llvm.bindings,
+                    declaration as usize,
+                    binding as *u8
+                ) {
+                    return false;
+                }
+                if unit_value != stage -> builtins {
+                    binding -> definition = declaration;
+                }
+            }
+            declaration = declaration -> next;
+        }
+        unit_value = unit_value -> next;
+    }
+    return ll_ok(&stage -> llvm);
+}
 fn sp_emit(stage: *SpStage) -> bool {
+    if !sp_bind_functions(stage) {
+        return false;
+    }
     sp_intrinsics(stage);
     sp_builtins(stage);
     sp_interfaces_emit(stage);
@@ -202,22 +231,12 @@ fn sp_emit(stage: *SpStage) -> bool {
         sp_uniform_access(stage, resource);
         index = index + 1usize;
     }
-    var unit_value: *CrustUnit = ll_context(&stage -> llvm) -> units;
-    while unit_value != null(*CrustUnit) && ll_ok(&stage -> llvm) {
-        var declaration: *CrustDecl = unit_value -> declarations;
-        while declaration != null(*CrustDecl) && ll_ok(&stage -> llvm) {
-            if declaration -> kind == CRUST_D_FUNCTION && crust_map_get(
-                &stage -> used,
-                declaration as usize
-            ) != null(*u8) {
-                var binding: *LlBinding = ll_bind(&stage -> llvm, declaration, true);
-                if binding != null(*LlBinding) {
-                    ll_function(&stage -> llvm, binding);
-                }
-            }
-            declaration = declaration -> next;
+    var binding: *LlBinding = stage -> llvm.first;
+    while binding != null(*LlBinding) && ll_ok(&stage -> llvm) {
+        if binding -> definition != null(*CrustDecl) {
+            ll_function(&stage -> llvm, binding, true);
         }
-        unit_value = unit_value -> next;
+        binding = binding -> next;
     }
     sp_entry(stage);
     c_buffer_bytes(

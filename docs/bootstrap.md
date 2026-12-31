@@ -624,8 +624,8 @@ access and failed-invocation rules. Integer values retain all 32 bits.
 
 ### Compose shader stages
 
-Call `shader_prepare(context, config, identity)` before symbol collection. It
-adds the selected device interface and returns its unit. Read or generate device
+Call `shader_prepare(context, config, identity)` once before symbol collection.
+Keep the returned interface unit unchanged. Read or generate device
 units in the same context. Apply source transformations before collection, then
 call `crust_collect`, `crust_resolve`, and `crust_check`.
 
@@ -634,6 +634,12 @@ Keep the prepared resource and execution configuration unchanged. Tool paths
 can be set before publication; preparation and emission do not require them. The result is context-owned LLVM
 source. `shader_publish(context, config, &ir, output)` invokes the selected tools
 and publishes validated SPIR-V. `shader_build` combines these calls for a source.
+
+Both emitters preserve the native link names of the checked input. Each
+emitter checks the root statement of every device function. A producer can
+supply a block or a single statement. Supply helper definitions in device
+units. Only declarations in the prepared interface unit can supply builtins.
+A source location alone cannot identify a builtin.
 
 Shader emission includes functions and resource accessors reachable from the
 selected entry. All source bodies still receive device checks. Floating-point

@@ -204,7 +204,7 @@ fn ll_parameters(function: *LlFunction, declaration: *CrustDecl) -> unit {
         index = index + 1u64;
     }
 }
-fn ll_function(stage: *LlStage, binding: *LlBinding) -> unit {
+fn ll_function(stage: *LlStage, binding: *LlBinding, internal: bool) -> unit {
     var function: LlFunction = uninit;
     ll_buffer(stage, &function.slots);
     ll_buffer(stage, &function.body);
@@ -234,7 +234,7 @@ fn ll_function(stage: *LlStage, binding: *LlBinding) -> unit {
         }
     }
     var out: *CBuffer = &stage -> memory.body;
-    ll_signature(stage, binding, out);
+    ll_signature(stage, binding, out, internal);
     c_buffer_text(out, " {\nentry:\n");
     c_buffer_bytes(out, function.slots.data, function.slots.size);
     c_buffer_bytes(out, function.body.data, function.body.size);

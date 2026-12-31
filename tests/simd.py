@@ -245,7 +245,13 @@ def main():
                 reject=reject,
             )
 
-        run(*api, "emit", Path(os.path.relpath(ir, ROOT / "tests")).as_posix())
+        relative_ir = Path(os.path.relpath(ir, ROOT / "tests")).as_posix()
+        for binding in ("independent", "alias"):
+            run(*api, "import", binding, relative_ir)
+            body = ir.read_text()
+            assert ("add <8 x i32>" in body) == (binding == "independent"), body
+            assert ("call void @" in body) == (binding == "alias"), body
+        run(*api, "emit", relative_ir)
         assert ir.read_text().count("add <8 x i32>") == 1
         assert "ret i32 42" in ir.read_text()
         if os.name != "nt":

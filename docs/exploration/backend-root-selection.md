@@ -3,10 +3,10 @@
 # Select backend roots from shared structured IR
 
 **Proposal, 2026-12-31.** Use the [structured IR library](../../lib/ir/README.md)
-that the resource and ownership stages use. Prepare each concrete function
-once for a given set of checked inputs. Let each output select its roots.
-Share the dependency walk across backends. Keep target checks, symbol names,
-and code generation in each backend.
+that the resource and ownership stages use. Share checked inputs and
+the dependency walk. Let each output choose its roots, target checks,
+native names and implementation of each operation. Share a function body
+only when both consumers require the same lowering.
 
 The [compilation program](../source-runner.md) selects this operation through
 ordinary Crust calls. Keep the seed and the whole-unit compilation path
@@ -43,11 +43,13 @@ The host and shader each need a definition of `add_two`.
 | Host executable | `main` and requested exports | Vulkan dispatch, module data, `add_two`, host imports |
 | Compute module | `compute` | `add_two`, shader builtins and resource operations |
 
-Today [sp_check](../../stages/shader/check.crs) checks the entry and then
-checks the other declarations in the context. A host `main` with an
-`argv: **u8` parameter fails the shader scalar check. The same loop sends
-a record declaration to the function checker. Also, `sp_find_entry` changes
-`link_name` on all declarations. This can change the next consumer's output.
+The current [shader checker](../../stages/shader/check.crs) checks all
+device units. A host `main` with an `argv: **u8` parameter fails the scalar
+check. A host record also fails. The
+[composition test](../../tests/shader_composition.py) uses the same checked
+device units for LLVM and WGSL. It checks both orders, single-statement
+bodies and preservation of native link names. Mixed host and device
+selection is still a proposal.
 
 The opposite problem occurs in host emission. Save this input as
 `build/roots.crs` and run `build/crust-c --cflag=-O0 -o build/roots build/roots.crs`.
@@ -76,210 +78,293 @@ Use the [existing compiler boundaries](../crust0-spec.md) and
 | --- | --- |
 | Declaration identity and order | `CrustContext.units`, `CrustUnit`, `CrustDecl` |
 | Checked names, types, layout and initializers | `CrustSymbol.decl`, `CrustType`, `CrustExpr`, `CrustInit` |
-| Statement order and nesting in one body | `IrBody`, `IrBlock`, `IrOp`, `IrRegion` |
-| Expression operands and source locations | The statement and expression nodes that the operation references |
-| Selected declarations | A temporary set of declaration identities for each output |
+| Structured source body | Existing `IrBody`, `IrBlock`, `IrOp` and `IrRegion` |
+| Final control flow, operands and locations | Checked `CrustDecl.body`, `CrustStmt` and `CrustExpr` |
+| Output membership | Borrowed local definitions and provider references, ordered separately |
 
 Keep the existing operation data and checked expressions. Add no module IR,
-instruction set, expression copies, or serialized form. Keep `IrEdge` and
-`IrUse` within one body. A reference to another function resolves through
+instruction set, expression copies for selection or serialized form. Keep `IrEdge`
+and `IrUse` within one body. A reference to another function resolves through
 its declaration.
 
+### Establish the input and the device interface
+
 1. Select the [target layout](../crust0-spec.md#2-target-profile), bindings,
-   reader hooks, and stages before reading the inputs. Supply device builtin
-   declarations with [shader_prepare](../../stages/shader/api.crs).
-2. Resolve annotations to declarations. Follow the stage's source-to-output
-   mapping through specialization and lowering. Select concrete definitions.
-   Reject an ambiguous entry or an entry without a concrete body.
-3. Run the selected source checks and lowering in their normal order. Check
-   the complete resulting program. Preserve ownership diagnostics in unused
-   functions. Keep ownership verification local to each body and its contracts.
-4. Freeze the checked declarations for readers. Share preparation only when
-   the inputs, bindings, stage decisions and layout agree. For a different
-   layout, prepare from the retained sources in a separate context. Resolve
-   roots again there. Pointer identity applies only within its owner.
+   reader hooks and stages. Register the allowed annotation names and
+   targets in the compilation program. Read inputs and their annotations
+   before symbol collection.
+2. Use the annotated declaration for the entry and its `local_size` for
+   the workgroup size. The compilation program supplies the invocation
+   count, execution policy, resources and bindings. Reject conflicts.
+   Transfer the entry identity through specialization and lowering.
+   Require one concrete `fn() -> unit` definition per requested entry.
+3. Validate the complete dispatch configuration. Install the device
+   declarations once before collection. [shader_prepare](../../stages/shader/api.crs)
+   validates the entry and workgroup size immediately. A second call in
+   the same context duplicates `shader_global_x`. Use a separate context
+   for a different configuration. Keep each interface and its resource
+   and execution settings unchanged through emission.
+4. For a raw device context, use the returned builtin unit. For an
+   ownership input, use the same interface generator with the ownership
+   reader. Give each generated scalar extern an explicit `foreign(scalar)`
+   contract. The current raw reader creates no `OsFunction` entries.
+   Reject a missing contract. Keep device policy checks for barriers,
+   resource access and invocation failure in the shader stage.
+5. Associate each device-only declaration with its source and concrete
+   identities. Only the compilation program can supply builtin authority.
+   Source spelling, location and native aliases cannot grant it.
 
-Keep the public calls independent. Preparation accepts checked units and
-returns access to their body roots by `CrustDecl`. Selection accepts this
-access, roots and target registrations. It returns an ordered list of
-borrowed declarations. An emitter can also accept a list supplied by the
-compilation program under the same dependency and lifetime rules.
+Repeat preparation from retained sources when the layout, bindings or
+source transformations differ. A change to `usize` can change a folded
+`sizeof`, a field offset or a generic instance. Each backend must accept
+its checked layout. Resolve roots within their owning contexts. Keep the
+mapping across contexts in the producing stage.
 
-For example, a change to the width of `usize` can change a folded `sizeof`,
-a field offset, or a generic instance. A backend must accept the checked
-layout before it uses those facts.
+### Keep structured device code and explicit host cleanup
 
-### Reuse the body that describes the emitted statements
+The [ownership driver](../../stages/ownership/program.crs) runs `os_lower`
+before `os_verify`. [rs_flow](../../stages/resources/flow.crs) constructs
+the structured source graph during lowering. Each `RsTransfer.source`
+points to a source statement. Liveness and ownership subsequently read
+that graph. The seed checks the lowered units. Publish results only after
+the required checks succeed, including checks of unused functions.
+Keep ownership verification local to each body and its contracts.
 
-[rs_flow](../../stages/resources/flow.crs) stores the root in `RsGlobal.flow`.
-Each `RsTransfer.source` points to a statement. Ownership and liveness read
-this graph. [Resource lowering](../../stages/resources/control.crs) then
-uses it to produce statements. A return can now call a destructor that has
-no explicit call in the input. Selecting from the proof graph would lose
-that dependency.
+The two outputs need different statements for the exchange example.
 
-Use the following rules for a function requested by any output.
+- **Host.** Use the final checked statements.
+  [Resource lowering](../../stages/resources/control.crs)
+  can insert a destructor before a return. Follow this call even when the
+  source graph has no corresponding call.
+- **Device.** Preserve the structured input before host lowering. The
+  [host storage pass](../../stages/resources/state.crs) hoists initialized
+  locals such as `index` into uninitialized storage. The
+  [control pass](../../stages/resources/lower.crs) can introduce labels and
+  jumps. The device checker rejects both forms.
 
-- Borrow the producer's root when it covers the exact final checked statements.
-  The producer establishes this when it publishes the body. An abstract
-  ownership proof always has its own body.
-- For raw input or a changed body, use the statement construction code from
-  `rs_flow_op` and `rs_flow_nested`. Factor out the part that appends operations,
-  blocks and regions. Let the resource stage keep its exit rules and transfer
-  data. For final statements, let `IrOp.data` point directly to the checked
-  `CrustStmt`. Use the producer's accessor to read the statement in either case.
-- Include every statement that the emitter can visit. Preserve both arms,
-  loop bodies, labels and jumps. Stop at the end of the statement list.
-  A resource rule that stops at the first unconditional exit can omit a
-  label reached by a jump. Keep the checked jump target on `CrustStmt.target`.
-- Build on first use. Cache the root by final declaration in the preparation
-  context. Share it across outputs. Leave expression evaluation, storage
-  and control transfer in the checked nodes.
+For the first experiment, use the existing concrete source graph to
+visit the structured statements of the entry and its helpers. Retain the
+source identities from [resource name resolution](../../stages/resources/expr.crs).
+For example, record the `RsGlobal` selected for a direct call in the
+producer's source map. The source expression can lack a seed symbol.
+Require ordinary scalar seed operations with direct calls. Reject resource
+ownership, implicit cleanup, pointer effects and host-only extensions on
+this path. A helper that needs any of these operations cannot use this
+device lowering.
 
-Use the [checked access pattern](../../stages/ownership/live_handles.crs).
-Give each body its own `IrGraph` domain. Under read access, start with
-`ir_visit` and use `ir_more`, `ir_current` and `ir_advance`. Keep the raw
-pointer conversion in the trusted producer adapter. Keep handles inside
-the access scope. Retain the graph, source, checked context and imported
-providers until the last consumer finishes. After an edit, discard the
-affected analysis before another read. On allocation failure, report the
-context error and discard the incomplete result.
+Construct the corresponding ordinary seed declarations in the device
+context. Keep each initializer, branch, loop and source location. Use
+the prepared device declarations for builtin references. Resolve and
+check the resulting device units independently. Verify that each call
+resolves to the mapped definition or interface. Run device checks from
+the actual function root, including a non-block root. Keep the full
+host verification gate even when the device input was prepared first.
+An abstract ownership proof cannot supply an executable body.
+
+### Reuse rules and storage lifetime
+
+Expose preparation and selection as separate calls. Preparation supplies
+checked units and the producer's access to structured bodies. Selection
+takes roots and target registrations. It returns borrowed definitions
+and references. An emitter can accept equivalent input from another
+producer under the same dependency and lifetime rules.
+
+Use [checked graph access](../../stages/ownership/live_handles.crs) for an
+existing body. Give each body its own `IrGraph` domain. Under read access,
+start with `ir_visit` and use `ir_more`, `ir_current` and `ir_advance`.
+Keep handle conversion in the trusted producer adapter. End all handle
+uses before the read scope ends.
+
+For dependency collection, borrow a graph only when the producer guarantees
+that it covers the exact checked statements the emitter will read.
+`rs_seed_body` creates a fresh block even without cleanup. For these
+lowered functions and raw seed functions, traverse the checked statements
+directly. A second containment graph for `{return;}` alone would need an
+`IrBody`, two operations, one region and one additional block. This costs
+304 bytes with the current 64-bit layout before any analysis tables.
+
+Freeze the inputs through emission. An IR edit such as `ir_erase` changes
+only graph links. A backend that needs edits must own the changed body,
+produce the corresponding checked statements and repeat selection for
+that output. Keep source bytes, graph storage, checked contexts and
+imported providers live until the last consumer finishes.
 
 ## Select the declarations for one output
 
-The compilation program supplies the roots and target registrations.
-An executable requests its entry and exports. A library requests the
-published functions and data, including callbacks that external code can
-look up by name. A shader requests an annotated entry. Keep the choice of
-whole-unit emission explicit. A null executable entry can mean a library.
+Use these roots in the compilation program.
 
-Use the same iterative work list for all targets. Each output owns its
-visited set. Mark a declaration when it enters the list. Record the first
-reference and its location for diagnostics. Use [`CrustMap` and
-`crust_try_grow_array`](../../include/crust0.h) for the set and queue.
-Discard the queue after selection.
+| Output | Required roots |
+| --- | --- |
+| Executable | Hosted entry, selected exports and callbacks found by an external loader |
+| Library | Exported functions and data, including [mandatory ABI markers](../source-runner.md) such as `CRUST_ABI_crust0` |
+| Shader | One explicit or requested annotated entry, plus its required interface |
 
-1. Insert the roots. For each declaration, visit its signature or declared
-   type. Follow record fields, arrays, pointer bases and function types.
-   Mark types before descent to terminate recursive pointer types.
-2. Follow every reference in a constant initializer, including nested
-   aggregate values. For a function, select the effective body first.
-3. For an ordinary body, walk its operations. Visit each statement's own
-   expressions and local types. Follow operands, arguments, initializers
-   and type operands with the normal traversal depth bound. Resolve global
-   names through their checked symbols. Enqueue each referenced declaration.
-4. Retain a function used as a value, including a callback passed to foreign
-   code. An indirect call uses its checked signature. The expressions that
-   supply function values retain their definitions. Require explicit roots
-   for entry points known only to an external loader.
-5. Keep required foreign symbols and imported declarations as references.
-   Respect the provider selected by `crust_bind`. Emit a provider definition
-   only in its owning output.
-6. Stop when the list is empty. Enumerate members in original unit and
-   declaration order for binding and emission. Preserve the requested export
-   order where the output format requires it.
+Preserve driver exports even for a library with no explicit export list.
+Keep whole-unit emission an explicit choice. A null executable entry can
+mean a library.
 
-This selects whole declarations. Keep references in both arms of a branch,
-even for a constant condition. A cycle terminates at the visited set.
-The shader checker must still reject recursion. Use the recorded references
-to report a path such as `compute → helper → host_alloc` at the offending call.
+Use one iterative work list per output. Allocate the visited maps, queue
+and first-reference locations in an output-owned scratch context. Use
+[`CrustMap` and `crust_try_grow_array`](../../include/crust0.h).
+Release the context after emission or failure. Dropping the queue pointer
+alone retains all previous capacities in the arena. On allocation failure,
+report the context diagnostic and discard the incomplete output.
+
+1. Insert the roots. Check target eligibility on each request, including
+   roots, callbacks and function values. Reject any host path to a device
+   entry, builtin or resource accessor before native symbol resolution.
+   Reject device paths to host imports and calls to shader entries.
+   Report the first path and the offending location, for example
+   `main → lane → shader_global_x`. A native provider with the same symbol
+   must never change this decision.
+2. Classify the declaration by its provider before following its body
+   or initializer. [crust_bind](../../src/check.c) installs a symbol
+   without adding a unit. Retain the imported signature, type and link
+   facts. Stop at the provider boundary. The provider owns its code,
+   constant storage and initializer dependencies. Preserve each required
+   descriptor even when two descriptors share a native binding.
+3. Visit signatures, local and declared types, field types, array elements,
+   pointer bases and function types. Mark each type before descending.
+   Use bounded traversal or a work list. Use checked values for layout
+   queries. `countof` alone requires no array storage.
+4. For owned constants, follow every initializer, including nested arrays
+   of callbacks. For functions, apply the implementation rules below.
+   Mark each required definition on insertion. This terminates cycles.
+   The device checker must still reject recursion.
+5. Walk the complete effective body. Include both branch arms, loop bodies,
+   labels and jumps. Visit each statement's expressions and type operands
+   with the normal depth bound. Resolve names through checked symbols.
+   Keep generated calls and functions passed by value. Continue past
+   an unconditional exit because a later label can have incoming jumps.
+   For indirect calls, keep the signature and the definitions that supply
+   the function values.
+6. Return local definitions in original unit and declaration order.
+   Return imported references in deterministic first-use order.
+   Preserve requested export order where the format requires it.
+   The [import test](../../tests/x64_test.c) requires one local definition
+   and four references from two providers.
 
 ### Backend replacements
 
-Resolve registrations by declaration identity before following a body.
-A complete replacement supplies its references to Crust declarations and
-external symbols. Follow those references in place of the source body.
-For example, a native syscall implementation can remove the need for the
-library fallback's foreign call.
+Before pruning declarations, index the backend's native bindings and
+registrations. Use declaration identity for private definitions. For each
+requested public symbol, resolve the compatible aliases, definition and
+registrations together. Check the ABI, duplicate definitions and conflicting
+bodies. Keep target eligibility checks ahead of alias resolution.
+Filter unused registrations only after resolving the live groups.
 
-A replacement for one call site applies only to that use. Keep the ordinary
-body if another call, export or function value needs it. Track a request for
-a definition separately from a replaced call. This makes the result independent
-of visit order. An opaque emitter that cannot state its dependencies must
-reject selected emission. Its caller can request whole-unit emission.
+For example, let `raw` and `alias` both refer to the symbol `fallback`.
+Register a body that adds 20 on `alias`. If only `raw(3)` occurs in the
+program, it must still return 23. Dropping the registration can silently
+select a linked fallback that returns 5.
+
+- A complete replacement applies to all aliases, exports and function
+  values. Follow its declared Crust and external references in place of
+  the source body. This permits a native syscall implementation to omit
+  the library fallback's foreign call.
+- A complete replacement takes precedence over SIMD. A call-site
+  substitution applies only to that call. Visit all evaluated arguments
+  in source order. Keep a separate request for a definition when another
+  call, export or function value requires it. A replaced call cannot
+  satisfy that request.
+- Use the same implementation decision for selection and emission.
+  A lookup must leave the set of output bindings unchanged. The
+  [SIMD import test](../../tests/simd_import.crs) covers an independent
+  replacement and a replacement on a native alias.
+- Require an opaque emitter to specify its dependencies. Reject selected
+  emission if it cannot do so. The caller can choose whole-unit emission.
 
 ## Consume a selection
 
-Pass the ordered declarations and borrowed bodies to each adapter. Use
-the same selection for declarations, definitions, constants, imports,
-exports, aliases and symbol response files. Keep backend-specific lowering
-in the existing emitters. They can read checked expressions and statements
-directly. A backend that needs a target transform owns its edits.
+Pass the ordered definitions and references to each adapter. Apply the
+same selection to types, constants, code, aliases, imports, exports and
+symbol response files. Track toolchain runtime requirements separately.
 
-| Consumer | Required change |
+| Consumer | Required change for selection |
 | --- | --- |
-| [C](../../stages/c/emit.crs) | Bind the selected declarations in `c_prepare_bindings` and emit only their required types and bodies. |
-| [LLVM](../../stages/llvm/program.crs) | Use the selection for `ll_emit` bindings and body resolution. Keep entry wrapper generation separate. |
+| [C](../../stages/c/emit.crs) | Bind the selected declarations in `c_prepare_bindings` and emit their required types and bodies. |
+| [LLVM](../../stages/llvm/program.crs) | Use the selection for `ll_emit` bindings and body resolution. Keep the hosted wrapper separate. |
 | [Assembly](../../stages/asm/plan.crs) | Give both passes of `x64_prepare_units` the same declarations. |
-| [Shader](../../stages/shader/emit.crs) | Pass the entry by identity. Run device checks on its dependencies. Use the same membership for emission. |
+| [Shader](../../stages/shader/emit.crs) | Pass the entry by identity. Check the selected device units and emit their reachable definitions. |
 
-Keep link names, builtin substitutions, output buffers and diagnostics
-private to each consumer. Preserve `CrustDecl.next` and `link_name`. Run
-consumers in sequence while they share a mutable context allocator or
-diagnostic state. Parallel jobs require independent mutable storage.
+Preserve `CrustDecl.next` and `link_name`. Keep symbol names, substitutions,
+buffers and diagnostics private to each output. Run consumers sequentially
+while they share an allocator or diagnostic state. Parallel jobs require
+independent mutable storage.
 
 ## Embed the compute module
 
-Use a build dependency for the module bytes. A host call to the shader
-entry would have different semantics. Reject host calls and host function
-values that refer to a device entry. Reject device references to host-only
-imports. Permit ordinary helpers in both selections.
+Use a build dependency for the module bytes. Keep the runtime call graph
+separate. A reference to a host accessor requests a module. It creates
+no host call to the shader entry.
 
-1. Before checking, let the compilation program associate two host
-   `extern` declarations with the annotated entry. Use `fn() -> *u32` for the word
-   address and `fn() -> usize` for the byte count. Register these declarations
-   by identity. Their signatures are independent of module size.
-2. If the host selects either declaration, request the compute output once.
-   An explicit device output can also request it. Reject a cycle between
-   output requests and report the chain.
-3. Run the [shader pipeline](../../examples/shader/README.md) with its resource
-   and workgroup configuration. Use the same Vulkan 1.2 validation step as
-   file publication. Return the validated words to the compilation program
-   before it publishes any dependent host output.
-4. Generate a host provider with an ordinary `const` array of type
-   `[u32; _]` and the requested accessor definitions. Check the provider
-   under the host profile and link it to the declared symbols. Keep the
-   words alive for the lifetime of the program. Pass the address of the
-   first word to `pCode` and `countof(words) * 4usize` to `codeSize`.
-   Discard temporary output on failure.
+1. Before checking, associate the entry with a host provider. Its raw
+   `extern` interface supplies `fn() -> *u32` for the word address and
+   `fn() -> usize` for the byte count. Register each declaration by identity.
+   The signatures permit host checking before the word count is available.
+2. In an ownership program, put the pointer access and Vulkan call in an
+   explicitly trusted provider. Expose a checked operation that accepts
+   the required device handles and returns the creation result. Keep the
+   word pointer private. A pointer result fails the
+   [scalar foreign contract](../ownership-model.md).
+3. When the host selects either accessor or the checked provider operation,
+   request the compute output once for that entry and configuration.
+   An explicit device output can request the same module. Reject cycles
+   and report the chain of output requests.
+4. Run the [shader pipeline](../../examples/shader/README.md) through
+   Vulkan 1.2 validation. Keep the validated temporary available until all
+   consumers have read it. Reject partial words. Generate an ordinary host
+   `const` array of type `[u32; _]` and the requested accessor definitions.
+   Check the provider under the host profile and link the declared symbols.
+5. Keep the words in read-only storage for the program lifetime. Pass
+   `&words[0usize]` to `pCode` and `countof(words) * 4usize` to `codeSize`.
+   The raw provider must prevent writes through the pointer.
 
-This arrangement permits host checking before the word count is available.
-Use a read-only contract for access to the words. The raw pointer type
-cannot enforce that contract.
+Use a separate publication step. The current `shader_publish` replaces
+a file immediately after validation. For a combined request, finish
+validation, provider generation and host linking before replacing any
+file. A failure during these steps preserves all previous outputs.
+Publish each requested file by atomic replacement. Report any replacement
+failure and identify the files already published. Atomicity applies per
+file. Release all temporary files and buffers on every exit.
 
-A shared record definition also needs device support for the selected
-field and aggregate operations. For a record in a shared buffer, compare
-field offsets, alignment, size and array stride with the device interface.
-Reject mismatches at the field or binding. The current scalar shader checker
-requires an extension before it can accept these operations.
+A shared record definition requires device support for the selected field
+and aggregate operations. For a shared buffer, compare offsets, alignment,
+size and array stride against the device interface. Reject mismatches at
+the field or binding. Keep the scalar restriction until the device checker
+and emitter both support the required operations.
 
 ## Acceptance criteria
 
-Use the [Vulkan host](../../tests/vulkan/main.crs) and the exchange shader
-for the first experiment. The separate shader and host builds are the
-control. A manual experiment embedded the validated words in a host
-constant and ran the dispatch through C and LLVM. This verifies the data
-format. Automatic selection still needs the following test.
+Use the [Vulkan host](../../tests/vulkan/main.crs) and exchange shader.
+The separate builds are the control. A manual C and LLVM experiment ran
+the dispatch with the validated words in a host constant. This confirms
+the data format only.
 
-1. Build one mixed source with the C host backend. Select the compute
-   entry and share `add_two`. Validate the embedded module and dispatch it
+1. Build one mixed program with the C host backend. Check ownership on
+   the host client and share `add_two` with the shader. Include a resource
+   with cleanup on success and early exit. Require exactly one destruction
+   on each applicable path. Validate the embedded module and dispatch
    without a shader input file. For lanes `1, 2, 3, 4`, require `4, 3, 6, 5`
-   and zero status in each lane. Compare with the separate build.
+   and zero status per lane. Compare the result with the separate builds.
 2. Check both outputs for missing and unwanted symbols. Run the callback
-   example at `-O0`. Exercise a destructor reachable only through generated
-   cleanup. Run the program and require exactly one destruction on each
-   applicable exit.
-3. Reverse consumer order on the same checked input. Require identical
-   selections and symbol names. Test a host-only import reached from the
-   shader, a recursive shader, an unused ownership error, an allocation
-   failure and a validator failure. Require a diagnostic and preserve the
-   last published output.
+   example at `-O0`, the native alias case and both orders of direct and
+   indirect SIMD uses. Load a library with only implicit ABI exports.
+   Reverse consumer order and compare selections and native names.
+3. Reject a host path to a builtin even with a matching native provider.
+   Reject a device path to a host import, a recursive shader, an illegal
+   non-block root, incompatible dispatch settings and an unused ownership
+   error. Inject allocation, validation, provider and link failures.
+   Check diagnostics, previous outputs and temporary storage.
 4. Record preparation, selection, emission, external tool time and peak
-   arena bytes separately. Compare the same sources and flags with selection
-   disabled and with two outputs. Count body constructions. Require zero
-   selection allocations on the whole-unit path and at most one final graph
-   construction per selected function per preparation.
+   arena bytes separately. Compare the same sources and flags for one
+   and two outputs. Include a whole-unit control on each separate input.
+   Use direct checked-statement collection as the cost control. Count borrowed
+   and constructed bodies separately. Require zero selection allocations
+   on the whole-unit path, no new containment graph for selection alone
+   and one preparation per distinct input and lowering. Verify scratch
+   release across repeated outputs.
 
-Stop before extending the other adapters if the mixed dispatch fails, if
-a consumer must mutate the shared input, or if preparation duplicates a
-body for each output. Resolve that boundary in the experiment first.
+Stop before extending other adapters if the mixed dispatch fails, a
+consumer mutates shared input, or identical outputs duplicate preparation.
+Resolve that boundary in the experiment first.

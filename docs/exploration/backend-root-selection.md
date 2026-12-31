@@ -472,10 +472,10 @@ no host call to the shader entry.
    address inside the trusted provider for checked clients. Reject a
    checked client that tries to obtain the pointer.
 
-Use a separate publication step. The current `shader_publish` replaces
-a file immediately after validation. For a combined request, finish
-validation, provider generation and host linking before replacing any
-file. A failure during these steps preserves all previous outputs.
+Use a separate publication step. For a combined request, finish
+validation, provider generation, host linking and temporary file cleanup
+before replacing any file. A failure during these steps preserves all
+previous outputs.
 Publish each requested file by atomic replacement. Report any replacement
 failure and identify the files already published. Atomicity applies per
 file. Release all temporary files and buffers on every exit.
@@ -524,9 +524,10 @@ host control and the two-entry program for each backend.
    Reject a host-bound scalar constant before substitution. Accept the
    same literal in a device definition. For multiple entries, run the
    two-buffer example with both outputs at binding 0. Reject a missing
-   accessor, incompatible shared signatures and a duplicate binding
-   within one output.
-   Inject allocation, validation, provider and link failures.
+   accessor, swapped accessor pairs, incompatible shared signatures and
+   a duplicate binding within one output. Check that shared helpers can
+   accept the words and byte count from each operation.
+   Inject allocation, validation, provider, link and cleanup failures.
    Check diagnostics, previous outputs and temporary storage.
 4. Record preparation, selection, emission, external tool time and peak
    arena bytes separately. Compare the same sources and flags for one

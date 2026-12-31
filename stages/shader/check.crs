@@ -5,7 +5,12 @@ const SP_VISITED: usize = 2usize;
 const SP_LOCAL: usize = 3usize;
 const SP_BUILTIN: usize = 4usize;
 
-fn sp_scalar(stage: *SpStage, type: *CrustType) -> bool {
+fn sp_error_at(stage: *SpStage, loc: *CrustLoc, message: *u8) -> bool {
+    c_error(&stage -> llvm.memory.status, loc -> source, loc -> offset, message);
+    return false;
+}
+
+fn sp_scalar(stage: *SpStage, type: *CrustType, loc: *CrustLoc) -> bool {
     var k: u32 = type -> kind;
     if stage -> reachable && k == CRUST_T_F32 {
         stage -> floating = true;
@@ -13,8 +18,9 @@ fn sp_scalar(stage: *SpStage, type: *CrustType) -> bool {
     if k == CRUST_T_I32 || k == CRUST_T_U32 || k == CRUST_T_F32 || k == CRUST_T_BOOL || k == CRUST_T_UNIT {
         return true;
     }
-    return sp_error(
+    return sp_error_at(
         stage,
+        loc,
         "shader values require i32, u32, f32, bool or unit; resources use generated accessors"
     );
 }
@@ -32,11 +38,15 @@ fn sp_call_check(stage: *SpStage, input: *CrustExpr) -> bool {
         callee = callee -> left;
     }
     if callee -> kind != CRUST_E_NAME || callee -> symbol -> kind != CRUST_SYM_FUNCTION {
-        return sp_error(stage, "shader calls require a direct function name");
+        return sp_error_at(stage, &input -> loc, "shader calls require a direct function name");
     }
     var declaration: *CrustDecl = callee -> symbol -> decl;
     if declaration == stage -> entry {
-        return sp_error(stage, "shader entry cannot be called by shader code");
+        return sp_error_at(
+            stage,
+            &input -> loc,
+            "shader entry cannot be called by shader code"
+        );
     }
     if stage -> reachable && !sp_mark_used(stage, declaration) {
         return false;
@@ -72,7 +82,7 @@ fn sp_expression_check(stage: *SpStage, input: *CrustExpr) -> bool {
         return true;
     }
     if stage -> depth >= 512usize {
-        return sp_error(stage, "shader expression depth exceeded");
+        return sp_error_at(stage, &input -> loc, "shader expression depth exceeded");
     }
     stage -> depth = stage -> depth + 1usize;
     var success: bool = sp_expression_body(stage, input);
@@ -89,7 +99,7 @@ fn sp_name_check(stage: *SpStage, symbol: *CrustSymbol) -> bool {
     return true;
 }
 fn sp_expression_body(stage: *SpStage, input: *CrustExpr) -> bool {
-    if !sp_scalar(stage, input -> type) {
+    if !sp_scalar(stage, input -> type, &input -> loc) {
         return false;
     }
     var kind: u32 = input -> kind;
@@ -108,8 +118,9 @@ fn sp_expression_body(stage: *SpStage, input: *CrustExpr) -> bool {
             input -> right
         );
     }
-    return sp_error(
+    return sp_error_at(
         stage,
+        &input -> loc,
         "shader expression requires scalar values and explicit resource accessors"
     );
 }
@@ -118,7 +129,7 @@ fn sp_statement_check(stage: *SpStage, input: *CrustStmt) -> bool {
         return true;
     }
     if stage -> depth >= 512usize {
-        return sp_error(stage, "shader statement depth exceeded");
+        return sp_error_at(stage, &input -> loc, "shader statement depth exceeded");
     }
     stage -> depth = stage -> depth + 1usize;
     var success: bool = sp_statement_body(stage, input);
@@ -128,15 +139,23 @@ fn sp_statement_check(stage: *SpStage, input: *CrustStmt) -> bool {
 fn sp_statement_contract(stage: *SpStage, input: *CrustStmt) -> bool {
     var kind: u32 = input -> kind;
     if kind == CRUST_S_TRAP {
-        return sp_error(stage, "shader trap is unsupported; use shader_require");
+        return sp_error_at(
+            stage,
+            &input -> loc,
+            "shader trap is unsupported; use shader_require"
+        );
     }
     if kind == CRUST_S_LABEL || kind == CRUST_S_GOTO {
-        return sp_error(stage, "shader control flow requires structured if and while statements");
+        return sp_error_at(
+            stage,
+            &input -> loc,
+            "shader control flow requires structured if and while statements"
+        );
     }
     if input -> uninitialized {
-        return sp_error(stage, "shader locals require an initializer");
+        return sp_error_at(stage, &input -> loc, "shader locals require an initializer");
     }
-    if kind == CRUST_S_VAR && !sp_scalar(stage, input -> symbol -> type) {
+    if kind == CRUST_S_VAR && !sp_scalar(stage, input -> symbol -> type, &input -> loc) {
         return false;
     }
     return true;
@@ -204,12 +223,12 @@ fn sp_schedule(stage: *SpStage, declaration: *CrustDecl) -> bool {
     return true;
 }
 fn sp_check_body(stage: *SpStage, declaration: *CrustDecl) -> bool {
-    if !sp_scalar(stage, declaration -> type -> base) {
+    if !sp_scalar(stage, declaration -> type -> base, &declaration -> loc) {
         return false;
     }
     var parameter: *CrustParam = declaration -> params;
     while parameter != null(*CrustParam) {
-        if !sp_scalar(stage, parameter -> type) {
+        if !sp_scalar(stage, parameter -> type, &parameter -> loc) {
             return false;
         }
         parameter = parameter -> next;
@@ -292,7 +311,7 @@ fn sp_declaration_check(stage: *SpStage, declaration: *CrustDecl) -> bool {
         return sp_error(stage, "shader record declarations are unsupported");
     }
     if declaration -> kind == CRUST_D_CONST {
-        return sp_scalar(stage, declaration -> type);
+        return sp_scalar(stage, declaration -> type, &declaration -> loc);
     }
     return sp_function_check(stage, declaration);
 }

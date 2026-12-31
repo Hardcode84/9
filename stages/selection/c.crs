@@ -32,7 +32,8 @@ fn root_c_build(
     set: *RootSet,
     context: *CrustContext,
     entry: *CrustDecl,
-    options: *BackendOptions
+    options: *BackendOptions,
+    temporary: *CDriverTemp
 ) -> bool {
     var stage: CStage = uninit;
     c_stage_init(&stage, context);
@@ -40,7 +41,7 @@ fn root_c_build(
         stage: &stage,
         options: options,
         command: null(**u8),
-        temporary: null(*CDriverTemp),
+        temporary: temporary,
         process_status: 0i32
     };
     var ok: bool = c_begin_emission(&stage, entry) && root_c_bind(&stage, set) && c_emit_bound(

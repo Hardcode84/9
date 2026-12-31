@@ -104,10 +104,19 @@ fn c_driver_compile(driver: *CDriver, compile: fn(*CDriver, *u8, *u8, u32) -> bo
         }
         result = binary;
     }
+    return c_driver_commit(driver, result, driver -> options -> output);
+}
+
+// Publish one result after cleanup. On failure the caller must release remaining files.
+fn c_driver_commit(driver: *CDriver, result: *u8, output: *u8) -> bool {
     if !c_driver_cleanup(driver, result) {
         return c_driver_error(driver, "temporary cleanup failed");
     }
-    return c_driver_publish(driver, result, (*(*driver).options).output);
+    if !c_driver_publish(driver, result, output) {
+        return false;
+    }
+    driver -> temporary = null(*CDriverTemp);
+    return true;
 }
 
 fn c_driver_dump(driver: *CDriver) -> bool {

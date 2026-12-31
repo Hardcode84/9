@@ -60,23 +60,25 @@ fn root_backend_valid(ctx: *CrustContext, backend: *RootBackend) -> bool {
     return true;
 }
 
-// The caller owns the prepared declarations and supplies their final native names.
+// Supply prepared declarations with final native names. Transfer ownership of
+// temporary files to this build. Keep their descriptors live until return.
 fn root_build(
     backend: *RootBackend,
     set: *RootSet,
     entry: *CrustDecl,
-    options: *BackendOptions
+    options: *BackendOptions,
+    temporary: *CDriverTemp
 ) -> bool {
     var ctx: *CrustContext = set -> context;
     if backend -> kind == ROOT_C {
-        return root_c_build(set, ctx, entry, options);
+        return root_c_build(set, ctx, entry, options, temporary);
     }
     var driver: RootDriver = make RootDriver {
         driver: make CDriver {
             stage: null(*CStage),
             options: options,
             command: null(**u8),
-            temporary: null(*CDriverTemp),
+            temporary: temporary,
             process_status: 0i32
         },
         backend: backend,

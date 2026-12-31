@@ -13,10 +13,29 @@ fn embed_prepare(p: *EmbedProgram, source: *CrustSource, interface: *CrustSource
     return os_lower(&p -> ownership) && os_verify(&p -> ownership) && embed_host_roots(p);
 }
 
+fn embed_entry_error(ctx: *CrustContext, item: *EmbedEntry) -> bool {
+    if ctx -> error_loc.source == null(*CrustSource) {
+        ctx -> error_loc = item -> kernel -> loc;
+    }
+    var reason: [u8; 512] = uninit;
+    crust0_host_move_bytes(
+        &reason[0usize],
+        &ctx -> error[0usize],
+        c_length(&ctx -> error[0usize]) + 1usize
+    );
+    ctx -> error[0usize] = 0u8;
+    sp_error_part(ctx, "[shader ");
+    sp_error_part(ctx, item -> config.entry);
+    sp_error_part(ctx, "] ");
+    sp_error_part(ctx, &reason[0usize]);
+    return false;
+}
+
 fn embed_module(p: *EmbedProgram, item: *EmbedEntry, driver: *CDriver) -> bool {
     var ctx: *CrustContext = p -> resources.context;
     if item -> config.llvm_directory == null(*u8) || item -> config.validator == null(*u8) {
-        return native_error(ctx, "embedding requires LLVM and SPIR-V validation tools");
+        native_error(ctx, "embedding requires LLVM and SPIR-V validation tools");
+        return embed_entry_error(ctx, item);
     }
     var device: CrustContext = uninit;
     crust_context_init(&device, &ctx -> arena.allocator);
@@ -28,13 +47,23 @@ fn embed_module(p: *EmbedProgram, item: *EmbedEntry, driver: *CDriver) -> bool {
         driver -> options -> output,
         &item -> path
     );
-    embed_diagnostic(ctx, &device, item -> kernel -> loc.source, 1usize);
+    if !ok {
+        embed_diagnostic(ctx, &device, item -> kernel -> loc.source, 1usize);
+        embed_diagnostic(
+            ctx,
+            driver -> stage -> status.context,
+            null(*CrustSource),
+            0usize
+        );
+        embed_entry_error(ctx, item);
+    }
     ll_destroy(&stage.llvm);
     crust_context_destroy(&device);
     return ok;
 }
 
-fn embed_link(p: *EmbedProgram, options: *BackendOptions, object: *u8) -> bool {
+fn embed_link(p: *EmbedProgram, driver: *CDriver, object: *u8) -> bool {
+    var options: *BackendOptions = driver -> options;
     var ctx: *CrustContext = p -> resources.context;
     var link: BackendOptions = *options;
     if link.ldflag_count >= 9223372036854775807usize / sizeof(*u8) {
@@ -58,7 +87,9 @@ fn embed_link(p: *EmbedProgram, options: *BackendOptions, object: *u8) -> bool {
         link.ldflags[i + 1usize] = options -> ldflags[i];
         i = i + 1usize;
     }
-    return root_build(p -> backend, p -> host, p -> entry, &link);
+    var temporary: *CDriverTemp = driver -> temporary;
+    driver -> temporary = null(*CDriverTemp);
+    return root_build(p -> backend, p -> host, p -> entry, &link, temporary);
 }
 
 fn embed_output(
@@ -87,7 +118,13 @@ fn embed_output(
         i = i + 1usize;
     }
     if !selected {
-        return root_build(p -> backend, p -> host, p -> entry, options);
+        return root_build(
+            p -> backend,
+            p -> host,
+            p -> entry,
+            options,
+            null(*CDriverTemp)
+        );
     }
     var object: BackendOptions = *options;
     object.mode = CRUST_OUTPUT_OBJECT;
@@ -98,7 +135,7 @@ fn embed_output(
         provider,
         count,
         &object
-    ) && embed_link(p, options, object.output);
+    ) && embed_link(p, driver, object.output);
 }
 
 fn embed_diagnostic(

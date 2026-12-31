@@ -77,15 +77,22 @@ Import the [package](../../../stages/shader/embed/package.crs).
    Match the parameters and result to the interface. For entry `scale`,
    use the generated `shader_words_scale() -> *u32` and
    `shader_byte_count_scale() -> usize`. Replace the suffix with the
-   entry name for each additional module. Treat the words as read-only
-   for the life of the program. Keep the pointer inside the provider.
+   entry name for each additional module. Each selected operation must
+   reach both accessors for its entry. Only that operation can reach them.
+   To share a dispatch function, pass the words and byte count as arguments.
+   Treat the words as read-only for the life of the program. Keep the
+   pointer inside the provider.
    The example shares the [Vulkan support code](../../../tests/vulkan/execute.crs).
 
 The compiler checks all host bodies, including unused bodies. A reachable
 operation requests one module. If the host selects no operations, the
 compiler skips module generation and provider compilation. The example
-still reads the provider files. Validation and both native compilations
-must succeed before the linker output replaces the destination.
+still reads the provider files. The compiler replaces the destination
+after validation, native compilation, linking and temporary file cleanup
+succeed. If a step fails, the previous output stays in place.
+
+Device diagnostics identify the entry and the source location. If a tool
+fails, the diagnostic gives its path and points to the entry declaration.
 
 The device uses scalar operations, direct calls and structured control
 flow. Use `i32`, `u32`, `f32`, `bool` and `unit`. Host records and

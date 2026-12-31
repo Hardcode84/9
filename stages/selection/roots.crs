@@ -2,6 +2,7 @@
 
 record RootUse {
     declaration: *CrustDecl;
+    origin: *CrustDecl;
     parent: *RootUse;
     next: *RootUse;
 }
@@ -26,6 +27,15 @@ fn root_set(context: *CrustContext) -> *RootSet {
 
 fn root_contains(set: *RootSet, d: *CrustDecl) -> bool {
     return crust_map_get(&set -> uses, d as usize) != null(*u8);
+}
+
+// Return the sole root that reaches d, or null for shared or unused declarations.
+fn root_origin(set: *RootSet, d: *CrustDecl) -> *CrustDecl {
+    var use: *RootUse = crust_map_get(&set -> uses, d as usize) as *RootUse;
+    if use == null(*RootUse) {
+        return null(*CrustDecl);
+    }
+    return use -> origin;
 }
 
 fn root_forbid(set: *RootSet, d: *CrustDecl) -> bool {
@@ -68,8 +78,19 @@ fn root_need(set: *RootSet, d: *CrustDecl, from: *RootUse, loc: *CrustLoc) -> bo
     if crust_map_get(&set -> forbidden, d as usize) != null(*u8) {
         return root_error(set, loc, from, d, "forbidden output dependency: ");
     }
-    if root_contains(set, d) {
-        return true;
+    var origin: *CrustDecl = d;
+    if from != null(*RootUse) {
+        origin = from -> origin;
+    }
+    var previous: *RootUse = crust_map_get(&set -> uses, d as usize) as *RootUse;
+    if previous != null(*RootUse) {
+        if previous -> origin == origin || previous -> origin == null(*CrustDecl) {
+            return true;
+        }
+        // A second root makes this declaration shared. Propagate that change once,
+        // even if the first path has already reached its dependencies.
+        previous -> origin = null(*CrustDecl);
+        origin = null(*CrustDecl);
     }
     var use: *RootUse = crust_try_alloc(set -> context, sizeof(RootUse), alignof(RootUse)) as *RootUse;
     if use == null(*RootUse) || !crust_try_map_set(
@@ -81,6 +102,7 @@ fn root_need(set: *RootSet, d: *CrustDecl, from: *RootUse, loc: *CrustLoc) -> bo
         return false;
     }
     use -> declaration = d;
+    use -> origin = origin;
     use -> parent = from;
     if set -> last == null(*RootUse) {
         set -> first = use;

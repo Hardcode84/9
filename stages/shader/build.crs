@@ -1,5 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
+fn sp_error_part(ctx: *CrustContext, text: *u8) -> unit {
+    var offset: usize = c_length(&ctx -> error[0usize]);
+    var i: usize = 0usize;
+    while offset < 511usize && text[i] != 0u8 {
+        ctx -> error[offset] = text[i];
+        offset = offset + 1usize;
+        i = i + 1usize;
+    }
+    ctx -> error[offset] = 0u8;
+}
+
+fn sp_tool(ctx: *CrustContext, args: **u8, input: usize, output: usize) -> bool {
+    if sp_run(ctx, args, input, output) {
+        return true;
+    }
+    sp_error_part(ctx, " [tool ");
+    sp_error_part(ctx, args[0usize]);
+    sp_error_part(ctx, "]");
+    return false;
+}
+
 fn sp_tools(stage: *SpStage, driver: *CDriver, output: *u8, validated: **u8) -> bool {
     var mode: u32 = c_driver_default_mode();
     var source: *u8 = c_driver_temporary(driver, output, mode);
@@ -22,7 +43,7 @@ fn sp_tools(stage: *SpStage, driver: *CDriver, output: *u8, validated: **u8) -> 
         normalized,
         null(*u8)
     };
-    if !ll_ok(&stage -> llvm) || !sp_run(context, &normalize[0usize], 3usize, 5usize) {
+    if !ll_ok(&stage -> llvm) || !sp_tool(context, &normalize[0usize], 3usize, 5usize) {
         return false;
     }
     var llc: *u8 = ll_join(&stage -> llvm, stage -> config -> llvm_directory, SP_LLC);
@@ -36,7 +57,7 @@ fn sp_tools(stage: *SpStage, driver: *CDriver, output: *u8, validated: **u8) -> 
         binary,
         null(*u8)
     };
-    if !ll_ok(&stage -> llvm) || !sp_run(context, &arguments[0usize], 4usize, 6usize) {
+    if !ll_ok(&stage -> llvm) || !sp_tool(context, &arguments[0usize], 4usize, 6usize) {
         return false;
     }
     var validate: [*u8; 5] = {
@@ -46,7 +67,7 @@ fn sp_tools(stage: *SpStage, driver: *CDriver, output: *u8, validated: **u8) -> 
         binary,
         null(*u8)
     };
-    if !sp_run(context, &validate[0usize], 3usize, 0usize) {
+    if !sp_tool(context, &validate[0usize], 3usize, 0usize) {
         return false;
     }
     * validated = binary;
@@ -128,13 +149,13 @@ fn shader_publish(
         process_status: 0i32
     };
     var binary: *u8 = null(*u8);
-    var success: bool = ll_ok(&stage.llvm) && sp_tools(&stage, &driver, output, &binary) && c_driver_publish(
+    var success: bool = ll_ok(&stage.llvm) && sp_tools(&stage, &driver, output, &binary) && c_driver_commit(
         &driver,
         binary,
         output
     );
     if !c_driver_cleanup(&driver, null(*u8)) {
-        success = false;
+        success = c_driver_error(&driver, "shader temporary cleanup failed");
     }
     ll_destroy(&stage.llvm);
     return success;

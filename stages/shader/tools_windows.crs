@@ -9,6 +9,9 @@ fn sp_run(context: *CrustContext, arguments: **u8, input: usize, output: usize) 
     if directory == null(*u8) {
         return false;
     }
+    if directory[0usize] == 0u8 {
+        directory = ".";
+    }
     arguments[input] = win_basename(arguments[input]);
     if output != 0usize {
         arguments[output] = win_basename(arguments[output]);

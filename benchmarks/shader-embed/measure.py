@@ -58,7 +58,7 @@ def instrument(root):
         ),
         (build, "ll_destroy(&stage.llvm);", stamp("device-tools")),
         (provider, "var set: *RootSet", stamp("provider-prepare")),
-        (provider, "return root_build(p -> backend, set,", stamp("provider-select")),
+        (provider, "return root_build(", stamp("provider-select")),
         (
             build,
             "c_stage_destroy(&stage);",

@@ -2,6 +2,9 @@
 """Check the mixed ownership and compute build against the standalone dispatch."""
 
 import json
+import os
+import shlex
+import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -17,6 +20,52 @@ DISPATCH = b"Vulkan result and status match\n"
 def check_embedding(host, llvm, tools, module, env, host_llvm):
     for backend in ("c", "llvm", "asm"):
         check_backend(host, llvm, tools, module, env, host_llvm, backend)
+
+
+def check_cleanup_failure(host, command, standalone=False):
+    with TemporaryDirectory(dir=host.work, prefix="failed cleanup ") as directory:
+        work = Path(directory).resolve()
+        output = work / ("previous.spv" if standalone else "previous")
+        output.write_bytes(b"previous output")
+        output.chmod(0o751)
+        before = output.stat()
+        args = command.copy()
+        env = os.environ.copy()
+        if standalone:
+            tool = command[3]
+            wrapper = work / "validate"
+            args = [command[0], EXAMPLE.parent / "main.crs", command[2], wrapper, output]
+            # After validation, block deletion of one of the temporary IR files.
+            select = 'for file in "$work"/.crust-*; do [ "$file" = "$3" ] || break; done'
+        else:
+            tool = shutil.which("gcc")
+            wrapper = work / "gcc"
+            env["PATH"] = str(work) + os.pathsep + env["PATH"]
+            args[5] = output
+            # The first link input after the host object is the provider object.
+            select = '[ "$1" = -no-pie ] || exit 0\nfile=$3'
+        wrapper.write_text(
+            f"""#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+set -eu
+{shlex.quote(str(tool))} "$@"
+work={shlex.quote(str(work))}
+{select}
+case "$file" in
+    "$work"/.crust-*) mv "$file" "$work/saved" && mkdir "$file" ;;
+    *) exit 2 ;;
+esac
+"""
+        )
+        wrapper.chmod(0o755)
+        result = host.run(args, expected=1, env=env)
+        diagnostic = result.stdout if standalone else result.stderr
+        assert b"cleanup failed" in diagnostic, diagnostic
+        assert output.read_bytes() == b"previous output"
+        assert output.stat().st_mode == before.st_mode
+        assert output.stat().st_ino == before.st_ino
+        remaining = list(work.glob(".crust-*"))
+        assert len(remaining) == 1 and remaining[0].is_dir(), remaining
 
 
 def check_backend(host, llvm, tools, module, env, host_llvm, backend):
@@ -35,7 +84,7 @@ def check_backend(host, llvm, tools, module, env, host_llvm, backend):
             *([host_llvm] if backend == "llvm" else []),
         ]
         run = host.run
-        run(command)
+        run([*command[:5], output.name, *command[6:]], cwd=work)
         baseline = output.read_bytes()
         assert baseline.count(module) == 1 and baseline.count(MAGIC) == 2
         assert list(work.iterdir()) == [output]
@@ -44,6 +93,9 @@ def check_backend(host, llvm, tools, module, env, host_llvm, backend):
         early = run([output, "early"], expected=2, env=env, cwd=work)
         assert early.stdout.replace(b"\r\n", b"\n") == b"\n"
         if host.profile == "linux":
+            check_cleanup_failure(host, command)
+            if backend == "c":
+                check_cleanup_failure(host, command, standalone=True)
             names = run(["nm", "-g", output]).stdout
             assert b" T vulkan_exchange" in names and b" T vulkan_multiply" in names
             for symbol in (b"shader_", b"scratch_", b"values_load", b"values_store", b"fopen"):
@@ -64,6 +116,7 @@ def check_backend(host, llvm, tools, module, env, host_llvm, backend):
             assert diagnostic in result.stderr, result.stderr
             assert output.read_bytes() == baseline
             assert set(work.iterdir()) == previous
+            return result.stderr
 
         reject(program.replace("@shader.compute(local_size = 4)", ""), b"missing @shader.compute")
         reject(program.replace("compute()", "compute(x: u32)"), b"shader entry requires")
@@ -113,10 +166,41 @@ def check_backend(host, llvm, tools, module, env, host_llvm, backend):
             b"must use shader_words",
             provider.replace("shader_byte_count_scale()", "4usize"),
         )
+        swapped = (
+            provider.replace("_compute()", "_tmp()")
+            .replace("_scale()", "_compute()")
+            .replace("_tmp()", "_scale()")
+        )
+        reject(program, b"exclusively for operation exchange", swapped)
+        # A longer second path must also invalidate an already visited helper.
+        wrapped = (
+            provider.replace("shader_words_compute()", "exchange_words()")
+            + """
+fn exchange_words()->*u32{return shader_words_compute();}
+"""
+        )
+        crossed = (
+            wrapped.replace(
+                "return dispatch_module(shader_words_scale()",
+                "extra();return dispatch_module(shader_words_scale()",
+            )
+            + """
+fn extra()->unit{indirect();}
+fn indirect()->unit{exchange_words();}
+"""
+        )
+        reject(program, b"exclusively for operation exchange", crossed)
+        bad = program.replace(
+            "fn scale() -> unit {", "fn scale() -> unit {\n    var tmp: u64 = 2u64;"
+        )
+        line = bad[: bad.index("var tmp:")].count("\n") + 1
+        error = reject(bad, b"[shader scale] shader values require")
+        assert f"mixed.crs:{line}:5:".encode() in error, error
         reject(program, b"provider must define", provider.replace("fn exchange", "fn another"))
         failed = command.copy()
         failed[3] = work / "missing-validator"
-        reject(program, b"error", args=failed)
+        error = reject(program, b"[shader compute]", args=failed)
+        assert b"missing-validator" in error, error
         failed = command.copy()
         failed[4] = "-lmissing_vulkan_provider"
         reject(program, b"missing_vulkan_provider", args=failed)
@@ -134,7 +218,7 @@ def check_backend(host, llvm, tools, module, env, host_llvm, backend):
 
         # The checked client forbids indirect calls. Exercise callback data in the raw provider.
         raw.write_text(
-            provider.replace("var code:", "if callbacks[0usize]()!=42i32 {trap;}var code:")
+            wrapped.replace("var code:", "if callbacks[0usize]()!=42i32 {trap;}var code:")
             + """
 extern fn missing()->i32="unused_device_intrinsic";
 fn unused()->i32{return missing();}
@@ -224,7 +308,7 @@ fn kernel{i}()->unit {{
 }}
 """
         many_interface += f'extern fn run{i}()->i32 foreign(scalar)="vulkan_run{i}";\n'
-        values = ",".join(f"{n*i}f32" for n in range(3, 7))
+        values = ",".join(f"{n * i}f32" for n in range(3, 7))
         many_provider += f"fn run{i}()->i32{{return dispatch_module(shader_words_kernel{i}(),shader_byte_count_kernel{i}(),{values});}}\n"
         calls.append(f"if run{i}()!=0i32{{return 1i32;}}")
     many_program = many_program.replace("return exchange(", "\n".join(calls) + "\nreturn exchange(")
@@ -299,10 +383,12 @@ var flags:""",
         ("duplicate", b"duplicate shader entry"),
         ("conflict", b"incompatible resource declarations"),
         ("size", b"conflicting compute workgroup sizes"),
-        ("validator", b"error"),
+        ("validator", b"[shader scale]"),
     ]:
         result = host.run([*args, mode], expected=1)
         assert diagnostic in result.stderr, result.stderr
+        if mode == "validator":
+            assert b"missing-validator" in result.stderr and b"program.crs:" in result.stderr
         assert output.read_bytes() == baseline and set(work.iterdir()) == previous
     inputs(many_program, many_interface, many_provider)
     verify("many", count + 2)

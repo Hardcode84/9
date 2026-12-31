@@ -20,7 +20,7 @@ fn embed_configurations(p: *EmbedProgram, total: *usize) -> bool {
         var ok: bool = sp_config(&stage);
         ll_destroy(&stage.llvm);
         if !ok {
-            return false;
+            return embed_entry_error(ctx, item);
         }
         if item -> config.resource_count > ~0usize - *total {
             return native_error(ctx, "too many shader resources");

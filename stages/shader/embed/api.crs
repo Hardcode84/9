@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Build a checked host executable. Give each compute entry one request.
-// For zero requests, supply an empty interface.
+// Each selected provider operation must reach its own pair of module accessors.
+// For zero requests, supply an empty interface. Preserve the output on failure.
 // Keep the scalar interface, provider sources, requests and flags live until return.
 extern fn shader_embed(
     context: *CrustContext,

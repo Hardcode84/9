@@ -6,6 +6,7 @@ record EmbedEntry {
     operation: *CrustDecl;
     path: *u8;
     accessor: *CrustDecl;
+    export: *CrustDecl;
 }
 
 record EmbedProgram {

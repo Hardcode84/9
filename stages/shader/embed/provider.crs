@@ -123,7 +123,27 @@ fn embed_provider(
     if set == null(*RootSet) || !embed_provider_roots(p, set) {
         return false;
     }
-    return root_build(p -> backend, set, null(*CrustDecl), options);
+    return root_build(
+        p -> backend,
+        set,
+        null(*CrustDecl),
+        options,
+        null(*CDriverTemp)
+    );
+}
+
+fn embed_check_pair(set: *RootSet, item: *EmbedEntry) -> bool {
+    var words: *CrustDecl = item -> accessor;
+    if root_origin(set, words) == item -> export && root_origin(set, words -> next) == item -> export {
+        return true;
+    }
+    return root_error(
+        set,
+        &item -> export -> loc,
+        null(*RootUse),
+        item -> export,
+        "module provider must use shader_words and shader_byte_count exclusively for operation "
+    );
 }
 
 fn embed_provider_roots(p: *EmbedProgram, set: *RootSet) -> bool {
@@ -148,6 +168,7 @@ fn embed_provider_roots(p: *EmbedProgram, set: *RootSet) -> bool {
             }
             d = d -> next;
             item -> accessor = d;
+            item -> export = export;
         }
         d = d -> next -> next;
         i = i + 1usize;
@@ -157,14 +178,9 @@ fn embed_provider_roots(p: *EmbedProgram, set: *RootSet) -> bool {
     }
     i = 0usize;
     while i < p -> count {
-        var accessor: *CrustDecl = p -> entries[i].accessor;
-        if accessor != null(*CrustDecl) && (
-            !root_contains(set, accessor) || !root_contains(set, accessor -> next)
-        ) {
-            return native_error(
-                ctx,
-                "module provider must use shader_words and shader_byte_count for each selected entry"
-            );
+        var item: *EmbedEntry = &p -> entries[i];
+        if item -> accessor != null(*CrustDecl) && !embed_check_pair(set, item) {
+            return false;
         }
         i = i + 1usize;
     }

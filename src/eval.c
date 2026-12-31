@@ -339,61 +339,69 @@ static bool register_declaration(CrustEval *eval, EvalDecl *prepared, uintptr_t 
     return true;
 }
 
-static bool prepare_declaration(CrustEval *eval, CrustDecl *declaration, CrustName *name,
-                                EvalNative *native, uintptr_t key)
+static EvalDecl *prepare_declaration(CrustEval *eval, CrustDecl *declaration, CrustName *name,
+                                     EvalNative *native, uintptr_t key)
 {
     EvalDecl *prepared;
     prepared = allocate(eval, sizeof(*prepared), CRUST_ALIGNOF(EvalDecl));
     if (prepared == NULL)
-        return false;
+        return NULL;
     prepared->eval = eval;
     prepared->declaration = declaration;
     if (name != NULL && native == NULL) {
         native = allocate(eval, sizeof(*native), CRUST_ALIGNOF(EvalNative));
         if (native == NULL)
-            return false;
+            return NULL;
         native->prototype = declaration;
         if (!crust_try_map_set(eval->context, &eval->natives, (uintptr_t)name, native))
-            return false;
+            return NULL;
     }
     prepared->native = native;
     prepared->next = eval->first;
     eval->first = prepared;
     if (native != NULL && declaration->kind != CRUST_D_EXTERN)
         native->definition = prepared;
-    return register_declaration(eval, prepared, key);
+    return register_declaration(eval, prepared, key) ? prepared : NULL;
 }
 
-bool crust_eval_prepare(CrustEval *eval, CrustDecl *declaration)
+static EvalDecl *get_declaration(CrustEval *eval, CrustDecl *declaration)
 {
     EvalDecl *same;
     EvalNative *native = NULL;
     CrustName *name = NULL;
     uintptr_t key;
-    if (declaration == NULL || declaration->type == NULL)
-        return error_at(eval, no_location(), "evaluation requires a checked declaration");
-    if (find_declaration(eval, declaration) != NULL)
-        return true;
-    if (declaration->kind == CRUST_D_RECORD)
-        return true;
+    EvalDecl *found = find_declaration(eval, declaration);
+    if (found != NULL)
+        return found;
     if (!check_evaluable_body(eval, declaration))
-        return false;
+        return NULL;
     key = identity_key(declaration);
     same = find_identity(eval, declaration, key);
     if (same != NULL)
-        return crust_try_map_set(eval->context, &eval->declarations, (uintptr_t)declaration, same);
-    if (declaration->kind == CRUST_D_EXTERN && declaration->link_name == NULL)
-        return error_at(eval, declaration->loc, "external function has no native link name");
+        return crust_try_map_set(eval->context, &eval->declarations, (uintptr_t)declaration, same)
+                   ? same
+                   : NULL;
+    if (declaration->kind == CRUST_D_EXTERN && declaration->link_name == NULL) {
+        error_at(eval, declaration->loc, "external function has no native link name");
+        return NULL;
+    }
     if (declaration->link_name != NULL &&
         (declaration->kind == CRUST_D_EXTERN || declaration->link_name[0] != '\0')) {
         name = native_link_name(eval, declaration);
         if (name == NULL)
-            return false;
+            return NULL;
         native = crust_map_get(&eval->natives, (uintptr_t)name);
         if (native != NULL && !check_native_declaration(eval, declaration, native))
-            return false;
+            return NULL;
     }
     return prepare_declaration(eval, declaration, name, native, key);
+}
+
+bool crust_eval_prepare(CrustEval *eval, CrustDecl *declaration)
+{
+    if (declaration == NULL || declaration->type == NULL)
+        return error_at(eval, no_location(), "evaluation requires a checked declaration");
+    return declaration->kind == CRUST_D_RECORD || get_declaration(eval, declaration) != NULL;
 }
 
 static EvalNative *import_address(CrustEval *eval, CrustDecl *declaration, void *address)
@@ -442,14 +450,7 @@ bool crust_eval_import(CrustEval *eval, CrustDecl *declaration, void *address)
         prepared->native = native;
         return true;
     }
-    return prepare_declaration(eval, declaration, NULL, native, identity_key(declaration));
-}
-
-static EvalDecl *get_declaration(CrustEval *eval, CrustDecl *declaration)
-{
-    if (!crust_eval_prepare(eval, declaration))
-        return NULL;
-    return find_declaration(eval, declaration);
+    return prepare_declaration(eval, declaration, NULL, native, identity_key(declaration)) != NULL;
 }
 
 static bool reserve_slot(CrustEval *eval, EvalPlan *plan, size_t size, size_t alignment,
@@ -1448,7 +1449,8 @@ bool crust_eval_function(CrustEval *eval, CrustDecl *declaration, void *result)
 {
     EvalDecl *prepared;
     void *address;
-    if (declaration == NULL || !is_function(declaration) || result == NULL)
+    if (declaration == NULL || !is_function(declaration) || declaration->type == NULL ||
+        result == NULL)
         return error_at(eval, no_location(),
                         "function evaluation requires a function and result storage");
     prepared = get_declaration(eval, declaration);

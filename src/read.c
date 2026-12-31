@@ -79,44 +79,35 @@ typedef struct {
 #define NEW(reader, type) crust_alloc((reader)->ctx, sizeof(type), CRUST_ALIGNOF(type))
 #define READ_DEPTH_LIMIT 256u
 
-static const Keyword keywords[] = {KEYWORD("label", TOK_LABEL),
-                                   KEYWORD("goto", TOK_GOTO),
-                                   KEYWORD("record", TOK_RECORD),
-                                   KEYWORD("fn", TOK_FN),
-                                   KEYWORD("extern", TOK_EXTERN),
-                                   KEYWORD("const", TOK_CONST),
-                                   KEYWORD("var", TOK_VAR),
-                                   KEYWORD("uninit", TOK_UNINIT),
-                                   KEYWORD("if", TOK_IF),
-                                   KEYWORD("else", TOK_ELSE),
-                                   KEYWORD("while", TOK_WHILE),
-                                   KEYWORD("break", TOK_BREAK),
-                                   KEYWORD("continue", TOK_CONTINUE),
-                                   KEYWORD("return", TOK_RETURN),
-                                   KEYWORD("trap", TOK_TRAP),
-                                   KEYWORD("as", TOK_AS),
-                                   KEYWORD("make", TOK_MAKE),
-                                   KEYWORD("null", TOK_NULL),
-                                   KEYWORD("sizeof", TOK_SIZEOF),
-                                   KEYWORD("alignof", TOK_ALIGNOF),
-                                   KEYWORD("offsetof", TOK_OFFSETOF),
-                                   KEYWORD("countof", TOK_COUNTOF),
-                                   KEYWORD("true", TOK_TRUE),
-                                   KEYWORD("false", TOK_FALSE),
-                                   TYPEWORD("i8", CRUST_T_I8),
-                                   TYPEWORD("u8", CRUST_T_U8),
-                                   TYPEWORD("i16", CRUST_T_I16),
-                                   TYPEWORD("u16", CRUST_T_U16),
-                                   TYPEWORD("i32", CRUST_T_I32),
-                                   TYPEWORD("u32", CRUST_T_U32),
-                                   TYPEWORD("i64", CRUST_T_I64),
-                                   TYPEWORD("u64", CRUST_T_U64),
-                                   TYPEWORD("isize", CRUST_T_ISIZE),
-                                   TYPEWORD("usize", CRUST_T_USIZE),
-                                   TYPEWORD("f32", CRUST_T_F32),
-                                   TYPEWORD("f64", CRUST_T_F64),
-                                   TYPEWORD("bool", CRUST_T_BOOL),
-                                   TYPEWORD("unit", CRUST_T_UNIT)};
+#define WORDS(...)                                                                                 \
+    (const Keyword[]) { __VA_ARGS__, {0} }
+static const Keyword *const keywords[26] = {
+    ['a' - 'a'] = WORDS(KEYWORD("as", TOK_AS), KEYWORD("alignof", TOK_ALIGNOF)),
+    ['b' - 'a'] = WORDS(KEYWORD("break", TOK_BREAK), TYPEWORD("bool", CRUST_T_BOOL)),
+    ['c' - 'a'] = WORDS(KEYWORD("const", TOK_CONST), KEYWORD("continue", TOK_CONTINUE),
+                        KEYWORD("countof", TOK_COUNTOF)),
+    ['e' - 'a'] = WORDS(KEYWORD("extern", TOK_EXTERN), KEYWORD("else", TOK_ELSE)),
+    ['f' - 'a'] = WORDS(KEYWORD("fn", TOK_FN), KEYWORD("false", TOK_FALSE),
+                        TYPEWORD("f32", CRUST_T_F32), TYPEWORD("f64", CRUST_T_F64)),
+    ['g' - 'a'] = WORDS(KEYWORD("goto", TOK_GOTO)),
+    ['i' - 'a'] = WORDS(KEYWORD("if", TOK_IF), TYPEWORD("i8", CRUST_T_I8),
+                        TYPEWORD("i16", CRUST_T_I16), TYPEWORD("i32", CRUST_T_I32),
+                        TYPEWORD("i64", CRUST_T_I64), TYPEWORD("isize", CRUST_T_ISIZE)),
+    ['l' - 'a'] = WORDS(KEYWORD("label", TOK_LABEL)),
+    ['m' - 'a'] = WORDS(KEYWORD("make", TOK_MAKE)),
+    ['n' - 'a'] = WORDS(KEYWORD("null", TOK_NULL)),
+    ['o' - 'a'] = WORDS(KEYWORD("offsetof", TOK_OFFSETOF)),
+    ['r' - 'a'] = WORDS(KEYWORD("record", TOK_RECORD), KEYWORD("return", TOK_RETURN)),
+    ['s' - 'a'] = WORDS(KEYWORD("sizeof", TOK_SIZEOF)),
+    ['t' - 'a'] = WORDS(KEYWORD("trap", TOK_TRAP), KEYWORD("true", TOK_TRUE)),
+    ['u' - 'a'] = WORDS(KEYWORD("uninit", TOK_UNINIT), TYPEWORD("u8", CRUST_T_U8),
+                        TYPEWORD("u16", CRUST_T_U16), TYPEWORD("u32", CRUST_T_U32),
+                        TYPEWORD("u64", CRUST_T_U64), TYPEWORD("usize", CRUST_T_USIZE),
+                        TYPEWORD("unit", CRUST_T_UNIT)),
+    ['v' - 'a'] = WORDS(KEYWORD("var", TOK_VAR)),
+    ['w' - 'a'] = WORDS(KEYWORD("while", TOK_WHILE)),
+};
+#undef WORDS
 
 static bool name_start(unsigned char c)
 {
@@ -138,10 +129,15 @@ static int hex_digit(unsigned char c)
 
 static const Keyword *keyword(const unsigned char *text, size_t size)
 {
-    size_t i;
-    for (i = 0; i < sizeof(keywords) / sizeof(keywords[0]); ++i) {
-        if (keywords[i].size == size && memcmp(keywords[i].text, text, size) == 0)
-            return &keywords[i];
+    const Keyword *word;
+    if (size == 0 || text[0] < 'a' || text[0] > 'z')
+        return NULL;
+    word = keywords[text[0] - 'a'];
+    if (word == NULL)
+        return NULL;
+    for (; word->text != NULL; ++word) {
+        if (word->size == size && memcmp(word->text, text, size) == 0)
+            return word;
     }
     return NULL;
 }
@@ -453,6 +449,12 @@ static int compound_token(unsigned char first, unsigned char second)
     return first;
 }
 
+static const unsigned char punctuation[256] = {
+    ['{'] = 1, ['}'] = 1, ['('] = 1, [')'] = 1, ['['] = 1, [']'] = 1, [':'] = 1, [';'] = 1,
+    [','] = 1, ['.'] = 1, ['='] = 1, ['+'] = 1, ['-'] = 1, ['*'] = 1, ['/'] = 1, ['%'] = 1,
+    ['&'] = 1, ['|'] = 1, ['^'] = 1, ['!'] = 1, ['~'] = 1, ['<'] = 1, ['>'] = 1,
+};
+
 static void next_token(Reader *reader)
 {
     const unsigned char *source = reader->source->bytes;
@@ -503,7 +505,7 @@ static void next_token(Reader *reader)
             return;
         }
     }
-    if (c == 0 || strchr("{}()[]:;,.=+-*/%&|^!~<>", c) == NULL)
+    if (!punctuation[c])
         crust_fail(reader->ctx, reader->token.loc, "invalid source byte 0x%02x", (unsigned)c);
 }
 

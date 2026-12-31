@@ -102,6 +102,28 @@ static void test_arena_growth(void)
     crust_arena_destroy(&arena);
 }
 
+static void test_map_update(void)
+{
+    CrustContext ctx;
+    CrustMap map = {NULL, 0, 0};
+    CrustMapEntry *entries;
+    crust_context_init(&ctx, NULL);
+    do {
+        crust_map_set(&ctx, &map, map.count + 1, &ctx);
+    } while (map.count < map.capacity / 2);
+    entries = map.entries;
+    crust_map_set(&ctx, &map, 1, NULL);
+    check(map.entries == entries && crust_map_get(&map, 1) == NULL,
+          "clearing an existing key leaves the table in place");
+    crust_map_set(&ctx, &map, 1, &map);
+    check(map.entries == entries && crust_map_get(&map, 1) == &map,
+          "replacing an existing key at the load threshold needs no growth");
+    crust_map_set(&ctx, &map, map.count + 1, &ctx);
+    check(map.entries != entries && crust_map_get(&map, 1) == &map,
+          "new insertion grows the table and preserves the updated value");
+    crust_context_destroy(&ctx);
+}
+
 static void tables_stage(CrustContext *ctx, void *data)
 {
     CrustMap map = {NULL, 0, 0};
@@ -222,6 +244,13 @@ static void wrappers_stage(CrustContext *ctx, void *data)
     char *copy;
     size_t errors;
     (void)data;
+    errors = ctx->error_count;
+    check(crust_try_alloc(ctx, 4, 3) == NULL && ctx->error_count == errors + 1 &&
+              ctx->failure == outer && strcmp(ctx->error, "allocation failed for 4 bytes") == 0,
+          "invalid alignment retains the active failure frame");
+    grown = crust_try_alloc(ctx, sizeof(int), CRUST_ALIGNOF(int));
+    check(grown != NULL && *grown == 0 && ctx->failure == outer,
+          "nonthrowing allocation returns zeroed storage inside a stage");
     grown = crust_try_grow_array(ctx, values, 2, 3, sizeof(*values), CRUST_ALIGNOF(int));
     check(grown != NULL && grown[0] == 17 && grown[1] == 29 && grown[2] == 0 &&
               ctx->failure == outer,
@@ -368,6 +397,7 @@ int main(void)
     CrustAllocator allocator = {&counts, count_allocate, count_release};
     test_arena();
     test_arena_growth();
+    test_map_update();
     test_extension_kinds();
     crust_context_init(&ctx, NULL);
     crust_set_error(&ctx, NULL, 0, "first diagnostic");
@@ -383,7 +413,10 @@ int main(void)
     check(ctx.failure == NULL, "public stage restores its failure frame");
     crust_context_destroy(&ctx);
     crust_context_init(&ctx, &allocator);
-    check(crust_try_alloc(&ctx, 32, 8) == NULL && ctx.error_count == 1 && ctx.failure == NULL,
+    check(crust_try_alloc(&ctx, 0, 8) == NULL && ctx.error_count == 0 && counts.calls == 0,
+          "zero size uses no allocator and reports no error");
+    check(crust_try_alloc(&ctx, 32, 8) == NULL && ctx.error_count == 1 && ctx.failure == NULL &&
+              strcmp(ctx.error, "allocation failed for 32 bytes") == 0,
           "nonthrowing allocation reports failure");
     crust_context_destroy(&ctx);
     counts.calls = 0;

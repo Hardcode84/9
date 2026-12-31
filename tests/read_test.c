@@ -71,6 +71,11 @@ static void test_float_literal(void)
 
 static void test_lexical_boundaries(void)
 {
+    SYNTAX("bucket collisions", "fn fx(u33:i32,idx:i16,ifx:u8)->unit{}", true);
+    SYNTAX("uppercase and underscore", "fn IF(_if:usize)->unit{}", true);
+    SYNTAX("empty suffix", "const n:u8=1;", false);
+    SYNTAX("uppercase suffix", "const n:u8=1U8;", false);
+    SYNTAX("embedded zero byte", "fn f()->unit{\0}", false);
     SYNTAX("size suffix before minus", "fn f()->usize{return 20usize-1usize;}", true);
     SYNTAX("size suffix before plus", "fn f()->isize{return 20isize+1isize;}", true);
     SYNTAX("integer field syntax", "fn f()->unit{1u32.field;}", true);

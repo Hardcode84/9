@@ -178,27 +178,24 @@ void crust_set_error(CrustContext *ctx, CrustSource *source, size_t offset, cons
 }
 
 typedef struct {
-    size_t size;
-    size_t alignment;
-    void *result;
-} AllocRequest;
-typedef struct {
     const unsigned char *text;
     size_t size;
     CrustName *result;
 } NameRequest;
 
-static void allocate_stage(CrustContext *ctx, void *data)
-{
-    AllocRequest *request = data;
-    request->result = crust_alloc(ctx, request->size, request->alignment);
-}
-
 void *crust_try_alloc(CrustContext *ctx, size_t size, size_t alignment)
 {
-    AllocRequest request = {size, alignment, NULL};
-    (void)crust_run_stage(ctx, allocate_stage, &request);
-    return request.result;
+    void *result = crust_arena_alloc(&ctx->arena, size, alignment);
+    if (result != NULL) {
+        memset(result, 0, size);
+    } else if (size != 0) {
+        char message[64];
+        if (snprintf(message, sizeof(message), "allocation failed for %zu bytes", size) < 0)
+            crust_set_error(ctx, NULL, 0, "diagnostic formatting failed");
+        else
+            crust_set_error(ctx, NULL, 0, message);
+    }
+    return result;
 }
 
 static void intern_stage(CrustContext *ctx, void *data)
@@ -259,6 +256,15 @@ bool crust_try_map_set(CrustContext *ctx, CrustMap *map, uintptr_t key, void *va
     return true;
 }
 
+static void raise_failure(CrustContext *ctx)
+{
+    if (ctx->failure != NULL) {
+        longjmp(ctx->failure->jump, 1);
+    }
+    fprintf(stderr, "crust0: %s\n", ctx->error);
+    abort();
+}
+
 void crust_fail(CrustContext *ctx, CrustLoc loc, const char *format, ...)
 {
     va_list args;
@@ -269,25 +275,14 @@ void crust_fail(CrustContext *ctx, CrustLoc loc, const char *format, ...)
         memcpy(ctx->error, "diagnostic formatting failed", 29);
     }
     va_end(args);
-    if (ctx->failure != NULL) {
-        longjmp(ctx->failure->jump, 1);
-    }
-    fprintf(stderr, "crust0: %s\n", ctx->error);
-    abort();
+    raise_failure(ctx);
 }
 
 void *crust_alloc(CrustContext *ctx, size_t size, size_t alignment)
 {
-    void *result;
-    if (size == 0) {
-        return NULL;
-    }
-    result = crust_arena_alloc(&ctx->arena, size, alignment);
-    if (result == NULL) {
-        CrustLoc loc = {NULL, 0};
-        crust_fail(ctx, loc, "allocation failed for %zu bytes", size);
-    }
-    memset(result, 0, size);
+    void *result = crust_try_alloc(ctx, size, alignment);
+    if (result == NULL && size != 0)
+        raise_failure(ctx);
     return result;
 }
 
@@ -438,6 +433,14 @@ CRUST_STATIC void crust_map_reserve(CrustContext *ctx, CrustMap *map, size_t cou
     map->capacity = capacity;
 }
 
+static size_t map_slot(const CrustMap *map, uintptr_t key)
+{
+    size_t slot = map_hash(key) & (map->capacity - 1);
+    while (map->entries[slot].key != 0 && map->entries[slot].key != key)
+        slot = (slot + 1) & (map->capacity - 1);
+    return slot;
+}
+
 void crust_map_set(CrustContext *ctx, CrustMap *map, uintptr_t key, void *value)
 {
     size_t slot;
@@ -445,12 +448,14 @@ void crust_map_set(CrustContext *ctx, CrustMap *map, uintptr_t key, void *value)
         CrustLoc loc = {NULL, 0};
         crust_fail(ctx, loc, "zero is not a table key");
     }
-    crust_map_reserve(ctx, map, map->count + 1);
-    slot = map_hash(key) & (map->capacity - 1);
-    while (map->entries[slot].key != 0 && map->entries[slot].key != key) {
-        slot = (slot + 1) & (map->capacity - 1);
-    }
+    if (map->capacity == 0)
+        crust_map_reserve(ctx, map, 1);
+    slot = map_slot(map, key);
     if (map->entries[slot].key == 0) {
+        if (map->count == map->capacity / 2) {
+            crust_map_reserve(ctx, map, map->count + 1);
+            slot = map_slot(map, key);
+        }
         map->entries[slot].key = key;
         ++map->count;
     }
@@ -619,44 +624,35 @@ typedef struct {
 #define NEW(reader, type) crust_alloc((reader)->ctx, sizeof(type), CRUST_ALIGNOF(type))
 #define READ_DEPTH_LIMIT 256u
 
-static const Keyword keywords[] = {KEYWORD("label", TOK_LABEL),
-                                   KEYWORD("goto", TOK_GOTO),
-                                   KEYWORD("record", TOK_RECORD),
-                                   KEYWORD("fn", TOK_FN),
-                                   KEYWORD("extern", TOK_EXTERN),
-                                   KEYWORD("const", TOK_CONST),
-                                   KEYWORD("var", TOK_VAR),
-                                   KEYWORD("uninit", TOK_UNINIT),
-                                   KEYWORD("if", TOK_IF),
-                                   KEYWORD("else", TOK_ELSE),
-                                   KEYWORD("while", TOK_WHILE),
-                                   KEYWORD("break", TOK_BREAK),
-                                   KEYWORD("continue", TOK_CONTINUE),
-                                   KEYWORD("return", TOK_RETURN),
-                                   KEYWORD("trap", TOK_TRAP),
-                                   KEYWORD("as", TOK_AS),
-                                   KEYWORD("make", TOK_MAKE),
-                                   KEYWORD("null", TOK_NULL),
-                                   KEYWORD("sizeof", TOK_SIZEOF),
-                                   KEYWORD("alignof", TOK_ALIGNOF),
-                                   KEYWORD("offsetof", TOK_OFFSETOF),
-                                   KEYWORD("countof", TOK_COUNTOF),
-                                   KEYWORD("true", TOK_TRUE),
-                                   KEYWORD("false", TOK_FALSE),
-                                   TYPEWORD("i8", CRUST_T_I8),
-                                   TYPEWORD("u8", CRUST_T_U8),
-                                   TYPEWORD("i16", CRUST_T_I16),
-                                   TYPEWORD("u16", CRUST_T_U16),
-                                   TYPEWORD("i32", CRUST_T_I32),
-                                   TYPEWORD("u32", CRUST_T_U32),
-                                   TYPEWORD("i64", CRUST_T_I64),
-                                   TYPEWORD("u64", CRUST_T_U64),
-                                   TYPEWORD("isize", CRUST_T_ISIZE),
-                                   TYPEWORD("usize", CRUST_T_USIZE),
-                                   TYPEWORD("f32", CRUST_T_F32),
-                                   TYPEWORD("f64", CRUST_T_F64),
-                                   TYPEWORD("bool", CRUST_T_BOOL),
-                                   TYPEWORD("unit", CRUST_T_UNIT)};
+#define WORDS(...)                                                                                 \
+    (const Keyword[]) { __VA_ARGS__, {0} }
+static const Keyword *const keywords[26] = {
+    ['a' - 'a'] = WORDS(KEYWORD("as", TOK_AS), KEYWORD("alignof", TOK_ALIGNOF)),
+    ['b' - 'a'] = WORDS(KEYWORD("break", TOK_BREAK), TYPEWORD("bool", CRUST_T_BOOL)),
+    ['c' - 'a'] = WORDS(KEYWORD("const", TOK_CONST), KEYWORD("continue", TOK_CONTINUE),
+                        KEYWORD("countof", TOK_COUNTOF)),
+    ['e' - 'a'] = WORDS(KEYWORD("extern", TOK_EXTERN), KEYWORD("else", TOK_ELSE)),
+    ['f' - 'a'] = WORDS(KEYWORD("fn", TOK_FN), KEYWORD("false", TOK_FALSE),
+                        TYPEWORD("f32", CRUST_T_F32), TYPEWORD("f64", CRUST_T_F64)),
+    ['g' - 'a'] = WORDS(KEYWORD("goto", TOK_GOTO)),
+    ['i' - 'a'] = WORDS(KEYWORD("if", TOK_IF), TYPEWORD("i8", CRUST_T_I8),
+                        TYPEWORD("i16", CRUST_T_I16), TYPEWORD("i32", CRUST_T_I32),
+                        TYPEWORD("i64", CRUST_T_I64), TYPEWORD("isize", CRUST_T_ISIZE)),
+    ['l' - 'a'] = WORDS(KEYWORD("label", TOK_LABEL)),
+    ['m' - 'a'] = WORDS(KEYWORD("make", TOK_MAKE)),
+    ['n' - 'a'] = WORDS(KEYWORD("null", TOK_NULL)),
+    ['o' - 'a'] = WORDS(KEYWORD("offsetof", TOK_OFFSETOF)),
+    ['r' - 'a'] = WORDS(KEYWORD("record", TOK_RECORD), KEYWORD("return", TOK_RETURN)),
+    ['s' - 'a'] = WORDS(KEYWORD("sizeof", TOK_SIZEOF)),
+    ['t' - 'a'] = WORDS(KEYWORD("trap", TOK_TRAP), KEYWORD("true", TOK_TRUE)),
+    ['u' - 'a'] = WORDS(KEYWORD("uninit", TOK_UNINIT), TYPEWORD("u8", CRUST_T_U8),
+                        TYPEWORD("u16", CRUST_T_U16), TYPEWORD("u32", CRUST_T_U32),
+                        TYPEWORD("u64", CRUST_T_U64), TYPEWORD("usize", CRUST_T_USIZE),
+                        TYPEWORD("unit", CRUST_T_UNIT)),
+    ['v' - 'a'] = WORDS(KEYWORD("var", TOK_VAR)),
+    ['w' - 'a'] = WORDS(KEYWORD("while", TOK_WHILE)),
+};
+#undef WORDS
 
 static bool name_start(unsigned char c)
 {
@@ -678,10 +674,15 @@ static int hex_digit(unsigned char c)
 
 static const Keyword *keyword(const unsigned char *text, size_t size)
 {
-    size_t i;
-    for (i = 0; i < sizeof(keywords) / sizeof(keywords[0]); ++i) {
-        if (keywords[i].size == size && memcmp(keywords[i].text, text, size) == 0)
-            return &keywords[i];
+    const Keyword *word;
+    if (size == 0 || text[0] < 'a' || text[0] > 'z')
+        return NULL;
+    word = keywords[text[0] - 'a'];
+    if (word == NULL)
+        return NULL;
+    for (; word->text != NULL; ++word) {
+        if (word->size == size && memcmp(word->text, text, size) == 0)
+            return word;
     }
     return NULL;
 }
@@ -993,6 +994,12 @@ static int compound_token(unsigned char first, unsigned char second)
     return first;
 }
 
+static const unsigned char punctuation[256] = {
+    ['{'] = 1, ['}'] = 1, ['('] = 1, [')'] = 1, ['['] = 1, [']'] = 1, [':'] = 1, [';'] = 1,
+    [','] = 1, ['.'] = 1, ['='] = 1, ['+'] = 1, ['-'] = 1, ['*'] = 1, ['/'] = 1, ['%'] = 1,
+    ['&'] = 1, ['|'] = 1, ['^'] = 1, ['!'] = 1, ['~'] = 1, ['<'] = 1, ['>'] = 1,
+};
+
 static void next_token(Reader *reader)
 {
     const unsigned char *source = reader->source->bytes;
@@ -1043,7 +1050,7 @@ static void next_token(Reader *reader)
             return;
         }
     }
-    if (c == 0 || strchr("{}()[]:;,.=+-*/%&|^!~<>", c) == NULL)
+    if (!punctuation[c])
         crust_fail(reader->ctx, reader->token.loc, "invalid source byte 0x%02x", (unsigned)c);
 }
 

@@ -171,27 +171,24 @@ void crust_set_error(CrustContext *ctx, CrustSource *source, size_t offset, cons
 }
 
 typedef struct {
-    size_t size;
-    size_t alignment;
-    void *result;
-} AllocRequest;
-typedef struct {
     const unsigned char *text;
     size_t size;
     CrustName *result;
 } NameRequest;
 
-static void allocate_stage(CrustContext *ctx, void *data)
-{
-    AllocRequest *request = data;
-    request->result = crust_alloc(ctx, request->size, request->alignment);
-}
-
 void *crust_try_alloc(CrustContext *ctx, size_t size, size_t alignment)
 {
-    AllocRequest request = {size, alignment, NULL};
-    (void)crust_run_stage(ctx, allocate_stage, &request);
-    return request.result;
+    void *result = crust_arena_alloc(&ctx->arena, size, alignment);
+    if (result != NULL) {
+        memset(result, 0, size);
+    } else if (size != 0) {
+        char message[64];
+        if (snprintf(message, sizeof(message), "allocation failed for %zu bytes", size) < 0)
+            crust_set_error(ctx, NULL, 0, "diagnostic formatting failed");
+        else
+            crust_set_error(ctx, NULL, 0, message);
+    }
+    return result;
 }
 
 static void intern_stage(CrustContext *ctx, void *data)
@@ -252,6 +249,15 @@ bool crust_try_map_set(CrustContext *ctx, CrustMap *map, uintptr_t key, void *va
     return true;
 }
 
+static void raise_failure(CrustContext *ctx)
+{
+    if (ctx->failure != NULL) {
+        longjmp(ctx->failure->jump, 1);
+    }
+    fprintf(stderr, "crust0: %s\n", ctx->error);
+    abort();
+}
+
 void crust_fail(CrustContext *ctx, CrustLoc loc, const char *format, ...)
 {
     va_list args;
@@ -262,25 +268,14 @@ void crust_fail(CrustContext *ctx, CrustLoc loc, const char *format, ...)
         memcpy(ctx->error, "diagnostic formatting failed", 29);
     }
     va_end(args);
-    if (ctx->failure != NULL) {
-        longjmp(ctx->failure->jump, 1);
-    }
-    fprintf(stderr, "crust0: %s\n", ctx->error);
-    abort();
+    raise_failure(ctx);
 }
 
 void *crust_alloc(CrustContext *ctx, size_t size, size_t alignment)
 {
-    void *result;
-    if (size == 0) {
-        return NULL;
-    }
-    result = crust_arena_alloc(&ctx->arena, size, alignment);
-    if (result == NULL) {
-        CrustLoc loc = {NULL, 0};
-        crust_fail(ctx, loc, "allocation failed for %zu bytes", size);
-    }
-    memset(result, 0, size);
+    void *result = crust_try_alloc(ctx, size, alignment);
+    if (result == NULL && size != 0)
+        raise_failure(ctx);
     return result;
 }
 
@@ -431,6 +426,14 @@ CRUST_STATIC void crust_map_reserve(CrustContext *ctx, CrustMap *map, size_t cou
     map->capacity = capacity;
 }
 
+static size_t map_slot(const CrustMap *map, uintptr_t key)
+{
+    size_t slot = map_hash(key) & (map->capacity - 1);
+    while (map->entries[slot].key != 0 && map->entries[slot].key != key)
+        slot = (slot + 1) & (map->capacity - 1);
+    return slot;
+}
+
 void crust_map_set(CrustContext *ctx, CrustMap *map, uintptr_t key, void *value)
 {
     size_t slot;
@@ -438,12 +441,14 @@ void crust_map_set(CrustContext *ctx, CrustMap *map, uintptr_t key, void *value)
         CrustLoc loc = {NULL, 0};
         crust_fail(ctx, loc, "zero is not a table key");
     }
-    crust_map_reserve(ctx, map, map->count + 1);
-    slot = map_hash(key) & (map->capacity - 1);
-    while (map->entries[slot].key != 0 && map->entries[slot].key != key) {
-        slot = (slot + 1) & (map->capacity - 1);
-    }
+    if (map->capacity == 0)
+        crust_map_reserve(ctx, map, 1);
+    slot = map_slot(map, key);
     if (map->entries[slot].key == 0) {
+        if (map->count == map->capacity / 2) {
+            crust_map_reserve(ctx, map, map->count + 1);
+            slot = map_slot(map, key);
+        }
         map->entries[slot].key = key;
         ++map->count;
     }

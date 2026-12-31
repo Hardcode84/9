@@ -94,6 +94,9 @@ fn rs_check_constants(stage: *RsStage) -> bool {
 fn rs_constant_name(stage: *RsStage, expression: *CrustExpr, expected: *CrustTypeSyntax) -> unit {
     var location: *CrustLoc = &(*expression).loc;
     var global: *RsGlobal = rs_global(stage, (*expression).name);
+    if stage -> source_globals != null(*CrustMap) {
+        rs_put(stage, stage -> source_globals, expression as usize, global as *u8);
+    }
     if (*global).unsafe_call || (*global).drop_only {
         rs_error(stage, location, "constant initializer cannot retain an unsafe function");
         return;

@@ -12,10 +12,15 @@ The [compilation program](../source-runner.md) selects this operation through
 ordinary Crust calls. Keep the seed and the whole-unit compilation path
 unchanged. A compilation that omits selection pays no cost for its tables.
 
+The [embedded compute example](../../examples/shader/embedded/README.md)
+implements the first experiment. It selects one concrete compute entry
+and a C host executable. The other adapters, generic entry requests and
+multiple configurations in this document are proposals.
+
 ## Example and current behavior
 
 Put the [exchange shader](../../examples/shader/program.crs) and its Vulkan
-host in one program. Register the proposed `shader.compute` name with the
+host in one program. Register the `shader.compute` name with the
 [annotation stage](../../stages/annotations/README.md). Keep the resource
 bindings in the compilation program.
 
@@ -48,8 +53,8 @@ device units. A host `main` with an `argv: **u8` parameter fails the scalar
 check. A host record also fails. The
 [composition test](../../tests/shader_composition.py) uses the same checked
 device units for LLVM and WGSL. It checks both orders, single-statement
-bodies and preservation of native link names. Mixed host and device
-selection is still a proposal.
+bodies and preservation of native link names. The [embedding stage](../../stages/shader/embed/package.crs)
+prepares a separate device context from the selected source bodies.
 
 The opposite problem occurs in host emission. Save this input as
 `build/roots.crs` and run `build/crust-c --cflag=-O0 -o build/roots build/roots.crs`.
@@ -64,7 +69,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
 }
 ```
 
-The current C build fails to link. The emitted body of `unused` refers to
+The whole-unit C build fails to link. The emitted body of `unused` refers to
 `unused_device_intrinsic`. Remove the first two declarations and the program
 returns zero. With selection, the full input must return zero at `-O0`.
 A walk of direct calls alone would lose `cb`.
@@ -479,8 +484,9 @@ and emitter both support the required operations.
 ## Acceptance criteria
 
 Use the [Vulkan host](../../tests/vulkan/main.crs) and exchange shader.
-The separate builds are the control. A manual C and LLVM experiment ran
-the dispatch with the validated words in a host constant. This confirms
+The separate builds are the control. The [mixed test](../../tests/shader_embed.py)
+checks the embedded module against the separate binary and runs the
+C host. A manual LLVM host experiment with a constant array confirmed
 the data format only.
 
 1. Build one mixed program with the C host backend. Check ownership on

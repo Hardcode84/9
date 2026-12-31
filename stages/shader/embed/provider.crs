@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn embed_words(stage: *CStage, path: *u8, source: *CrustSource) -> bool {
+    var ctx: *CrustContext = stage -> status.context;
+    var module: CrustSource = uninit;
+    if !cache_read(ctx, path, &module) {
+        return false;
+    }
+    if module.size < 20usize || module.size % 4usize != 0usize {
+        return native_error(ctx, "invalid SPIR-V word count");
+    }
+    var out: *CBuffer = &stage -> body;
+    c_buffer_text(out, "const embedded_code:[u32;_]={");
+    var index: usize = 0usize;
+    while index < module.size && !stage -> status.failed {
+        var word: u32 = 0u32;
+        crust0_host_move_bytes(&word as *u8, module.bytes + index as isize, 4usize);
+        if index == 0usize {
+            if word != 0x07230203u32 {
+                return native_error(ctx, "invalid SPIR-V header");
+            }
+        } else {
+            c_buffer_text(out, ",");
+        }
+        c_buffer_number(out, word as u64);
+        c_buffer_text(out, "u32");
+        index = index + 4usize;
+    }
+    c_buffer_text(
+        out,
+        "};\nfn shader_words()->*u32{return &embedded_code[0usize];}\nfn shader_byte_count()->usize{return countof(embedded_code)*4usize;}\n"
+    );
+    *source = make CrustSource {
+        path: "embedded-module",
+        bytes: c_buffer_end(out),
+        size: out -> size,
+        identity: 0u64
+    };
+    return !stage -> status.failed;
+}
+
+fn embed_export(ctx: *CrustContext, operation: *CrustDecl) -> *CrustDecl {
+    var name: *CrustName = embed_name(ctx, operation -> name);
+    if name == null(*CrustName) {
+        return null(*CrustDecl);
+    }
+    var symbol: *CrustSymbol = crust_map_get(&ctx -> globals, name as usize) as *CrustSymbol;
+    if symbol == null(*CrustSymbol) || symbol -> decl -> kind != CRUST_D_FUNCTION {
+        native_error(ctx, "module provider must define the requested operation");
+        return null(*CrustDecl);
+    }
+    var equal: bool = false;
+    if !crust_try_type_equal(ctx, symbol -> type, operation -> type, &equal) {
+        return null(*CrustDecl);
+    }
+    if !equal {
+        embed_error(ctx, &symbol -> decl -> loc, "module operation signature mismatch");
+        return null(*CrustDecl);
+    }
+    symbol -> decl -> link_name = operation -> link_name;
+    return symbol -> decl;
+}
+
+fn embed_provider(
+    stage: *CStage,
+    p: *EmbedProgram,
+    path: *u8,
+    provider: *CrustSource,
+    count: usize,
+    options: *BackendOptions
+) -> bool {
+    var ctx: *CrustContext = stage -> status.context;
+    var words: *CrustSource = crust_try_alloc(
+        ctx,
+        sizeof(CrustSource),
+        alignof(CrustSource)
+    ) as *CrustSource;
+    var parsed: *CrustUnit = null(*CrustUnit);
+    if words == null(*CrustSource) || !embed_words(stage, path, words) || !crust_read(
+        ctx,
+        words,
+        &parsed
+    ) {
+        return false;
+    }
+    var i: usize = 0usize;
+    while i < count {
+        if !crust_read(ctx, &provider[i], &parsed) {
+            return false;
+        }
+        i = i + 1usize;
+    }
+    if !crust_collect(ctx) || !crust_resolve(ctx) || !crust_check(ctx) {
+        return false;
+    }
+    var export: *CrustDecl = embed_export(ctx, p -> operation);
+    var set: *RootSet = root_set(ctx);
+    if export == null(*CrustDecl) || set == null(*RootSet) || !root_need(
+        set,
+        export,
+        null(*RootUse),
+        &export -> loc
+    ) || !root_collect(set, ctx -> units) {
+        return false;
+    }
+    var accessor: *CrustDecl = ctx -> units -> declarations -> next;
+    if !root_contains(set, accessor) || !root_contains(set, accessor -> next) {
+        return native_error(ctx, "module provider must use shader_words and shader_byte_count");
+    }
+    return root_c_build(set, ctx, null(*CrustDecl), options);
+}

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-stage_include(stage, "../stages/shader/package.crs");
-stage_source(stage, "shader_alloc.crs");
+stage_include(stage, "../stages/shader/embed/package.crs");
+stage_source_with_option(stage, "shader_alloc.crs", "raw");
+stage_source_with_option(stage, "shader_embed_alloc.crs", "raw");
 stage_export(stage, "main");

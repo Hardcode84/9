@@ -599,6 +599,14 @@ fn c_emit_with_body(
     body: fn(*CStage, *CrustDecl, *u8) -> bool,
     user: *u8
 ) -> bool {
+    return c_begin_emission(stage, entry) && c_prepare_bindings(stage) && c_emit_bound(
+        stage,
+        body,
+        user
+    );
+}
+
+fn c_begin_emission(stage: *CStage, entry: *CrustDecl) -> bool {
     if stage -> frozen {
         c_error(&stage -> status, null(*CrustSource), 0usize, "C stage already emitted");
         return false;
@@ -606,9 +614,15 @@ fn c_emit_with_body(
     stage -> frozen = true;
     (*stage).entry = entry;
     (*stage).sink = &(*stage).body;
-    if !c_prepare_bindings(stage) {
-        return false;
-    }
+    return true;
+}
+
+fn c_emit_bound(
+    stage: *CStage,
+    body: fn(*CStage, *CrustDecl, *u8) -> bool,
+    user: *u8
+) -> bool {
+    var entry: *CrustDecl = stage -> entry;
     var binding: *CBinding = stage -> first_binding;
     while binding != null(*CBinding) && !stage -> status.failed {
         if binding -> replacement != null(*CBody) {

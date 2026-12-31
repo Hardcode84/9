@@ -696,6 +696,9 @@ fn rs_name_expression(function: *RsFunction, source: *CrustExpr) -> *RsValue {
         rs_error(stage, location, "unknown value name");
         return null(*RsValue);
     }
+    if stage -> source_globals != null(*CrustMap) {
+        rs_put(stage, stage -> source_globals, source as usize, global as *u8);
+    }
     var value: *RsValue = rs_value(
         function,
         (*global).syntax,

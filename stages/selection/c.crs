@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn root_c_bind(stage: *CStage, set: *RootSet) -> bool {
+    var u: *CrustUnit = stage -> status.context -> units;
+    while u != null(*CrustUnit) {
+        var d: *CrustDecl = u -> declarations;
+        while d != null(*CrustDecl) {
+            if d -> kind != CRUST_D_RECORD && root_contains(set, d) {
+                var name: *u8 = d -> link_name;
+                if name == null(*u8) {
+                    name = "";
+                }
+                if c_bind_link(stage, d, d -> kind != CRUST_D_EXTERN, name) == null(*CBinding) {
+                    return false;
+                }
+            }
+            d = d -> next;
+        }
+        u = u -> next;
+    }
+    var use: *RootUse = set -> first;
+    while use != null(*RootUse) {
+        if crust_map_get(&set -> local, use -> declaration as usize) == null(*u8) && c_binding(
+            stage,
+            use -> declaration
+        ) == null(*CBinding) {
+            return false;
+        }
+        use = use -> next;
+    }
+    return c_resolve_bodies(stage);
+}
+
+// Require validated backend options and a fresh selection of checked host declarations.
+fn root_c_build(
+    set: *RootSet,
+    context: *CrustContext,
+    entry: *CrustDecl,
+    options: *BackendOptions
+) -> bool {
+    var stage: CStage = uninit;
+    c_stage_init(&stage, context);
+    var driver: CDriver = make CDriver {
+        stage: &stage,
+        options: options,
+        command: null(**u8),
+        temporary: null(*CDriverTemp),
+        process_status: 0i32
+    };
+    var ok: bool = c_begin_emission(&stage, entry) && root_c_bind(&stage, set) && c_emit_bound(
+        &stage,
+        null(fn(*CStage, *CrustDecl, *u8) -> bool),
+        null(*u8)
+    );
+    var status: i32 = c_finish_emission(&driver, ok);
+    c_stage_destroy(&stage);
+    return status == 0i32;
+}

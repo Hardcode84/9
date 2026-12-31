@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn exchange(a: f32, b: f32, c: f32, d: f32) -> i32 {
+    var code: Input = make Input {
+        bytes: shader_words() as *u8,
+        size: shader_byte_count()
+    };
+    var expected: [f32; _] = {
+        a,
+        b,
+        c,
+        d,
+        0f32,
+        0f32,
+        0f32,
+        0f32
+    };
+    if !execute(&code, &expected[0usize] as *u8, false, false, 4u32) {
+        return 1i32;
+    }
+    puts("Vulkan result and status match");
+    return 0i32;
+}

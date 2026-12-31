@@ -11,6 +11,7 @@ from pathlib import Path
 from shader_atomics import check_atomic_interfaces, check_atomics
 from shader_collectives import check_collectives
 from shader_composition import check_composition, check_shader_calls
+from shader_embed import check_embedding
 from shader_features import check_features, check_resource_names
 from shader_graphics import check_graphics
 from shader_policy import check_policy
@@ -338,6 +339,8 @@ fn compute()->unit {
             [native, output, expected, *(["--twice"] if name == "sticky-status" else [])],
             env=environment,
         )
+        if name == "exchange":
+            check_embedding(host, llvm, tools, output.read_bytes(), environment)
     fault_native, fault_environment = host.failures(native)
     fixture = work / "zero-shared.expected"
     for fault, status, diagnostic in (

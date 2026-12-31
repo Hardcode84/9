@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record RootUse {
+    declaration: *CrustDecl;
+    parent: *RootUse;
+    next: *RootUse;
+}
+
+record RootSet {
+    uses: CrustMap;
+    local: CrustMap;
+    forbidden: CrustMap;
+    context: *CrustContext;
+    first: *RootUse;
+    last: *RootUse;
+}
+
+// Allocate one set per output in a fresh scratch context.
+fn root_set(context: *CrustContext) -> *RootSet {
+    var set: *RootSet = crust_try_alloc(context, sizeof(RootSet), alignof(RootSet)) as *RootSet;
+    if set != null(*RootSet) {
+        set -> context = context;
+    }
+    return set;
+}
+
+fn root_contains(set: *RootSet, d: *CrustDecl) -> bool {
+    return crust_map_get(&set -> uses, d as usize) != null(*u8);
+}
+
+fn root_forbid(set: *RootSet, d: *CrustDecl) -> bool {
+    return crust_try_map_set(set -> context, &set -> forbidden, d as usize, d as *u8);
+}
+
+fn root_error(
+    set: *RootSet,
+    loc: *CrustLoc,
+    from: *RootUse,
+    d: *CrustDecl,
+    message: *u8
+) -> bool {
+    var ctx: *CrustContext = set -> context;
+    var text: CsText = make CsText {
+        data: null(*u8),
+        size: 0usize,
+        capacity: 0usize
+    };
+    var length: usize = 0usize;
+    while message[length] != 0u8 {
+        length = length + 1usize;
+    }
+    cs_bytes(ctx, &text, message, length);
+    cs_bytes(ctx, &text, d -> name -> text, d -> name -> size);
+    while from != null(*RootUse) && text.size < 511usize && ctx -> error_count == 0usize {
+        cs_bytes(ctx, &text, " <- ", 4usize);
+        var name: *CrustName = from -> declaration -> name;
+        cs_bytes(ctx, &text, name -> text, name -> size);
+        from = from -> parent;
+    }
+    cs_bytes(ctx, &text, "", 1usize);
+    if ctx -> error_count == 0usize {
+        crust_set_error(ctx, loc -> source, loc -> offset, text.data);
+    }
+    return false;
+}
+
+fn root_need(set: *RootSet, d: *CrustDecl, from: *RootUse, loc: *CrustLoc) -> bool {
+    if crust_map_get(&set -> forbidden, d as usize) != null(*u8) {
+        return root_error(set, loc, from, d, "forbidden output dependency: ");
+    }
+    if root_contains(set, d) {
+        return true;
+    }
+    var use: *RootUse = crust_try_alloc(set -> context, sizeof(RootUse), alignof(RootUse)) as *RootUse;
+    if use == null(*RootUse) || !crust_try_map_set(
+        set -> context,
+        &set -> uses,
+        d as usize,
+        use as *u8
+    ) {
+        return false;
+    }
+    use -> declaration = d;
+    use -> parent = from;
+    if set -> last == null(*RootUse) {
+        set -> first = use;
+    } else {
+        set -> last -> next = use;
+    }
+    set -> last = use;
+    return true;
+}
+
+fn root_expression(set: *RootSet, from: *RootUse, e: *CrustExpr, depth: usize) -> bool {
+    if e == null(*CrustExpr) {
+        return true;
+    }
+    if depth >= 256usize {
+        return root_error(
+            set,
+            &e -> loc,
+            from,
+            from -> declaration,
+            "selection expression depth exceeded: "
+        );
+    }
+    if e -> kind == CRUST_E_COUNTOF {
+        return true;
+    }
+    if e -> kind == CRUST_E_NAME && e -> symbol -> decl != null(*CrustDecl) {
+        return root_need(set, e -> symbol -> decl, from, &e -> loc);
+    }
+    depth = depth + 1usize;
+    if !root_expression(set, from, e -> left, depth) || !root_expression(
+        set,
+        from,
+        e -> right,
+        depth
+    ) {
+        return false;
+    }
+    var index: usize = 0usize;
+    while index < e -> arg_count {
+        if !root_expression(set, from, e -> args[index], depth) {
+            return false;
+        }
+        index = index + 1usize;
+    }
+    var item: *CrustInit = e -> inits;
+    while item != null(*CrustInit) {
+        if !root_expression(set, from, item -> value, depth) {
+            return false;
+        }
+        item = item -> next;
+    }
+    return true;
+}
+
+fn root_statements(set: *RootSet, from: *RootUse, s: *CrustStmt, depth: usize) -> bool {
+    while s != null(*CrustStmt) {
+        if depth >= 256usize {
+            return root_error(
+                set,
+                &s -> loc,
+                from,
+                from -> declaration,
+                "selection statement depth exceeded: "
+            );
+        }
+        if !root_expression(set, from, s -> expr, 0usize) || !root_expression(
+            set,
+            from,
+            s -> value,
+            0usize
+        ) || !root_statements(set, from, s -> body, depth + 1usize) || !root_statements(
+            set,
+            from,
+            s -> otherwise,
+            depth + 1usize
+        ) {
+            return false;
+        }
+        s = s -> next;
+    }
+    return true;
+}
+
+// The input must contain checked, final host statements. Keep provider descriptors live.
+fn root_collect(set: *RootSet, units: *CrustUnit) -> bool {
+    var u: *CrustUnit = units;
+    while u != null(*CrustUnit) {
+        var d: *CrustDecl = u -> declarations;
+        while d != null(*CrustDecl) {
+            if !crust_try_map_set(set -> context, &set -> local, d as usize, d as *u8) {
+                return false;
+            }
+            d = d -> next;
+        }
+        u = u -> next;
+    }
+    var use: *RootUse = set -> first;
+    while use != null(*RootUse) {
+        var d: *CrustDecl = use -> declaration;
+        if crust_map_get(&set -> local, d as usize) != null(*u8) {
+            if !root_expression(set, use, d -> init, 0usize) || !root_statements(
+                set,
+                use,
+                d -> body,
+                0usize
+            ) {
+                return false;
+            }
+        }
+        use = use -> next;
+    }
+    return true;
+}

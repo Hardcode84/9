@@ -7,6 +7,9 @@ buffer, add two, exchange values through workgroup memory, and write the
 result. The compiler stage is a Crust library. The root selects its source,
 resource interface, LLVM installation, and output file.
 
+To include the module in a checked host executable, use the
+[embedded compute example](embedded/README.md).
+
 ## Build the shader
 
 Use `opt` and `llc` from the same LLVM build. The build must include

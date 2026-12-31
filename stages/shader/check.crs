@@ -250,13 +250,16 @@ fn sp_function_check(stage: *SpStage, root: *CrustDecl) -> bool {
 }
 fn sp_collect_declarations(stage: *SpStage) -> bool {
     var context: *CrustContext = ll_context(&stage -> llvm);
-    var entry: *CrustName = crust_try_intern(
-        context,
-        stage -> config -> entry,
-        c_length(stage -> config -> entry)
-    );
-    if entry == null(*CrustName) {
-        return false;
+    var entry: *CrustName = null(*CrustName);
+    if stage -> entry == null(*CrustDecl) {
+        entry = crust_try_intern(
+            context,
+            stage -> config -> entry,
+            c_length(stage -> config -> entry)
+        );
+        if entry == null(*CrustName) {
+            return false;
+        }
     }
     var unit_value: *CrustUnit = context -> units;
     while unit_value != null(*CrustUnit) {

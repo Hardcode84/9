@@ -71,6 +71,7 @@ record RsStage {
     return_loans: CrustMap;
     initialized_parameters: CrustMap;
     context: *CrustContext;
+    source_globals: *CrustMap;
     sources: *CrustUnit;
     resources: *RsResource;
     first_global: *RsGlobal;

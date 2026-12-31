@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn embed_prepare(p: *EmbedProgram, source: *CrustSource, interface: *CrustSource) -> bool {
+    var ctx: *CrustContext = p -> resources.context;
+    if p -> config.stage != SHADER_COMPUTE {
+        return native_error(ctx, "embedding requires a compute shader");
+    }
+    if !embed_read(p, source) || !embed_interface(p, interface) || !embed_builtins(p) {
+        return false;
+    }
+    p -> resources.source_globals = &p -> globals;
+    return os_lower(&p -> ownership) && os_verify(&p -> ownership) && embed_host_roots(p);
+}
+
+fn embed_module(p: *EmbedProgram, driver: *CDriver, path: **u8) -> bool {
+    var ctx: *CrustContext = p -> device -> context;
+    if p -> config.llvm_directory == null(*u8) || p -> config.validator == null(*u8) {
+        return native_error(ctx, "embedding requires LLVM and SPIR-V validation tools");
+    }
+    if !embed_device(p) {
+        return false;
+    }
+    var stage: SpStage = uninit;
+    sp_init(&stage, ctx, &p -> config);
+    stage.builtins = p -> builtins;
+    stage.entry = crust_map_get(&p -> device_decls, p -> kernel as usize) as *CrustDecl;
+    var ok: bool = sp_check(&stage) && sp_emit(&stage) && sp_tools(
+        &stage,
+        driver,
+        driver -> options -> output,
+        path
+    );
+    ll_destroy(&stage.llvm);
+    return ok;
+}
+
+fn embed_link(p: *EmbedProgram, options: *BackendOptions, object: *u8) -> bool {
+    var ctx: *CrustContext = p -> resources.context;
+    var link: BackendOptions = *options;
+    if link.ldflag_count >= 9223372036854775807usize / sizeof(*u8) {
+        return native_error(ctx, "too many host link flags");
+    }
+    link.ldflag_count = link.ldflag_count + 1usize;
+    link.ldflags = crust_try_grow_array(
+        ctx,
+        null(*u8),
+        0usize,
+        link.ldflag_count,
+        sizeof(*u8),
+        alignof(*u8)
+    ) as **u8;
+    if link.ldflags == null(**u8) {
+        return false;
+    }
+    link.ldflags[0usize] = object;
+    var i: usize = 0usize;
+    while i < options -> ldflag_count {
+        link.ldflags[i + 1usize] = options -> ldflags[i];
+        i = i + 1usize;
+    }
+    return root_c_build(p -> host, ctx, p -> entry, &link);
+}
+
+fn embed_output(
+    p: *EmbedProgram,
+    driver: *CDriver,
+    provider: *CrustSource,
+    count: usize
+) -> bool {
+    var options: *BackendOptions = driver -> options;
+    if options -> mode != CRUST_OUTPUT_EXECUTABLE {
+        return c_driver_error(driver, "expected executable output");
+    }
+    if !c_driver_validate(driver) {
+        return false;
+    }
+    if !root_contains(p -> host, p -> operation) {
+        return root_c_build(p -> host, p -> resources.context, p -> entry, options);
+    }
+    var path: *u8 = null(*u8);
+    if !embed_module(p, driver, &path) {
+        return false;
+    }
+    var object: BackendOptions = *options;
+    object.mode = CRUST_OUTPUT_OBJECT;
+    object.output = c_driver_temporary(driver, options -> output, c_driver_private_mode());
+    return object.output != null(*u8) && embed_provider(
+        driver -> stage,
+        p,
+        path,
+        provider,
+        count,
+        &object
+    ) && embed_link(p, options, object.output);
+}
+
+fn embed_diagnostic(
+    ctx: *CrustContext,
+    part: *CrustContext,
+    inputs: *CrustSource,
+    count: usize
+) -> unit {
+    if ctx -> error_count == 0usize && part -> error_count != 0usize {
+        var source: *CrustSource = null(*CrustSource);
+        var index: usize = 0usize;
+        while index < count {
+            if part -> error_loc.source == &inputs[index] {
+                source = &inputs[index];
+                break;
+            }
+            index = index + 1usize;
+        }
+        crust_set_error(ctx, source, part -> error_loc.offset, &part -> error[0usize]);
+    }
+}
+
+fn shader_embed(
+    context: *CrustContext,
+    config: *ShaderConfig,
+    program: *CrustSource,
+    interface: *CrustSource,
+    provider: *CrustSource,
+    count: usize,
+    options: *BackendOptions
+) -> bool {
+    if count != 0usize && provider == null(*CrustSource) {
+        return native_error(context, "missing module provider sources");
+    }
+    var host: CrustContext = uninit;
+    var device: CrustContext = uninit;
+    var support: CrustContext = uninit;
+    crust_context_init(&host, &context -> arena.allocator);
+    crust_context_init(&device, &context -> arena.allocator);
+    crust_context_init(&support, &context -> arena.allocator);
+    var stage: CStage = uninit;
+    c_stage_init(&stage, &support);
+    var driver: CDriver = make CDriver {
+        stage: &stage,
+        options: options,
+        command: null(**u8),
+        temporary: null(*CDriverTemp),
+        process_status: 0i32
+    };
+    var p: *EmbedProgram = crust_try_alloc(
+        &host,
+        sizeof(EmbedProgram),
+        alignof(EmbedProgram)
+    ) as *EmbedProgram;
+    var ok: bool = false;
+    if p != null(*EmbedProgram) {
+        rs_init(&p -> resources, &host);
+        os_init(&p -> ownership, &p -> resources);
+        p -> config = *config;
+        p -> host = root_set(&host);
+        p -> device = root_set(&device);
+        ok = p -> host != null(*RootSet) && p -> device != null(*RootSet) && embed_prepare(
+            p,
+            program,
+            interface
+        ) && embed_output(p, &driver, provider, count);
+    }
+    if !c_driver_cleanup(&driver, null(*u8)) {
+        ok = c_driver_error(&driver, "embedded module cleanup failed");
+    }
+    if host.error_loc.source == interface {
+        embed_diagnostic(context, &host, interface, 1usize);
+    } else {
+        embed_diagnostic(context, &host, program, 1usize);
+    }
+    embed_diagnostic(context, &device, program, 1usize);
+    embed_diagnostic(context, &support, provider, count);
+    c_stage_destroy(&stage);
+    crust_context_destroy(&support);
+    crust_context_destroy(&device);
+    crust_context_destroy(&host);
+    if !ok && context -> error_count == 0usize {
+        return native_error(context, "embedded build failed without a diagnostic");
+    }
+    return ok;
+}

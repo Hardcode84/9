@@ -6,5 +6,6 @@ stage_source(stage, "host.crs");
 stage_source(stage, "device.crs");
 stage_source(stage, "resources.crs");
 stage_source(stage, "dispatch.crs");
+stage_source(stage, "execute.crs");
 stage_source(stage, "main.crs");
 stage_export(stage, "main");

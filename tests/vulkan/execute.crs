@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn check_buffer_guards(v: *Vulkan) -> bool {
+    var offset: usize = 16usize;
+    if v -> runtime {
+        if (v -> mapped as *u32)[0usize] != v -> count {
+            return error("runtime count header was modified");
+        }
+        offset = 20usize;
+    }
+    while offset < 256usize {
+        if v -> mapped[offset] != 255u8 {
+            return error("buffer guard was modified");
+        }
+        offset = offset + 1usize;
+    }
+    return true;
+}
+
+fn check_result(v: *Vulkan, expected: *u8) -> bool {
+    var data: *u8 = v -> mapped;
+    if v -> runtime {
+        data = data + 4isize;
+    }
+    var good: bool = memcmp(data, expected, 16usize) == 0i32 && memcmp(
+        v -> mapped + 256isize,
+        expected + 16isize,
+        16usize
+    ) == 0i32;
+    good = check_buffer_guards(v) && good;
+    if !good {
+        puts("Vulkan result mismatch (value bits / status per lane):");
+        var values: *u32 = data as *u32;
+        var status: *u32 = (v -> mapped + 256isize) as *u32;
+        var index: usize = 0usize;
+        while index < 4usize {
+            print_number(values[index] as i64);
+            print_number(status[index] as i64);
+            index = index + 1usize;
+        }
+    }
+    return good;
+}
+
+fn execute(code: *Input, expected: *u8, twice: bool, runtime: bool, count: u32) -> bool {
+    var v: Vulkan = uninit;
+    zero(&v as *u8, sizeof(Vulkan));
+    v.runtime = runtime;
+    v.count = count;
+    var good: bool = device_open(&v) && buffer_create(&v) && image_create(&v) && layout_create(
+        &v
+    ) && pipeline_create(&v, code) && descriptors_create(&v) && dispatch(&v);
+    if good && twice {
+        good = submit_commands(&v);
+    }
+    if good {
+        good = check_result(&v, expected);
+    }
+    device_close(&v);
+    return good;
+}

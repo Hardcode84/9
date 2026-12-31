@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record EmbedProgram {
+    resources: RsStage;
+    ownership: OsStage;
+    config: ShaderConfig;
+    globals: CrustMap;
+    device_decls: CrustMap;
+    host: *RootSet;
+    device: *RootSet;
+    builtins: *CrustUnit;
+    kernel: *CrustDecl;
+    operation: *CrustDecl;
+    entry: *CrustDecl;
+}
+
+fn embed_error(ctx: *CrustContext, loc: *CrustLoc, message: *u8) -> bool {
+    cs_error(ctx, loc, message);
+    return false;
+}
+
+fn embed_tag(p: *EmbedProgram, d: *CrustDecl, tag: *AnAnnotation) -> bool {
+    var ctx: *CrustContext = p -> resources.context;
+    if p -> kernel != null(*CrustDecl) {
+        return embed_error(ctx, &tag -> loc, "expected one compute entry");
+    }
+    var size: *AnArgument = an_named(tag, "local_size");
+    if tag -> argument_count != 1usize || size == null(*AnArgument) || size -> value.kind != RR_COUNT || size -> value.integer == 0u64 || size -> value.integer > 128u64 {
+        return embed_error(
+            ctx,
+            &tag -> loc,
+            "shader.compute requires local_size from 1 to 128"
+        );
+    }
+    if d -> param_count != 0usize || d -> syntax_type -> kind != CRUST_T_UNIT {
+        return embed_error(ctx, &tag -> loc, "shader entry requires fn()->unit");
+    }
+    if p -> config.local_size != 0u32 && p -> config.local_size != size -> value.integer as u32 {
+        return embed_error(ctx, &tag -> loc, "conflicting compute workgroup sizes");
+    }
+    if p -> config.entry != null(*u8) && !c_equal(p -> config.entry, d -> name -> text) {
+        return embed_error(
+            ctx,
+            &tag -> loc,
+            "configured entry differs from annotated compute entry"
+        );
+    }
+    p -> config.local_size = size -> value.integer as u32;
+    p -> config.entry = d -> name -> text;
+    p -> kernel = d;
+    return true;
+}
+
+fn embed_read(p: *EmbedProgram, source: *CrustSource) -> bool {
+    var ctx: *CrustContext = p -> resources.context;
+    var tags: *AnStage = an_create(ctx);
+    if tags == null(*AnStage) || !an_register(tags, "shader.compute", AN_FUNCTION, false) {
+        return false;
+    }
+    var hooks: CrustReaderHooks = uninit;
+    os_reader_hooks(&p -> ownership, &hooks, null(*CrustReaderHooks));
+    var u: *CrustUnit = an_read(tags, source, &hooks);
+    if u == null(*CrustUnit) || p -> resources.failed {
+        return false;
+    }
+    var d: *CrustDecl = u -> declarations;
+    while d != null(*CrustDecl) {
+        var tag: *AnAnnotation = an_declarations(tags, d);
+        if tag != null(*AnAnnotation) && !embed_tag(p, d, tag) {
+            return false;
+        }
+        if d -> kind == CRUST_D_FUNCTION && c_equal(d -> name -> text, "main") {
+            p -> entry = d;
+        }
+        d = d -> next;
+    }
+    if p -> kernel == null(*CrustDecl) {
+        return native_error(ctx, "missing @shader.compute entry");
+    }
+    if p -> entry == null(*CrustDecl) || !c_driver_is_entry(p -> entry) {
+        return native_error(ctx, "expected main(i32, **u8) -> i32");
+    }
+    return true;
+}
+
+fn embed_interface(p: *EmbedProgram, source: *CrustSource) -> bool {
+    var ctx: *CrustContext = p -> resources.context;
+    if !os_read(&p -> ownership, source, 0usize, source -> size) {
+        return false;
+    }
+    var d: *CrustDecl = ctx -> last_unit -> declarations;
+    if d == null(*CrustDecl) || d -> next != null(*CrustDecl) || d -> kind != CRUST_D_EXTERN {
+        return native_error(ctx, "the module interface requires one scalar extern");
+    }
+    var contract: *OsFunction = crust_map_get(&p -> ownership.functions, d as usize) as *OsFunction;
+    if contract -> foreign != OS_SCALAR {
+        return embed_error(ctx, &d -> loc, "the module operation requires foreign(scalar)");
+    }
+    var param: *CrustParam = d -> params;
+    while param != null(*CrustParam) {
+        if param -> syntax_type -> kind >= CRUST_T_POINTER {
+            return embed_error(ctx, &param -> loc, "module parameters must be scalars");
+        }
+        param = param -> next;
+    }
+    p -> operation = d;
+    return true;
+}
+
+fn embed_builtins(p: *EmbedProgram) -> bool {
+    var ctx: *CrustContext = p -> resources.context;
+    var identity: u64 = p -> kernel -> unit_identity ^ 1u64;
+    if identity == p -> operation -> unit_identity {
+        identity = identity ^ 2u64;
+    }
+    p -> builtins = shader_prepare(p -> device -> context, &p -> config, identity);
+    if p -> builtins == null(*CrustUnit) {
+        return false;
+    }
+    var source: *CrustSource = p -> builtins -> source;
+    if !os_read(&p -> ownership, source, 0usize, source -> size) {
+        return false;
+    }
+    var raw: *CrustDecl = p -> builtins -> declarations;
+    var d: *CrustDecl = ctx -> last_unit -> declarations;
+    while d != null(*CrustDecl) {
+        var contract: *OsFunction = crust_map_get(&p -> ownership.functions, d as usize) as *OsFunction;
+        contract -> foreign = OS_SCALAR;
+        if !crust_try_map_set(ctx, &p -> device_decls, d as usize, raw as *u8) {
+            return false;
+        }
+        d = d -> next;
+        raw = raw -> next;
+    }
+    return true;
+}
+
+fn embed_host_roots(p: *EmbedProgram) -> bool {
+    var ctx: *CrustContext = p -> resources.context;
+    var global: *RsGlobal = p -> resources.first_global;
+    while global != null(*RsGlobal) {
+        var d: *CrustDecl = global -> source;
+        if d == p -> kernel || crust_map_get(&p -> device_decls, d as usize) != null(*u8) {
+            if !root_forbid(p -> host, global -> lowered) {
+                return false;
+            }
+        } else if d -> kind == CRUST_D_EXTERN && d != p -> operation && c_equal(
+            d -> link_name,
+            p -> operation -> link_name
+        ) {
+            return embed_error(ctx, &d -> loc, "duplicate native module operation");
+        }
+        global = global -> next;
+    }
+    p -> entry = rs_global(&p -> resources, p -> entry -> name) -> lowered;
+    p -> operation = rs_global(&p -> resources, p -> operation -> name) -> lowered;
+    return root_need(p -> host, p -> entry, null(*RootUse), &p -> entry -> loc) && root_collect(
+        p -> host,
+        ctx -> units
+    );
+}

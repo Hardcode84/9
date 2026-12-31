@@ -27,6 +27,7 @@ removed during cleanup also has an unchanged local copy under
 | Script JIT compilation and execution | [Integration comparison](script/README.md) |
 | Owned tasks, stealing, and completed waits | [Task measurements](tasks/README.md) |
 | Backend preparation and artifact reuse | [Cache measurements](backend-cache/README.md) |
+| Embedded Vulkan compute | [Phase measurements](shader-embed/README.md) |
 | Ownership and cleanup | [Resource measurements](resources/README.md) |
 | Local ownership, checked clients, and branch joins | [Ownership measurements](ownership/README.md) |
 | Overload selection and field lookup | [Overload measurements](overload/README.md) |

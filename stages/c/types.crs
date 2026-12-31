@@ -450,15 +450,19 @@ fn c_function_decl(declaration: *CrustDecl) -> bool {
 }
 
 fn c_bind(stage: *CStage, declaration: *CrustDecl, owned: bool) -> *CBinding {
-    if (*stage).status.failed {
+    if stage -> status.failed {
         return null(*CBinding);
     }
+    return c_bind_link(stage, declaration, owned, declaration -> link_name);
+}
+
+// The link name must be the declaration's name or empty for a private definition.
+fn c_bind_link(stage: *CStage, declaration: *CrustDecl, owned: bool, name: *u8) -> *CBinding {
     var binding: *CBinding = c_map_get(&(*stage).declarations, declaration as usize) as *CBinding;
     if binding == null(*CBinding) {
-        if !c_link_name_valid(stage, declaration) {
+        if !c_link_name_valid(stage, declaration, name) {
             return null(*CBinding);
         }
-        var name: *u8 = (*declaration).link_name;
         var private: bool = *name == 0u8;
         var hash: usize = 0usize;
         var head: *CBinding = null(*CBinding);
@@ -483,7 +487,7 @@ fn c_bind(stage: *CStage, declaration: *CrustDecl, owned: bool) -> *CBinding {
                 return binding;
             }
         }
-        if !c_default_body(stage, binding, declaration) {
+        if !private && !c_default_body(stage, binding, declaration) {
             return null(*CBinding);
         }
         c_type(stage, (*declaration).type);
@@ -517,7 +521,8 @@ fn c_global(stage: *CStage, declaration: *CrustDecl) -> unit {
 }
 
 fn c_private(binding: *CBinding) -> bool {
-    return (*(*binding).source).link_name[0usize] == 0u8;
+    var name: *u8 = binding -> source -> link_name;
+    return name == null(*u8) || name[0usize] == 0u8;
 }
 
 fn c_emit_prototypes(stage: *CStage) -> unit {
@@ -642,8 +647,7 @@ fn c_type_hash(stage: *CStage, input: *CrustType) -> usize {
     return hash;
 }
 
-fn c_link_name_valid(stage: *CStage, declaration: *CrustDecl) -> bool {
-    var name: *u8 = (*declaration).link_name;
+fn c_link_name_valid(stage: *CStage, declaration: *CrustDecl, name: *u8) -> bool {
     if name == null(*u8) {
         c_error(
             &(*stage).status,

@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0
+
+fn st_embed_attempt(
+    state: *StAllocator,
+    config: *ShaderConfig,
+    inputs: *CrustSource,
+    count: usize,
+    options: *BackendOptions
+) -> bool {
+    var allocator: CrustAllocator = make CrustAllocator {
+        user: state as *u8,
+        allocate: st_allocate,
+        release: st_release
+    };
+    var ctx: CrustContext = uninit;
+    crust_context_init(&ctx, &allocator);
+    var built: bool = shader_embed(
+        &ctx,
+        config,
+        inputs,
+        &inputs[1usize],
+        &inputs[2usize],
+        count - 2usize,
+        options
+    );
+    var valid: bool = built && ctx.error_count == 0usize;
+    if state -> fail_at != 0usize {
+        valid = !built && ctx.error_count != 0usize && state -> calls >= state -> fail_at;
+    }
+    if !valid {
+        st_puts(&ctx.error[0usize]);
+    }
+    crust_context_destroy(&ctx);
+    return valid && state -> live == 0usize;
+}
+
+fn st_sweep_embedded(
+    ctx: *CrustContext,
+    config: *ShaderConfig,
+    inputs: *CrustSource,
+    count: usize,
+    options: *BackendOptions
+) -> bool {
+    var state: StAllocator = make StAllocator {
+        calls: 0usize,
+        fail_at: 0usize,
+        live: 0usize
+    };
+    if !st_embed_attempt(&state, config, inputs, count, options) {
+        return false;
+    }
+    var calls: usize = state.calls;
+    var baseline: CrustSource = uninit;
+    if !cache_read(ctx, options -> output, &baseline) {
+        return false;
+    }
+    while state.fail_at < calls {
+        state.fail_at = state.fail_at + 1usize;
+        state.calls = 0usize;
+        if !st_embed_attempt(&state, config, inputs, count, options) {
+            return false;
+        }
+        var current: CrustSource = uninit;
+        if !cache_read(ctx, options -> output, &current) || current.size != baseline.size || cache_memcmp(
+            current.bytes,
+            baseline.bytes,
+            current.size
+        ) != 0i32 {
+            return false;
+        }
+    }
+    return calls > 0usize;
+}
+
+fn st_embed_inputs(ctx: *CrustContext, config: *ShaderConfig, argc: i32, argv: **u8) -> bool {
+    var count: usize = (argc - 5i32) as usize;
+    var inputs: *CrustSource = crust_try_grow_array(
+        ctx,
+        null(*u8),
+        0usize,
+        count,
+        sizeof(CrustSource),
+        alignof(CrustSource)
+    ) as *CrustSource;
+    if inputs == null(*CrustSource) {
+        return false;
+    }
+    var i: usize = 0usize;
+    while i < count {
+        if !cache_read(ctx, argv[i + 5usize], &inputs[i]) {
+            return false;
+        }
+        inputs[i].identity = i as u64 + 1u64;
+        i = i + 1usize;
+    }
+    var options: BackendOptions = make BackendOptions {
+        output: argv[3usize],
+        symbols: null(*u8),
+        cflags: null(**u8),
+        cflag_count: 0usize,
+        ldflags: &argv[4usize],
+        ldflag_count: 1usize,
+        mode: CRUST_OUTPUT_EXECUTABLE
+    };
+    return st_sweep_embedded(ctx, config, inputs, count, &options);
+}

@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: Apache-2.0
+
+host_source(run, "../../../stages/build/load.crs");
+if !stage_setup(run, "../../..") {
+    return 1i32;
+};
+host_source(run, "../../../stages/shader/model.crs");
+host_source(run, "../../../stages/shader/embed/api.crs");
+extern fn puts(message: *u8) -> i32 = "puts";
+if run -> argc < 4i32 || run -> argc > 6i32 {
+    puts(
+        "usage: crust examples/shader/embedded/main.crs LLVM_DIRECTORY SPIRV_VAL VULKAN_LIBRARY OUTPUT [PROGRAM [PROVIDER]]"
+    );
+    return 1i32;
+};
+var stages: *StageSession = stage_open(run, "../../..", "../../../build/stage-cache");
+if stages == null(*StageSession) || !stage_import(stages, "stages/shader/embed/package.crs") {
+    return 1i32;
+};
+
+var resources: [ShaderResource; _] = {
+    make ShaderResource {
+        name: "values",
+        kind: SHADER_BUFFER_F32,
+        layout: SHADER_FIXED,
+        set: 0u32,
+        binding: 0u32,
+        length: 4u32,
+        height: 0u32
+    },
+    make ShaderResource {
+        name: "scratch",
+        kind: SHADER_WORKGROUP_F32,
+        layout: SHADER_FIXED,
+        set: 0u32,
+        binding: 0u32,
+        length: 4u32,
+        height: 0u32
+    }
+};
+var config: ShaderConfig = make ShaderConfig {
+    interfaces: null(*ShaderInterface),
+    interface_count: 0usize,
+    stage: SHADER_COMPUTE,
+    resources: &resources[0usize],
+    entry: null(*u8),
+    llvm_directory: run -> argv[0usize],
+    validator: run -> argv[1usize],
+    resource_count: countof(resources),
+    execution: SHADER_CHECKED,
+    invocations: 4u32,
+    local_size: 0u32,
+    status_set: 0u32,
+    status_binding: 1u32,
+    preserve_denorms: false
+};
+var flags: [*u8; _] = {
+    "-O0"
+};
+var libraries: [*u8; _] = {
+    run -> argv[2usize]
+};
+var options: BackendOptions = make BackendOptions {
+    output: run -> argv[3usize],
+    symbols: null(*u8),
+    cflags: &flags[0usize],
+    cflag_count: countof(flags),
+    ldflags: &libraries[0usize],
+    ldflag_count: countof(libraries),
+    mode: CRUST_OUTPUT_EXECUTABLE
+};
+var paths: [*u8; _] = {
+    "program.crs",
+    "interface.crs",
+    "../../../tests/vulkan/bindings.crs",
+    stage_provider(run, "../../../tests/vulkan/file_", ".crs"),
+    "../../../tests/vulkan/host.crs",
+    "../../../tests/vulkan/device.crs",
+    "../../../tests/vulkan/resources.crs",
+    "../../../tests/vulkan/dispatch.crs",
+    "../../../tests/vulkan/execute.crs",
+    "provider.crs"
+};
+var sources: *CrustSource = crust_try_grow_array(
+    run -> context,
+    null(*u8),
+    0usize,
+    countof(paths),
+    sizeof(CrustSource),
+    alignof(CrustSource)
+) as *CrustSource;
+if sources == null(*CrustSource) {
+    return 1i32;
+};
+var index: usize = 0usize;
+while index < countof(paths) {
+    if paths[index] == null(*u8) {
+        return 1i32;
+    }
+    var path: *u8 = host_path(run, paths[index]);
+    if index == 0usize && run -> argc >= 5i32 {
+        path = run -> argv[4usize];
+    }
+    if index + 1usize == countof(paths) && run -> argc == 6i32 {
+        path = run -> argv[5usize];
+    }
+    if path == null(*u8) || !cache_read(run -> context, path, &sources[index]) {
+        return 1i32;
+    }
+    sources[index].identity = index as u64 + 1u64;
+    index = index + 1usize;
+};
+if !shader_embed(
+    run -> context,
+    &config,
+    &sources[0usize],
+    &sources[1usize],
+    &sources[2usize],
+    countof(paths) - 2usize,
+    &options
+) {
+    return 1i32;
+};
+return 0i32;

@@ -252,11 +252,16 @@ fn c_stage_build(
     if success {
         success = c_emit_with_body(stage, entry, body, user);
     }
+    return c_finish_emission(&driver, success);
+}
+
+fn c_finish_emission(driver: *CDriver, success: bool) -> i32 {
+    var stage: *CStage = driver -> stage;
     if success {
         c_buffer_bytes(&stage -> header, stage -> body.data, stage -> body.size);
         success = !stage -> status.failed;
     }
-    return c_driver_finish(&driver, success, c_driver_object);
+    return c_driver_finish(driver, success, c_driver_object);
 }
 
 fn c_driver_finish(

@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: Apache-2.0
+
+record EmbedReference {
+    expression: *CrustExpr;
+    source: *CrustDecl;
+    next: *EmbedReference;
+}
+record EmbedBody {
+    program: *EmbedProgram;
+    context: *CrustContext;
+    from: *RootUse;
+    references: *EmbedReference;
+}
+
+fn embed_name(ctx: *CrustContext, name: *CrustName) -> *CrustName {
+    if name == null(*CrustName) {
+        return null(*CrustName);
+    }
+    return crust_try_intern(ctx, name -> text, name -> size);
+}
+
+fn embed_scalar(ctx: *CrustContext, t: *CrustTypeSyntax) -> bool {
+    if t == null(*CrustTypeSyntax) || t -> kind <= CRUST_T_UNIT {
+        return true;
+    }
+    return embed_error(ctx, &t -> loc, "device code requires scalar types");
+}
+
+fn embed_reference(body: *EmbedBody, source: *CrustExpr, target: *CrustExpr) -> bool {
+    var p: *EmbedProgram = body -> program;
+    var g: *RsGlobal = crust_map_get(&p -> globals, source as usize) as *RsGlobal;
+    if g == null(*RsGlobal) {
+        return true;
+    }
+    var d: *CrustDecl = g -> source;
+    if d -> kind == CRUST_D_EXTERN && crust_map_get(&p -> device_decls, d as usize) == null(*u8) {
+        return root_error(
+            p -> device,
+            &source -> loc,
+            body -> from,
+            d,
+            "device reaches host import: "
+        );
+    }
+    if !root_need(p -> device, d, body -> from, &source -> loc) {
+        return false;
+    }
+    var ref: *EmbedReference = crust_try_alloc(
+        body -> context,
+        sizeof(EmbedReference),
+        alignof(EmbedReference)
+    ) as *EmbedReference;
+    if ref == null(*EmbedReference) {
+        return false;
+    }
+    ref -> expression = target;
+    ref -> source = d;
+    ref -> next = body -> references;
+    body -> references = ref;
+    return true;
+}
+
+fn embed_arguments(body: *EmbedBody, source: *CrustExpr, e: *CrustExpr, depth: usize) -> bool {
+    e -> args = crust_try_grow_array(
+        body -> context,
+        null(*u8),
+        0usize,
+        source -> arg_count,
+        sizeof(*CrustExpr),
+        alignof(*CrustExpr)
+    ) as **CrustExpr;
+    if e -> args == null(**CrustExpr) {
+        return false;
+    }
+    var i: usize = 0usize;
+    while i < source -> arg_count {
+        e -> args[i] = embed_expression(body, source -> args[i], depth);
+        if e -> args[i] == null(*CrustExpr) {
+            return false;
+        }
+        i = i + 1usize;
+    }
+    return true;
+}
+
+fn embed_device_expression(kind: u32) -> bool {
+    return kind == CRUST_E_CALL || kind == CRUST_E_NAME || kind == CRUST_E_GROUP || kind == CRUST_E_INTEGER || kind == CRUST_E_BOOL || kind == CRUST_E_FLOAT || kind == CRUST_E_UNARY || kind == CRUST_E_BINARY || kind == CRUST_E_CAST;
+}
+
+fn embed_expression(body: *EmbedBody, source: *CrustExpr, depth: usize) -> *CrustExpr {
+    var ctx: *CrustContext = body -> context;
+    if source == null(*CrustExpr) || ctx -> error_count != 0usize {
+        return null(*CrustExpr);
+    }
+    var kind: u32 = source -> kind;
+    if depth >= 256usize {
+        embed_error(ctx, &source -> loc, "device expression depth exceeds 256");
+        return null(*CrustExpr);
+    }
+    if !embed_device_expression(kind) {
+        embed_error(ctx, &source -> loc, "unsupported device expression");
+        return null(*CrustExpr);
+    }
+    if !embed_scalar(ctx, source -> syntax_type) {
+        return null(*CrustExpr);
+    }
+    var e: *CrustExpr = crust_try_alloc(ctx, sizeof(CrustExpr), alignof(CrustExpr)) as *CrustExpr;
+    if e == null(*CrustExpr) {
+        return e;
+    }
+    * e = *source;
+    e -> name = embed_name(ctx, source -> name);
+    if kind == CRUST_E_NAME && !embed_reference(body, source, e) {
+        return null(*CrustExpr);
+    }
+    e -> left = embed_expression(body, source -> left, depth + 1usize);
+    e -> right = embed_expression(body, source -> right, depth + 1usize);
+    if e -> arg_count != 0usize && !embed_arguments(body, source, e, depth + 1usize) {
+        return null(*CrustExpr);
+    }
+    return e;
+}
+
+fn embed_statements(body: *EmbedBody, op: *IrOp, depth: usize) -> *CrustStmt {
+    var ctx: *CrustContext = body -> context;
+    var first: *CrustStmt = null(*CrustStmt);
+    var tail: **CrustStmt = &first;
+    while op != null(*IrOp) && ctx -> error_count == 0usize {
+        var source: *CrustStmt = rs_source(op);
+        if depth >= 256usize || source -> kind >= CRUST_S_END {
+            embed_error(
+                ctx,
+                &source -> loc,
+                "device statements cannot require host cleanup or effects"
+            );
+            return null(*CrustStmt);
+        }
+        if !embed_scalar(ctx, source -> syntax_type) {
+            return null(*CrustStmt);
+        }
+        var s: *CrustStmt = crust_try_alloc(ctx, sizeof(CrustStmt), alignof(CrustStmt)) as *CrustStmt;
+        if s == null(*CrustStmt) {
+            return s;
+        }
+        * s = *source;
+        s -> next = null(*CrustStmt);
+        s -> name = embed_name(ctx, source -> name);
+        s -> expr = embed_expression(body, source -> expr, 0usize);
+        s -> value = embed_expression(body, source -> value, 0usize);
+        if op -> regions != null(*IrRegion) {
+            s -> body = embed_statements(body, rs_body(op) -> first, depth + 1usize);
+            s -> otherwise = embed_statements(body, rs_other(op), depth + 1usize);
+        }
+        * tail = s;
+        tail = &s -> next;
+        op = op -> next;
+    }
+    return first;
+}
+
+fn embed_declaration(body: *EmbedBody, g: *RsGlobal) -> bool {
+    var ctx: *CrustContext = body -> context;
+    var d: *CrustDecl = g -> source;
+    if !embed_scalar(ctx, d -> syntax_type) {
+        return false;
+    }
+    var copy: *CrustDecl = crust_try_alloc(ctx, sizeof(CrustDecl), alignof(CrustDecl)) as *CrustDecl;
+    if copy == null(*CrustDecl) {
+        return false;
+    }
+    * copy = *d;
+    copy -> name = embed_name(ctx, d -> name);
+    copy -> next = null(*CrustDecl);
+    var tail: **CrustParam = &copy -> params;
+    var param: *CrustParam = d -> params;
+    while param != null(*CrustParam) {
+        if !embed_scalar(ctx, param -> syntax_type) {
+            return false;
+        }
+        var item: *CrustParam = crust_try_alloc(
+            ctx,
+            sizeof(CrustParam),
+            alignof(CrustParam)
+        ) as *CrustParam;
+        if item == null(*CrustParam) {
+            return false;
+        }
+        * item = *param;
+        item -> name = embed_name(ctx, param -> name);
+        *tail = item;
+        tail = &item -> next;
+        param = param -> next;
+    }
+    copy -> init = embed_expression(body, d -> init, 0usize);
+    copy -> body = embed_statements(body, g -> flow, 0usize);
+    return ctx -> error_count == 0usize && crust_try_map_set(
+        ctx,
+        &body -> program -> device_decls,
+        d as usize,
+        copy as *u8
+    );
+}
+
+fn embed_check_device(body: *EmbedBody) -> bool {
+    var ctx: *CrustContext = body -> context;
+    var p: *EmbedProgram = body -> program;
+    var u: *CrustUnit = crust_try_alloc(ctx, sizeof(CrustUnit), alignof(CrustUnit)) as *CrustUnit;
+    if u == null(*CrustUnit) {
+        return false;
+    }
+    u -> source = p -> kernel -> loc.source;
+    ctx -> last_unit -> next = u;
+    ctx -> last_unit = u;
+    var tail: **CrustDecl = &u -> declarations;
+    var g: *RsGlobal = p -> resources.first_global;
+    while g != null(*RsGlobal) {
+        if g -> source -> kind != CRUST_D_EXTERN && root_contains(p -> device, g -> source) {
+            var d: *CrustDecl = crust_map_get(&p -> device_decls, g -> source as usize) as *CrustDecl;
+            *tail = d;
+            tail = &d -> next;
+        }
+        g = g -> next;
+    }
+    if !crust_collect(ctx) || !crust_resolve(ctx) || !crust_check(ctx) {
+        return false;
+    }
+    var ref: *EmbedReference = body -> references;
+    while ref != null(*EmbedReference) {
+        if ref -> expression -> symbol -> decl as *u8 != crust_map_get(
+            &p -> device_decls,
+            ref -> source as usize
+        ) {
+            return embed_error(
+                ctx,
+                &ref -> expression -> loc,
+                "device reference resolved to a different declaration"
+            );
+        }
+        ref = ref -> next;
+    }
+    return true;
+}
+
+fn embed_device(p: *EmbedProgram) -> bool {
+    if !root_need(p -> device, p -> kernel, null(*RootUse), &p -> kernel -> loc) {
+        return false;
+    }
+    var body: EmbedBody = make EmbedBody {
+        program: p,
+        context: p -> device -> context,
+        from: p -> device -> first,
+        references: null(*EmbedReference)
+    };
+    while body.from != null(*RootUse) {
+        var d: *CrustDecl = body.from -> declaration;
+        if d -> kind != CRUST_D_EXTERN && !embed_declaration(
+            &body,
+            rs_global(&p -> resources, d -> name)
+        ) {
+            return false;
+        }
+        body.from = body.from -> next;
+    }
+    return embed_check_device(&body);
+}

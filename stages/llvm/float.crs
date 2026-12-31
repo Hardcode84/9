@@ -2,17 +2,9 @@
 
 fn ll_float_literal(stage: *LlStage, type: *CrustType, bits: u64) -> *u8 {
     if type -> kind == CRUST_T_F64 {
-        return ll_join(
-            stage,
-            ll_join(stage, "bitcast (i64 ", ll_number(stage, bits)),
-            " to double)"
-        );
+        return ll_join(stage, ll_numbered(stage, "bitcast (i64 ", bits), " to double)");
     }
-    return ll_join(
-        stage,
-        ll_join(stage, "bitcast (i32 ", ll_number(stage, bits)),
-        " to float)"
-    );
+    return ll_join(stage, ll_numbered(stage, "bitcast (i32 ", bits), " to float)");
 }
 const LL_FLOAT: [*u8; 16] = {
     "fadd",

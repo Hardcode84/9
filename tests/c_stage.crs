@@ -58,6 +58,9 @@ fn main(argc: i32, argv: **u8) -> i32 {
         result = c_test_buffer_growth(&stage);
     }
     if result == 0i32 {
+        result = c_test_number_capacity(&stage);
+    }
+    if result == 0i32 {
         result = c_test_quote(&stage);
     }
     if result == 0i32 {
@@ -162,6 +165,27 @@ fn c_test_buffer_growth(stage: *CStage) -> i32 {
             return 17i32;
         }
         index = index + 1usize;
+    }
+    return 0i32;
+}
+
+fn c_test_number_capacity(stage: *CStage) -> i32 {
+    var storage: [u8; 20] = uninit;
+    var buffer: CBuffer = make CBuffer {
+        status: &stage -> status,
+        data: &storage[0usize],
+        size: 0usize,
+        capacity: countof(storage)
+    };
+    c_buffer_number(&buffer, 18446744073709551615u64);
+    if buffer.data != &storage[0usize] || buffer.size != countof(storage) {
+        return 18i32;
+    }
+    buffer.size = 0usize;
+    c_buffer_number(&buffer, 0u64);
+    c_buffer_number(&buffer, 18446744073709551615u64);
+    if stage -> status.failed || !c_equal(c_buffer_end(&buffer), "018446744073709551615") {
+        return 19i32;
     }
     return 0i32;
 }

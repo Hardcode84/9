@@ -86,7 +86,7 @@ fn sv_element_arg(call: read SvSignature, i: usize, pointer: bool) -> bool acces
 fn sv_vector_text(stage: *LlStage, count: u64, scalar: *u8) -> *u8 {
     return ll_join(
         stage,
-        ll_join(stage, "<", ll_number(stage, count)),
+        ll_numbered(stage, "<", count),
         ll_join(stage, " x ", ll_join(stage, scalar, ">"))
     );
 }

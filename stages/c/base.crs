@@ -254,12 +254,8 @@ fn c_buffer_text(buffer: *CBuffer, text: *u8) -> unit {
     (*buffer).size = (*buffer).size + count;
 }
 
-fn c_buffer_number(buffer: *CBuffer, value: u64) -> unit {
-    if (*(*buffer).status).failed {
-        return;
-    }
-    var digits: [u8; 20] = uninit;
-    var index: usize = countof(digits);
+// Write the decimal digits at the end of a 20-byte buffer. Return the first digit index.
+fn c_decimal(digits: *u8, index: usize, value: u64) -> usize {
     while value >= 10u64 {
         index = index - 1usize;
         digits[index] = (value % 10u64) as u8 + ASCII_DIGIT_0;
@@ -267,7 +263,26 @@ fn c_buffer_number(buffer: *CBuffer, value: u64) -> unit {
     }
     index = index - 1usize;
     digits[index] = value as u8 + ASCII_DIGIT_0;
-    c_buffer_bytes(buffer, &digits[index], countof(digits) - index);
+    return index;
+}
+
+fn c_buffer_number(buffer: *CBuffer, value: u64) -> unit {
+    if (*(*buffer).status).failed {
+        return;
+    }
+    var digits: [u8; 20] = uninit;
+    var index: usize = c_decimal(&digits[0usize], countof(digits), value);
+    var bytes: usize = countof(digits) - index;
+    if bytes <= buffer -> capacity - buffer -> size {
+        crust0_host_move_bytes(
+            buffer -> data + buffer -> size as isize,
+            &digits[index],
+            bytes
+        );
+        buffer -> size = buffer -> size + bytes;
+    } else {
+        c_buffer_bytes(buffer, &digits[index], bytes);
+    }
 }
 
 // Emit one C string literal for exactly count bytes, including embedded zeros.

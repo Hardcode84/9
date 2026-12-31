@@ -46,35 +46,47 @@ fn ll_buffer(stage: *LlStage, buffer: *CBuffer) -> unit {
         capacity: 0usize
     };
 }
+fn ll_concat(stage: *LlStage, left: *u8, right: *u8, size: usize) -> *u8 {
+    var prefix: usize = c_length(left);
+    if size >= 9223372036854775807usize - prefix {
+        ll_error(stage, "LLVM operand size overflow");
+        return "";
+    }
+    var result: *u8 = c_alloc(&stage -> memory.status, prefix + size + 1usize, 1usize);
+    if result == null(*u8) {
+        return "";
+    }
+    crust0_host_move_bytes(result, left, prefix);
+    crust0_host_move_bytes(result + prefix as isize, right, size);
+    result[prefix + size] = 0u8;
+    return result;
+}
+fn ll_numbered(stage: *LlStage, prefix: *u8, number: u64) -> *u8 {
+    if !ll_ok(stage) {
+        return "";
+    }
+    var digits: [u8; 20] = uninit;
+    var index: usize = c_decimal(&digits[0usize], countof(digits), number);
+    return ll_concat(stage, prefix, &digits[index], countof(digits) - index);
+}
 fn ll_number(stage: *LlStage, number: u64) -> *u8 {
-    var text: CBuffer = uninit;
-    ll_buffer(stage, &text);
-    c_buffer_number(&text, number);
-    return c_buffer_end(&text);
+    return ll_numbered(stage, "", number);
 }
 fn ll_join(stage: *LlStage, left: *u8, right: *u8) -> *u8 {
     if !ll_ok(stage) {
         return "";
     }
-    var text: CBuffer = uninit;
-    ll_buffer(stage, &text);
-    c_buffer_text(&text, left);
-    c_buffer_text(&text, right);
-    var result: *u8 = c_buffer_end(&text);
-    if result == null(*u8) {
-        return "";
-    }
-    return result;
+    return ll_concat(stage, left, right, c_length(right));
 }
 fn ll_id(stage: *LlStage, prefix: *u8) -> *u8 {
     var id: u64 = stage -> identity;
     stage -> identity = id + 1u64;
-    return ll_join(stage, prefix, ll_number(stage, id));
+    return ll_numbered(stage, prefix, id);
 }
 fn ll_register(function: *LlFunction) -> *u8 {
     var id: u64 = function -> identity;
     function -> identity = id + 1u64;
-    return ll_join(function -> stage, "%v", ll_number(function -> stage, id));
+    return ll_numbered(function -> stage, "%v", id);
 }
 fn ll_text(function: *LlFunction, text: *u8) -> unit {
     c_buffer_text(&function -> body, text);
@@ -351,7 +363,7 @@ fn ll_member(function: *LlFunction, type: *CrustType, base: *u8, field: *CrustFi
         "ptr",
         base,
         "i32",
-        ll_join(function -> stage, "0, i32 ", ll_number(function -> stage, index))
+        ll_numbered(function -> stage, "0, i32 ", index)
     );
 }
 

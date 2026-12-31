@@ -325,6 +325,13 @@ runtime operations for unsigned addition, subtraction, multiplication
 and negation so that constant operands can wrap. A left shift with
 a valid count discards high bits in both execution modes.
 
+The WGSL emitter uses branches for `&&` and `||`. Each loop iteration
+tests its condition again, including after `continue`. Float conversions
+return the exact integer limit on overflow. A NaN converts to zero
+for integer targets and compares unequal to every value. WGSL uses
+[WebGPU floating-point rules](../../docs/bootstrap.md#emit-webgpu-shaders).
+A device can change a floating-point result before the conversion.
+
 The LLVM emitter uses `i1` for device booleans. Resource lowering uses explicit
 StorageBuffer, Workgroup, and Private address spaces. Image handles carry their
 format and dimension. LLVM field and element access uses typed addressing.

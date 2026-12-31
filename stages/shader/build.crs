@@ -60,6 +60,7 @@ fn sp_init(stage: *SpStage, context: *CrustContext, config: *ShaderConfig) -> un
     stage -> llvm.user = stage as *u8;
     stage -> declarations = stage -> llvm.types;
     stage -> used = stage -> llvm.types;
+    stage -> wg_values = stage -> llvm.types;
     stage -> reachable = false;
     stage -> floating = false;
     stage -> config = config;

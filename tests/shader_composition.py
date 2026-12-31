@@ -143,6 +143,7 @@ def check_shader_calls(host, compiler, root, llvm, tools, work, native, environm
             if validator:
                 translated = work / "calls-wgsl.spv"
                 translate_wgsl(run, validator, wgsl, translated, environment)
+                run([tools / "spirv-val", "--target-env", "vulkan1.2", translated])
                 run([native, translated, expected], env=environment)
         elif validator:
             run([validator.resolve(), wgsl])
@@ -186,6 +187,58 @@ def check_shader_calls(host, compiler, root, llvm, tools, work, native, environm
     expected.write_bytes(struct.pack("<4f4I", 0, 0, 0, 0, 0, 0, 0, 0))
     for mode in (root, raw):
         compile_both(mode, expected)
+
+    def dispatch(program, values, drivers=(root, raw)):
+        source.write_text(program)
+        expected.write_bytes(struct.pack("<4f4I", *values, 0, 0, 0, 0))
+        for mode in drivers:
+            compile_both(mode, expected)
+
+    write = "fn write(i:u32)->bool{values_store(i,9f32);return true;}"
+    start = "fn compute()->unit{var i:u32=shader_global_x();"
+    dispatch(write + start + "if i!=0u32 && write(i){values_store(i,5f32);}}", [1, 5, 5, 5])
+    dispatch(start + "if i==0u32 || 1u32/i==1u32{values_store(i,7f32);}}", [7, 7, 3, 4])
+    # The first argument must read the old value before a later argument writes.
+    dispatch(
+        write
+        + "fn keep(x:f32,b:bool)->f32{return x+((b as u32) as f32);}"
+        + start
+        + "values_store(i,keep(values_load(i),i==0u32 || (i==1u32 && write(i))));}",
+        [2, 3, 3, 4],
+    )
+    dispatch(
+        "fn step(n:u32)->bool{return n<2u32 && 1u32/(2u32-n)>0u32;}"
+        + start
+        + "var n:u32=0u32;var go:bool=i!=0u32 && i<4u32;"
+        + "while go && (n==0u32 || step(n)){n=n+1u32;go=go && n<=2u32;continue;}"
+        + "values_store(i,n as f32);}",
+        [0, 2, 2, 2],
+    )
+    dispatch(
+        start
+        + "if i==0u32{values_store(i,(4294967295u32-(1e20f32 as u32)) as f32);}"
+        + "if i==1u32{values_store(i,(2147483647i32-(1e20f32 as i32)) as f32);}"
+        + "if i==2u32{values_store(i,((-1e20f32 as i32)-(-2147483648i32)) as f32);}"
+        + "if i==3u32{values_store(i,(-1e20f32 as u32) as f32);}}",
+        [0] * 4,
+    )
+    dispatch(
+        start
+        + "if i==0u32{values_store(i,(4294967295u32-(4294967040f32 as u32)) as f32);}"
+        + "if i==1u32{values_store(i,(2147483647i32-(2147483520f32 as i32)) as f32);}"
+        + "if i==2u32{values_store(i,(-42.75f32 as i32) as f32);}"
+        + "if i==3u32{values_store(i,(42.75f32 as u32) as f32);}}",
+        [255, 127, -42, 42],
+    )
+    dispatch(
+        start
+        + "var y:f32=values_load(i);var x:f32=(y-y)/(y-y);"
+        + "if i==0u32{values_store(i,((x!=0f32) as u32) as f32);}"
+        + "if i==1u32{values_store(i,((0f32!=x) as u32) as f32);}"
+        + "if i==2u32{values_store(i,(x as u32) as f32);}"
+        + "if i==3u32{values_store(i,(x as i32) as f32);}}",
+        [1, 1, 0, 0],
+    )
 
     # Install the device interface in the concrete generic output before checking.
     driver = work / "generic-shader.crs"

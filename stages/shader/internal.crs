@@ -4,6 +4,7 @@ record SpStage {
     llvm: LlStage;
     declarations: CrustMap;
     used: CrustMap;
+    wg_values: CrustMap;
     config: *ShaderConfig;
     builtins: *CrustUnit;
     entry: *CrustDecl;

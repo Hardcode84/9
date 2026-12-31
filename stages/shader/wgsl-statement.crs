@@ -13,11 +13,104 @@ fn wg_block(stage: *SpStage, input: *CrustStmt) -> unit {
     }
     sp_text(stage, "}\n");
 }
+fn wg_logical(input: *CrustExpr) -> bool {
+    return input -> kind == CRUST_E_BINARY && (
+        input -> op == CRUST_OP_AND || input -> op == CRUST_OP_OR
+    );
+}
+fn wg_needs_branch(input: *CrustExpr) -> bool {
+    if input == null(*CrustExpr) {
+        return false;
+    }
+    if wg_logical(input) || wg_needs_branch(input -> left) || wg_needs_branch(input -> right) {
+        return true;
+    }
+    var i: usize = 0usize;
+    while i < input -> arg_count {
+        if wg_needs_branch(input -> args[i]) {
+            return true;
+        }
+        i = i + 1usize;
+    }
+    return false;
+}
+fn wg_branch(stage: *SpStage, input: *CrustExpr) -> unit {
+    var name: *u8 = ll_id(&stage -> llvm, "t");
+    sp_text(stage, "var ");
+    sp_text(stage, name);
+    sp_text(stage, " = ");
+    wg_expression(stage, input -> left);
+    sp_text(stage, ";\nif (");
+    if input -> op == CRUST_OP_OR {
+        sp_text(stage, "!");
+    }
+    sp_text(stage, name);
+    sp_text(stage, ") {\n");
+    wg_sequence(stage, input -> right);
+    sp_text(stage, name);
+    sp_text(stage, " = ");
+    wg_expression(stage, input -> right);
+    sp_text(stage, ";\n}\n");
+    crust_try_map_set(
+        ll_context(&stage -> llvm),
+        &stage -> wg_values,
+        input as usize,
+        name
+    );
+}
+// Keep calls and checked arithmetic before any subsequent conditional
+// evaluation. Each expression occurrence has its own checked node.
+fn wg_sequence(stage: *SpStage, input: *CrustExpr) -> unit {
+    if input == null(*CrustExpr) || !ll_ok(&stage -> llvm) {
+        return;
+    }
+    wg_sequence(stage, input -> left);
+    if wg_logical(input) {
+        wg_branch(stage, input);
+        return;
+    }
+    wg_sequence(stage, input -> right);
+    var i: usize = 0usize;
+    while i < input -> arg_count {
+        wg_sequence(stage, input -> args[i]);
+        i = i + 1usize;
+    }
+    var call: bool = input -> kind == CRUST_E_CALL && input -> type -> kind != CRUST_T_UNIT;
+    if call || (
+        input -> kind == CRUST_E_BINARY && wg_checked_operation(stage, input) != null(*u8)
+    ) {
+        var name: *u8 = ll_id(&stage -> llvm, "t");
+        sp_text(stage, "let ");
+        sp_text(stage, name);
+        sp_text(stage, " = ");
+        wg_operand(stage, input);
+        sp_text(stage, ";\n");
+        crust_try_map_set(
+            ll_context(&stage -> llvm),
+            &stage -> wg_values,
+            input as usize,
+            name
+        );
+    }
+}
 fn wg_control(stage: *SpStage, input: *CrustStmt) -> unit {
     var kind: u32 = input -> kind;
     if kind == CRUST_S_BLOCK {
         wg_block(stage, input);
         return;
+    }
+    if wg_needs_branch(input -> expr) {
+        if kind == CRUST_S_WHILE {
+            sp_text(stage, "loop {\n");
+            wg_sequence(stage, input -> expr);
+            sp_text(stage, "if (!(");
+            wg_expression(stage, input -> expr);
+            sp_text(stage, ")) { break; }\n");
+            wg_block(stage, input -> body);
+            sp_text(stage, "}\n");
+            return;
+        }
+        wg_sequence(stage, input -> expr);
     }
     var keyword: *u8 = "if (";
     if kind == CRUST_S_WHILE {
@@ -37,6 +130,13 @@ fn wg_statement(stage: *SpStage, input: *CrustStmt) -> unit {
     if kind == CRUST_S_BLOCK || kind == CRUST_S_IF || kind == CRUST_S_WHILE {
         wg_control(stage, input);
         return;
+    }
+    var value: *CrustExpr = input -> expr;
+    if kind == CRUST_S_VAR || kind == CRUST_S_ASSIGN {
+        value = input -> value;
+    }
+    if wg_needs_branch(value) {
+        wg_sequence(stage, value);
     }
     if kind == CRUST_S_VAR {
         sp_text(stage, "var ");

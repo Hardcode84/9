@@ -98,6 +98,19 @@ fn wg_access(stage: *SpStage, r: *ShaderResource, write: bool) -> unit {
     }
     sp_text(stage, "; }\n");
 }
+// No f32 represents either positive integer maximum. Compare against
+// exact powers of two before converting the in-range values.
+fn wg_saturation(stage: *SpStage) -> unit {
+    sp_text(stage, "fn sat_u32(x: f32) -> u32 {\n");
+    sp_text(stage, "if (!(x > 0.0)) { return 0u; }\n");
+    sp_text(stage, "if (x >= 4294967296.0) { return 4294967295u; }\n");
+    sp_text(stage, "return u32(x); }\n");
+    sp_text(stage, "fn sat_i32(x: f32) -> i32 {\n");
+    sp_text(stage, "if (!(x == x)) { return 0i; }\n");
+    sp_text(stage, "if (x <= -2147483648.0) { return bitcast<i32>(2147483648u); }\n");
+    sp_text(stage, "if (x >= 2147483648.0) { return 2147483647i; }\n");
+    sp_text(stage, "return i32(x); }\n");
+}
 fn wg_module(stage: *SpStage) -> bool {
     if stage -> config -> preserve_denorms {
         return sp_error(stage, "WGSL cannot require denormal preservation");
@@ -106,6 +119,9 @@ fn wg_module(stage: *SpStage) -> bool {
         stage,
         "var<private> global_x: u32;\nvar<private> local_x: u32;\nfn s_shader_global_x() -> u32 { return global_x; }\nfn s_shader_local_x() -> u32 { return local_x; }\nfn s_shader_sqrt(x: f32) -> f32 { return sqrt(x); }\nfn s_shader_workgroup_barrier() { workgroupBarrier(); }\nfn s_shader_all_memory_barrier() { workgroupBarrier(); storageBarrier(); textureBarrier(); }\n"
     );
+    if stage -> floating {
+        wg_saturation(stage);
+    }
     // WGSL rejects overflow in constant expressions. Function parameters force runtime arithmetic.
     sp_text(stage, "fn add_u32(a: u32, b: u32) -> u32 { return a + b; }\n");
     sp_text(stage, "fn sub_u32(a: u32, b: u32) -> u32 { return a - b; }\n");

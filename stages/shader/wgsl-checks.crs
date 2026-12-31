@@ -37,9 +37,9 @@ fn wg_access_check(stage: *SpStage, resource: *ShaderResource, write: bool) -> u
         sp_text(stage, "; } ");
     }
 }
-fn wg_checked_binary(stage: *SpStage, input: *CrustExpr) -> bool {
+fn wg_checked_operation(stage: *SpStage, input: *CrustExpr) -> *u8 {
     if !shader_checked(stage -> config) || input -> type -> kind == CRUST_T_F32 {
-        return false;
+        return null(*u8);
     }
     var name: *u8 = null(*u8);
     if input -> op == CRUST_OP_DIV {
@@ -54,6 +54,10 @@ fn wg_checked_binary(stage: *SpStage, input: *CrustExpr) -> bool {
     if input -> op == CRUST_OP_SHR {
         name = "shr";
     }
+    return name;
+}
+fn wg_checked_binary(stage: *SpStage, input: *CrustExpr) -> bool {
+    var name: *u8 = wg_checked_operation(stage, input);
     if name == null(*u8) {
         return false;
     }

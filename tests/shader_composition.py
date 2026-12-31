@@ -143,7 +143,11 @@ def check_shader_calls(host, compiler, root, llvm, tools, work, native, environm
             if validator:
                 translated = work / "calls-wgsl.spv"
                 translate_wgsl(run, validator, wgsl, translated, environment)
-                run([tools / "spirv-val", "--target-env", "vulkan1.2", translated])
+                # The Windows validator loses non-ASCII directory names in argv.
+                run(
+                    [tools / "spirv-val", "--target-env", "vulkan1.2", translated.name],
+                    cwd=translated.parent,
+                )
                 run([native, translated, expected], env=environment)
         elif validator:
             run([validator.resolve(), wgsl])

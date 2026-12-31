@@ -39,8 +39,8 @@ and execution results are not cache artifacts.
 ## Lookup and publication
 
 The key is SHA-256 over a format tag and each input's length-delimited path and
-bytes, in order. The Linux adapter invokes GNU `sha256sum --zero --` without
-a shell. A batch contains up to 16 tool paths. Each output record must contain
+bytes, in order. The Linux adapter uses `posix_spawn` to run
+GNU `sha256sum --zero --` without a shell. A batch contains up to 16 tool paths. Each output record must contain
 the digest and the corresponding path in input order. Use `./-` for a file
 named `-`. A single dash selects standard input and causes an error.
 Windows uses BCrypt SHA-256 with a fixed 64 KiB input buffer.

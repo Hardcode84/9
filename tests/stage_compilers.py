@@ -63,14 +63,18 @@ return answer();
     changed = run([seed, root], expected=19, cwd="/").stdout
     assert changed != first
     manifest.write_text(
-        selection + 'stage_source_option(stage,stage->sources.items[0usize],"chosen");\n'
+        selection
+        + """stage_source_option(stage,stage->sources.items[0usize],"chosen");
+stage_source_with_option(stage,"./input.crs","chosen");
+if stage->sources.count!=1usize || stage->options.count!=1usize {return 1i32;};
+"""
     )
     options = run([seed, root], expected=19, cwd="/").stdout
     assert options != changed
     manifest.write_text(
         selection
         + """stage_source_option(stage,stage->sources.items[0usize],"a");
-stage_source_option(stage,stage->sources.items[0usize],"b");
+stage_source_with_option(stage,"./input.crs","b");
 """
     )
     assert b"conflicting stage source options" in run([seed, root], expected=1, cwd="/").stderr

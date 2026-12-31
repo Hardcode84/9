@@ -5,47 +5,71 @@ extern fn cache_mkdir(path: *u8, mode: u32) -> i32 = "mkdir";
 extern fn cache_rename(old: *u8, new: *u8) -> i32 = "rename";
 extern fn cache_open(path: *u8, flags: i32, mode: u32) -> i32 = "open";
 extern fn cache_close(fd: i32) -> i32 = "close";
-extern fn cache_dup2(from: i32, to: i32) -> i32 = "dup2";
-extern fn cache_execve(file: *u8, argv: **u8, environment: **u8) -> i32 = "execve";
 extern fn cache_fwrite(bytes: *u8, size: usize, count: usize, file: *u8) -> usize = "fwrite";
 extern fn cache_memcmp(left: *u8, right: *u8, size: usize) -> i32 = "memcmp";
 
-// Tools run with this fixed environment. Arguments end in a null pointer.
-// Output is an owned scratch path, or null to keep the caller's stdout.
+// Linux x64 posix_spawn_file_actions_t from <spawn.h>.
+record CacheActions {
+    allocated: i32;
+    used: i32;
+    actions: *u8;
+    padding: [i32; 16];
+}
+extern fn cache_actions_init(actions: *CacheActions) -> i32 = "posix_spawn_file_actions_init";
+extern fn cache_actions_destroy(actions: *CacheActions) -> i32 = "posix_spawn_file_actions_destroy";
+extern fn cache_actions_open(
+    actions: *CacheActions,
+    fd: i32,
+    path: *u8,
+    flags: i32,
+    mode: u32
+) -> i32 = "posix_spawn_file_actions_addopen";
+extern fn cache_spawn(
+    pid: *i32,
+    path: *u8,
+    actions: *CacheActions,
+    attributes: *u8,
+    arguments: **u8,
+    environment: **u8
+) -> i32 = "posix_spawn";
+
+// Arguments end in a null pointer. A null output keeps the caller's stdout.
 fn cache_tool(context: *CrustContext, arguments: **u8, output: *u8) -> bool {
-    var pid: i32 = native_fork();
-    if pid < 0i32 {
+    var environment: [*u8; _] = {
+        "PATH=/usr/bin:/bin",
+        "LANG=C",
+        null(*u8)
+    };
+    var pid: i32 = 0i32;
+    var actions: CacheActions = uninit;
+    if cache_actions_init(&actions) != 0i32 {
+        return native_error(context, "cannot initialize cache tool actions");
+    }
+    var ready: bool = output == null(*u8) || cache_actions_open(
+        &actions,
+        LINUX_STDOUT_FILENO,
+        output,
+        LINUX_O_WRONLY | LINUX_O_CREAT | LINUX_O_TRUNC,
+        LINUX_OWNER_RW
+    ) == 0i32;
+    var started: bool = ready && cache_spawn(
+        &pid,
+        arguments[0usize],
+        &actions,
+        null(*u8),
+        arguments,
+        &environment[0usize]
+    ) == 0i32;
+    var released: bool = cache_actions_destroy(&actions) == 0i32;
+    if !started {
         return native_error(context, "cannot start cache tool");
     }
-    if pid == 0i32 {
-        if output != null(*u8) {
-            var fd: i32 = cache_open(
-                output,
-                LINUX_O_WRONLY | LINUX_O_CREAT | LINUX_O_TRUNC,
-                LINUX_OWNER_RW
-            );
-            if fd < 0i32 {
-                native_exit(TOOL_REDIRECT_FAILED);
-                trap;
-            }
-            if cache_dup2(fd, LINUX_STDOUT_FILENO) < 0i32 {
-                native_exit(TOOL_REDIRECT_FAILED);
-                trap;
-            }
-            if fd != LINUX_STDOUT_FILENO && cache_close(fd) != 0i32 {
-                native_exit(TOOL_REDIRECT_FAILED);
-                trap;
-            }
-        }
-        var environment: [*u8; _] = {
-            "PATH=/usr/bin:/bin",
-            "LANG=C",
-            null(*u8)
-        };
-        cache_execve(arguments[0usize], arguments, &environment[0usize]);
-        native_exit(TOOL_EXEC_FAILED);
-        trap;
+    if !cache_wait(context, pid) {
+        return false;
     }
+    return released || native_error(context, "cannot release cache tool actions");
+}
+fn cache_wait(context: *CrustContext, pid: i32) -> bool {
     var status: i32 = 0i32;
     while true {
         var result: i32 = native_waitpid(pid, &status, 0i32);

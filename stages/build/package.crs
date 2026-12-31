@@ -10,6 +10,8 @@ fn stage_init(package: *StagePackage, root: *CrustRun, base: *u8) -> unit {
         units: null(*CrustUnit),
         last_unit: null(*CrustUnit)
     };
+    package -> paths = package -> scope.globals;
+    package -> option_index = package -> scope.globals;
     package -> root = root;
     package -> base = base;
     package -> sources = make CacheInputs {
@@ -35,6 +37,26 @@ fn stage_capture_source(package: *StagePackage, path: *u8, inputs: *CacheInputs)
     var owned: *u8 = stage_resolve(context, selected);
     if owned == null(*u8) {
         return null(*CrustSource);
+    }
+    if inputs == &package -> sources {
+        var key: *CrustName = crust_try_intern(context, owned, native_strlen(owned));
+        if key == null(*CrustName) {
+            return null(*CrustSource);
+        }
+        var old: *CrustSource = crust_map_get(&package -> paths, key as usize) as *CrustSource;
+        if old != null(*CrustSource) {
+            return old;
+        }
+        var at: usize = inputs -> count;
+        if !cache_input(context, inputs, owned) || !crust_try_map_set(
+            context,
+            &package -> paths,
+            key as usize,
+            inputs -> items[at] as *u8
+        ) {
+            return null(*CrustSource);
+        }
+        return inputs -> items[at];
     }
     var index: usize = 0usize;
     while index < inputs -> count {

@@ -309,6 +309,42 @@ var result:CacheArtifact=uninit;
     suite.clean(cache)
 
 
+def check_tool_launch(suite):
+    probe = suite.work / "spawn-layout"
+    subprocess.run(
+        ["cc", "-std=c99", "-pedantic-errors", "-x", "c", "-", "-o", probe],
+        input=b"""#define _POSIX_C_SOURCE 200809L
+#include <spawn.h>
+#include <stddef.h>
+#include <stdio.h>
+struct layout { char prefix; posix_spawn_file_actions_t actions; };
+int main(void) {
+    printf("%zu %zu", sizeof(posix_spawn_file_actions_t), offsetof(struct layout, actions));
+    return 0;
+}
+""",
+        check=True,
+    )
+    size, alignment = subprocess.check_output([probe], text=True).split()
+    root = suite.work / "launch.crs"
+    root.write_text(
+        suite.prefix
+        + f"""
+if sizeof(CacheActions)!={size}usize || alignof(CacheActions)!={alignment}usize {{return 2i32;}};
+var args:[*u8;_]={{run->argv[0usize],null(*u8)}};
+var output:*u8=null(*u8);
+if run->argc>1i32 {{output=run->argv[1usize];}};
+if !cache_tool(run->context,&args[0usize],output) {{return 1i32;}};
+"""
+    )
+    assert suite.run(root, arguments=["/usr/bin/env"]).stdout == b"PATH=/usr/bin:/bin\nLANG=C\n"
+    for args in ([suite.work / "absent"], ["/usr/bin/true", suite.work]):
+        result = suite.run(root, arguments=args, expected=1)
+        assert b"cannot start cache tool" in result.stderr
+    result = suite.run(root, arguments=["/usr/bin/false"], expected=1)
+    assert b"cache tool failed" in result.stderr
+
+
 def check_tool_batches(suite):
     directory = suite.work / "batch"
     directory.mkdir()
@@ -455,6 +491,7 @@ def main():
     check_producer_snapshot(suite)
     check_declared_inputs(suite)
     check_tool_inputs(suite)
+    check_tool_launch(suite)
     check_tool_batches(suite)
     check_digest_records(suite)
     check_allocations(suite)

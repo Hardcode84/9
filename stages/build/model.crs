@@ -8,6 +8,8 @@ record StageScope {
 
 record StagePackage {
     scope: StageScope;
+    paths: CrustMap;
+    option_index: CrustMap;
     sources: CacheInputs;
     inputs: CacheInputs;
     options: CacheInputs;

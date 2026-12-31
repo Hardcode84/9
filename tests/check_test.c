@@ -430,6 +430,10 @@ done:
 static void test_constant_facts(void)
 {
     constant_facts_case("const a: u8 = -255u8;", "const b: u8 = (1u8);", "const c: u8 = 2u8;");
+    constant_facts_case("const a:f32=-1f32;", "const b:f32=(-1.0f32);", "const c:f32=1f32;");
+    constant_facts_case("const a:f64=-0f64;", "const b:f64=(-0.0f64);", "const c:f64=0f64;");
+    constant_facts_case("const a:[f32;_]={1f32,-2f32};", "const b:[f32;_]={1f32,(-2f32)};",
+                        "const c:[f32;_]={1f32,2f32};");
     constant_facts_case("const a:usize=countof(table); const table:[u8;_]={1u8,2u8};",
                         "const b:usize=2usize;", "const c:usize=3usize;");
 }

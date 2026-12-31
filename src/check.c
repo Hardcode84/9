@@ -248,6 +248,12 @@ static CrustExpr *ungroup(CrustContext *ctx, CrustExpr *expr, unsigned depth)
     return expr;
 }
 
+static bool negative_literal(const CrustExpr *expr)
+{
+    return expr->kind == CRUST_E_UNARY && expr->op == CRUST_OP_NEG &&
+           (expr->left->kind == CRUST_E_INTEGER || expr->left->kind == CRUST_E_FLOAT);
+}
+
 static bool constant_bits(CrustExpr *expr, uint64_t *bits)
 {
     unsigned width;
@@ -262,12 +268,12 @@ static bool constant_bits(CrustExpr *expr, uint64_t *bits)
         *bits = expr->integer;
         return true;
     case CRUST_E_UNARY:
-        if (expr->op == CRUST_OP_NEG && expr->left->kind == CRUST_E_FLOAT) {
+        if (!negative_literal(expr))
+            return false;
+        if (expr->left->kind == CRUST_E_FLOAT) {
             *bits = expr->left->integer ^ (UINT64_C(1) << (crust_type_bits(expr->type) - 1));
             return true;
         }
-        if (expr->op != CRUST_OP_NEG || expr->left->kind != CRUST_E_INTEGER)
-            return false;
         width = crust_type_bits(expr->type);
         *bits = (UINT64_C(0) - expr->left->integer) & (UINT64_MAX >> (64 - width));
         return true;
@@ -758,7 +764,7 @@ static void check_bound_constant_leaf(CrustContext *ctx, CrustExpr *expr)
 {
     switch (expr->kind) {
     case CRUST_E_UNARY:
-        if (expr->op != CRUST_OP_NEG || expr->left->kind != CRUST_E_INTEGER)
+        if (!negative_literal(expr))
             crust_fail(ctx, expr->loc, "invalid bound constant operation");
         break;
     case CRUST_E_INTEGER:
@@ -1308,10 +1314,7 @@ static bool constant_kind(CrustExpr *expr)
 }
 static void check_constant_operation(CrustContext *ctx, CrustExpr *expr)
 {
-    if (constant_kind(expr))
-        return;
-    if (expr->kind == CRUST_E_UNARY && expr->op == CRUST_OP_NEG &&
-        (expr->left->kind == CRUST_E_INTEGER || expr->left->kind == CRUST_E_FLOAT))
+    if (constant_kind(expr) || negative_literal(expr))
         return;
     crust_fail(ctx, expr->loc, "operation is not permitted in a constant initializer");
 }

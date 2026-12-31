@@ -39,33 +39,58 @@ fn ll_add_body(
         ll_error(stage, "invalid or late LLVM function body registration");
         return false;
     }
+    var item: *LlBody = ll_make_body(stage, d, ir, emit, user, inline);
+    if item == null(*LlBody) {
+        return false;
+    }
+    item -> next = stage -> bodies;
+    stage -> bodies = item;
+    return true;
+}
+fn ll_make_body(
+    stage: *LlStage,
+    d: *CrustDecl,
+    ir: *u8,
+    emit: fn(*LlFunction, *CrustDecl, *u8) -> bool,
+    user: *u8,
+    inline: bool
+) -> *LlBody {
     var item: *LlBody = c_alloc(
         &stage -> memory.status,
         sizeof(LlBody),
         alignof(LlBody)
     ) as *LlBody;
-    if item == null(*LlBody) {
-        return false;
+    if item != null(*LlBody) {
+        *item = make LlBody {
+            declaration: d,
+            ir: ir,
+            emit: emit,
+            user: user,
+            next: null(*LlBody),
+            inline: inline
+        };
     }
-    * item = make LlBody {
-        declaration: d,
-        ir: ir,
-        emit: emit,
-        user: user,
-        next: stage -> bodies,
-        inline: inline
-    };
-    stage -> bodies = item;
-    return true;
+    return item;
 }
-fn ll_default_body(stage: *LlStage, d: *CrustDecl) -> bool {
+fn ll_default_body(stage: *LlStage, binding: *LlBinding, d: *CrustDecl) -> bool {
     var ir: *u8 = null(*u8);
     var problem: *u8 = native_default(d, LLVM_ADDRESS_BYTES, true, &ir);
     if problem != null(*u8) {
         ll_error(stage, problem);
         return false;
     }
-    return ir == null(*u8) || ll_register_body(stage, d, ir, false);
+    if ir == null(*u8) {
+        return true;
+    }
+    var item: *LlBody = ll_make_body(
+        stage,
+        d,
+        ir,
+        null(fn(*LlFunction, *CrustDecl, *u8) -> bool),
+        null(*u8),
+        false
+    );
+    return item != null(*LlBody) && ll_set_body(stage, binding, item);
 }
 fn ll_same_body(left: *LlBody, right: *LlBody) -> bool {
     if left -> inline != right -> inline {
@@ -75,6 +100,14 @@ fn ll_same_body(left: *LlBody, right: *LlBody) -> bool {
         return right -> ir != null(*u8) && c_equal(left -> ir, right -> ir);
     }
     return left -> emit == right -> emit && left -> user == right -> user && left -> declaration == right -> declaration;
+}
+fn ll_set_body(stage: *LlStage, binding: *LlBinding, item: *LlBody) -> bool {
+    if binding -> replacement != null(*LlBody) && !ll_same_body(binding -> replacement, item) {
+        ll_error(stage, "conflicting LLVM function bodies");
+        return false;
+    }
+    binding -> replacement = item;
+    return true;
 }
 fn ll_resolve_bodies(stage: *LlStage) -> bool {
     var item: *LlBody = stage -> bodies;
@@ -87,11 +120,9 @@ fn ll_resolve_bodies(stage: *LlStage) -> bool {
             ll_error(stage, "LLVM function is outside this output");
             return false;
         }
-        if binding -> replacement != null(*LlBody) && !ll_same_body(binding -> replacement, item) {
-            ll_error(stage, "conflicting LLVM function bodies");
+        if !ll_set_body(stage, binding, item) {
             return false;
         }
-        binding -> replacement = item;
         item = item -> next;
     }
     return true;

@@ -49,10 +49,15 @@ host_source(run, "../stages/llvm/simd/api.crs");
 host_source(run, "../stages/llvm/simd/extension.crs");
 host_source(run, "simd_alloc.crs");
 host_source(run, "simd_import.crs");
+var wasm: bool = run -> argc == 3i32 && cache_strcmp(run -> argv[1usize], "wasm-invalid") == 0i32;
+var package: *u8 = "stages/llvm/simd/package.crs";
+if wasm {
+    package = "stages/llvm/simd/wasm32-package.crs";
+};
 if !stage_import(session, "stages/annotations/package.crs") || !stage_import(
     session,
     "stages/unroll/generics-package.crs"
-) || !stage_import(session, "stages/llvm/simd/package.crs") {
+) || !stage_import(session, package) {
     return 1i32;
 };
 if run -> argc == 4i32 && cache_strcmp(run -> argv[0usize], "provider") == 0i32 {
@@ -108,7 +113,13 @@ if run -> argc == 0i32 {
     }
 };
 var program: GsProgram = uninit;
-gp_init(&program, null(*CrustAllocator), 40u64);
+if wasm {
+    c_context_init_wasm32(&program.syntax, null(*CrustAllocator));
+    c_context_init_wasm32(&program.context, null(*CrustAllocator));
+    gp_init_target(&program, 40u64);
+} else {
+    gp_init(&program, null(*CrustAllocator), 40u64);
+};
 var manual: *CrustSource = host_input(run, "simd_manual.crs", 3u64);
 ok = manual != null(*CrustSource) && gp_read(&program, manual);
 var descriptor: CrustSource = make CrustSource {

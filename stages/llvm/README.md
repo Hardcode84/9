@@ -104,7 +104,9 @@ Parentheses around the function name preserve a direct call.
 LLVM checks the native name, reserved symbol rules and ABI even when
 a vector instruction replaces the call. A vector instruction needs no
 scalar import. A separate use of the function value requires the scalar
-binding in either order. See the [import tests](../../tests/simd_import.crs).
+binding in either order. The wasm32 identifier rules also apply to
+operations that use only vector instructions.
+See the [import tests](../../tests/simd_import.crs).
 
 The provider is trusted. It must preserve the checked ABI, effects, and
 ownership contract. Text emission passes the supplied IR to the output.
@@ -218,12 +220,17 @@ The emitter reuses the C stage's arena and text-buffer utilities.
 2. Set each native declaration name. An empty name means a private definition.
 3. Initialize a fresh `LlStage` with `ll_init`.
 4. Call `ll_emit`. A null entry selects a library. A hosted entry has type
-   `fn(i32,**u8)->i32`.
+   `fn(i32,**u8)->i32`. You can supply an entry through `crust_bind`.
+   Give it a public native name and link the provider object. The
+   hosted wrapper counts as a reference to the entry.
 5. Consume `stage.memory.header` followed by `stage.memory.body` as LLVM IR.
    Consume `stage.memory.renames` as the `objcopy` response file.
 6. Call `ll_destroy` after the last buffer use.
 
-The checked input and its context must stay live through emission. Errors
+Keep the checked input, its context and all binding providers live
+through emission. Target defaults apply to imported declarations on
+first use. For example, a call to a bound `syscall6` on Linux x86-64
+uses the same implementation as a local extern declaration. Errors
 return failure and set the context diagnostic. The output buffers belong to
 the stage. `ll_save` in `compiler.crs` writes both output files; call it once
 after emission. The shared builder owns temporary-file cleanup.

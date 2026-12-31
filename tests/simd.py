@@ -259,6 +259,13 @@ def main():
             assert body.count("declare void @") == 1, body
         for binding in ("reserved-only", "reserved"):
             run(*api, "import", binding, relative_ir, reject="crust_linux_x64_syscall6")
+        run(
+            *api,
+            "import",
+            "wasm-invalid",
+            relative_ir,
+            reject="LLVM direct symbol requires an ASCII identifier",
+        )
         run(*api, "import", "conflict", relative_ir, reject="conflicting native ABI")
         run(*api, "emit", relative_ir)
         assert ir.read_text().count("add <8 x i32>") == 1

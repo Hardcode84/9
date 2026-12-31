@@ -47,7 +47,13 @@ fn simd_import_source(mode: *u8) -> *u8 {
 
 fn simd_import(vector: *CrustDecl, operation: *CrustDecl, mode: *u8, path: *u8) -> bool {
     var context: CrustContext = uninit;
-    crust_context_init(&context, null(*CrustAllocator));
+    operation -> link_name = "combine";
+    if cache_strcmp(mode, "wasm-invalid") == 0i32 {
+        c_context_init_wasm32(&context, null(*CrustAllocator));
+        operation -> link_name = "bad-name";
+    } else {
+        crust_context_init(&context, null(*CrustAllocator));
+    }
     var bytes: *u8 = simd_import_source(mode);
     var source: CrustSource = make CrustSource {
         path: "simd-import",
@@ -58,7 +64,6 @@ fn simd_import(vector: *CrustDecl, operation: *CrustDecl, mode: *u8, path: *u8) 
     var input: *CrustUnit = null(*CrustUnit);
     var stage: LlStage = uninit;
     ll_init(&stage, &context);
-    operation -> link_name = "combine";
     if cache_strcmp(mode, "reserved-only") == 0i32 || cache_strcmp(mode, "reserved") == 0i32 {
         operation -> link_name = "crust_linux_x64_syscall6";
     }

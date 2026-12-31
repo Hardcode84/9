@@ -12,19 +12,62 @@ fn llvm_test_expression(function: *LlFunction, input: *CrustExpr) -> *u8 {
 fn llvm_test_bad_expression(function: *LlFunction, input: *CrustExpr) -> *u8 {
     return null(*u8);
 }
-fn llvm_test_read(cli: *CCli, context: *CrustContext, argc: i32, argv: **u8) -> bool {
-    return c_driver_init(cli, context, argc) && c_driver_parse(cli, argc, argv, 2i32) && c_cli_read(
-        cli
-    ) && crust_collect(context) && crust_resolve(context) && crust_check(context);
+fn llvm_test_read(
+    cli: *CCli,
+    context: *CrustContext,
+    argc: i32,
+    argv: **u8,
+    imported: *CrustDecl
+) -> bool {
+    if !c_driver_init(cli, context, argc) {
+        return false;
+    }
+    var first: i32 = 2i32;
+    if imported != null(*CrustDecl) {
+        if !crust_bind(context, imported -> name, imported) {
+            return false;
+        }
+        first = 3i32;
+    }
+    return c_driver_parse(cli, argc, argv, first) && c_cli_read(cli) && crust_collect(context) && crust_resolve(
+        context
+    ) && crust_check(context);
 }
-fn llvm_test_emit(argc: i32, argv: **u8) -> i32 {
+fn llvm_test_import(argc: i32, argv: **u8) -> i32 {
+    if argc < 3i32 {
+        return 2i32;
+    }
+    var source: CrustSource = make CrustSource {
+        path: argv[2usize],
+        bytes: null(*u8),
+        size: 0usize,
+        identity: 100u64
+    };
+    if crust0_host_read_file(source.path, &source.bytes, &source.size) != 0i32 {
+        return 2i32;
+    }
+    var provider: CrustContext = uninit;
+    crust_context_init(&provider, null(*CrustAllocator));
+    var result: i32 = 1i32;
+    if llvm_test_input(&provider, &source) && provider.units -> declarations != null(*CrustDecl) {
+        result = llvm_test_emit(argc, argv, provider.units -> declarations);
+    } else {
+        c_driver_diagnostic(&provider, argv[0usize]);
+    }
+    crust_context_destroy(&provider);
+    crust0_host_free(source.bytes);
+    return result;
+}
+fn llvm_test_emit(argc: i32, argv: **u8, imported: *CrustDecl) -> i32 {
     var context: CrustContext = uninit;
     crust_context_init(&context, null(*CrustAllocator));
     var cli: CCli = uninit;
-    var success: bool = llvm_test_read(&cli, &context, argc, argv);
+    var success: bool = llvm_test_read(&cli, &context, argc, argv, imported);
     var entry: *CrustDecl = null(*CrustDecl);
     if success {
-        if !cli.library {
+        if imported != null(*CrustDecl) && c_driver_is_entry(imported) {
+            entry = imported;
+        } else if !cli.library {
             entry = c_driver_entry(&cli);
         }
         success = c_driver_exports(&cli) && c_driver_names(&cli.driver);
@@ -56,6 +99,9 @@ fn main(argc: i32, argv: **u8) -> i32 {
     if c_equal(argv[1usize], "allocation") {
         return llvm_test_allocation(argc, argv);
     }
+    if c_equal(argv[1usize], "import") {
+        return llvm_test_import(argc, argv);
+    }
     var mode: *u8 = argv[1usize];
     if !c_equal(mode, "raw") && !c_equal(mode, "single-exit") && !c_equal(mode, "override") && !c_equal(
         mode,
@@ -63,7 +109,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
     ) && x64_strncmp(mode, "body-", 5usize) != 0i32 {
         return 2i32;
     }
-    return llvm_test_emit(argc, argv);
+    return llvm_test_emit(argc, argv, null(*CrustDecl));
 }
 
 fn llvm_test_output(cli: *CCli, stage: *LlStage, entry: *CrustDecl, mode: *u8) -> bool {

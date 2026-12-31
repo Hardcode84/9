@@ -29,7 +29,7 @@ class Suite:
         self.driver = build / "llvm-test-driver"
         self.count = 0
 
-    def emit(self, name, source=None, paths=(), exports=(), mode="raw"):
+    def emit(self, name, source=None, paths=(), exports=(), mode="raw", provider=None):
         if source is not None:
             path = self.work / f"{name}.crs"
             path.write_text(source)
@@ -40,6 +40,7 @@ class Suite:
             [
                 self.driver,
                 mode,
+                *([provider] if provider else []),
                 "--emit",
                 "-o",
                 ir,
@@ -91,6 +92,38 @@ class Suite:
             if output is not None:
                 assert result.stdout == output, (ir, result.stdout)
             self.count += 1
+
+
+def imported_roots(suite):
+    provider = suite.work / "start.crs"
+    provider.write_text("fn start(argc:i32,argv:**u8)->i32{return 37i32;}")
+    obj = provider.with_suffix(".o")
+    check(
+        [suite.build / "crust-c", "--object", "--library", "--export", "start", "-o", obj, provider]
+    )
+    for name, result in (("alone", "3i32"), ("referenced", "start(0i32,null(**u8))")):
+        ir = suite.emit(
+            f"import-{name}",
+            f"fn helper()->i32{{return {result};}}",
+            mode="import",
+            provider=provider,
+        )
+        assert Path(str(ir) + ".symbols").read_text().count("=start") == 1
+        suite.execute(ir, expected=37, libraries=[obj])
+
+    syscall = ROOT / "lib/syscall/api.crs"
+    client = suite.work / "import-syscall.crs"
+    client.write_text(
+        "fn main(argc:i32,argv:**u8)->i32{"
+        "return (syscall6(39usize,0usize,0usize,0usize,0usize,0usize,0usize)<=0isize) as i32;}"
+    )
+    if WINDOWS:
+        result = check([suite.driver, "import", syscall, "--emit", client], 1)
+        assert b"requires a Linux x86-64 target" in result.stderr, result.stderr
+    else:
+        ir = suite.emit("import-syscall", paths=[client], mode="import", provider=syscall)
+        assert ir.read_text().count('asm sideeffect "syscall"') == 1
+        suite.execute(ir)
 
 
 def registered_bodies(suite):
@@ -465,6 +498,7 @@ def main():
             yield [suite.binary(ir, level)]
 
     check_syscall(check, [suite.driver, "raw", "--emit"], suite.work, syscall_binaries)
+    imported_roots(suite)
     registered_bodies(suite)
     task_atomics(suite)
     raw(suite)

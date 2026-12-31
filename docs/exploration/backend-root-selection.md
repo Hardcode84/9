@@ -87,65 +87,105 @@ instruction set, expression copies for selection or serialized form. Keep `IrEdg
 and `IrUse` within one body. A reference to another function resolves through
 its declaration.
 
-### Establish the input and the device interface
+### Read annotations and request concrete entries
 
-1. Select the [target layout](../crust0-spec.md#2-target-profile), bindings,
-   reader hooks and stages. Register the allowed annotation names and
-   targets in the compilation program. Read inputs and their annotations
-   before symbol collection.
-2. Use the annotated declaration and its `local_size`. The compilation
-   program supplies the invocation count, execution policy, resources
-   and bindings. Reject conflicts. Validate the complete configuration
-   before you generate the interface. Use one configuration per context.
-   Keep the interface and the configuration unchanged through emission.
-3. For each generic entry, require a concrete application from the
-   compilation program. Submit it with
-   [gp_request](../../stages/generics/requests.crs) during reading, even
-   if no function calls the entry. For example, request `compute!(u32)`
-   for a parameterized entry. Reject missing arguments and late requests.
-   After lowering, use `GpRequest.declaration` for the concrete identity.
-   Require one checked `fn() -> unit` definition per requested entry.
-4. Retain the identity of each device declaration through each transformation.
-   Only the compilation program can supply builtin authority. Source
-   spelling, location and native aliases cannot grant it.
+Choose the [target layout](../crust0-spec.md#2-target-profile), bindings
+and reader stages first. Register `shader.compute` for `AN_FUNCTION`.
+Read the source annotations before symbol collection. Use the same
+syntax context for the [annotation hooks](../../stages/annotations/README.md)
+and the reader. Keep that context and its input bytes live.
 
-Install the interface once at the point where its declarations survive
-collection. Choose the sequence for the input.
+| Input | Reader and transfer of identity |
+| --- | --- |
+| Raw seed | Call `an_read` with the selected reader hooks. Query annotations on the parsed declarations. |
+| Raw generics | Call `gp_init`, then [an_generic_init](../../stages/annotations/generics.crs). Register names on `tags.source`. Call `an_generic_read` for each input. Query concrete declarations through `tags.output`. |
+| Ownership | Give `an_read` the hooks from [os_reader_hooks](../../stages/ownership/read.crs). Follow each source declaration to its `RsGlobal.lowered`. |
+| Generic ownership | Supply the annotation hooks in [OgExtension.hooks](../../stages/generics/ownership/read.crs) and use `og_read`. Keep the clone callbacks that `og_init` installs. |
 
-- **Raw seed.** Call [shader_prepare](../../stages/shader/api.crs) before
-  collection. It checks the entry name and workgroup size immediately.
-  Keep the returned builtin unit. A second call in the same
-  context duplicates `shader_global_x`.
-- **Raw generics.** Call `gp_read` for each source and submit the requests.
-  Call [gp_lower](../../stages/generics/source.crs). Then call
-  `shader_prepare` on `program.context` and finish with `gp_check`.
-  `gp_lower_registered` replaces the output unit list. It removes any
-  interface installed before lowering. The
+`gp_read` installs only the generic hooks. It rejects the annotated
+example. The raw generic adapter installs its own clone callbacks.
+Installing it over `og_init` would replace the ownership callbacks.
+For generic ownership, create the annotation stage on
+`program.generics.syntax`. Set `OgExtension.prepare` to check the tags
+before specialization. Supply a distinct `library_profile` when you
+exchange generic libraries. Leave `default_entry` null unless the
+compilation program supplies a host entry.
+
+For ordinary functions, record the source and concrete declarations in
+the ownership adapter at [og_clone_declaration](../../stages/generics/ownership/clone.crs).
+For generic functions, associate the source tag with each requested
+instance through `GpInstance.definition.source`. Use the concrete program
+for these associations. Keep abstract proof instances separate.
+Follow each concrete declaration to its checked output through
+[rs_publish](../../stages/resources/types.crs). This step replaces the
+units, including the builtin declarations.
+
+Require a concrete application for each generic entry. Call
+[gp_request](../../stages/generics/source_api.crs) during reading, even
+if no function calls the entry. For example, request `compute!(u32)`
+for a parameterized entry. Use the embedded generic program for ownership.
+Reject missing arguments and late requests. Read `GpRequest.declaration`
+only after a successful check. Require one checked `fn() -> unit`
+definition per request.
+
+### Separate source declarations from dispatch settings
+
+Use the annotation for the entry and its `local_size`. The compilation
+program supplies the invocation count, execution policy, resources and
+bindings. Validate each configuration separately. Reject conflicts.
+Keep each configuration unchanged through emission.
+
+For the first experiment, use one entry and one interface. Install the
+interface once before collection. Use the following order.
+
+- **Raw seed.** Call [shader_prepare](../../stages/shader/api.crs).
+  It checks the entry name and workgroup size immediately. Keep the
+  returned builtin unit. A second call duplicates `shader_global_x`.
+- **Raw generics.** After reading and submitting requests, call
+  [gp_lower](../../stages/generics/source.crs). Call `shader_prepare`
+  on `program.context` and finish with `gp_check`. `gp_lower_registered`
+  replaces the output unit list. It removes an earlier interface. The
   [composition test](../../tests/shader_composition.py) checks this order
-  with a specialized helper, WGSL validation and Vulkan dispatch.
+  with an annotated entry, a specialized helper, WGSL and Vulkan.
 - **Ownership.** Use the same interface generator with the ownership
-  reader before declaration collection. Give each generated scalar extern an explicit
-  `foreign(scalar)` contract. The raw reader creates no `OsFunction` entries.
-  Reject a missing contract. For generic ownership, use `og_read` and
-  [og_check](../../stages/generics/ownership/check.crs). Submit requests
-  on the embedded generic program before checking. Follow the cloned
-  declarations and then `RsGlobal.lowered` through
-  [rs_publish](../../stages/resources/types.crs). It replaces the units.
-  Use the final checked identities for entry and builtin checks.
+  reader. Give each generated scalar extern an explicit `foreign(scalar)`
+  contract. The raw reader creates no `OsFunction` entries. Reject missing
+  contracts. Supply the declarations before ownership collection and,
+  for generic ownership, before [og_check](../../stages/generics/ownership/check.crs).
 
 The current shader API validates an identifier in `ShaderConfig.entry`.
 A generated name such as `$generic_40_1` fails that check. For selection,
-separate interface preparation from entry lookup. Pass the concrete
-entry by identity. Keep the external entry name separate. Map generated
-identifiers to legal, distinct names in each output. Use the same mapping
-at definitions and references. Keep barrier, resource and invocation
-failure checks in the shader stage.
+separate interface preparation from entry lookup. Pass the checked entry
+by identity. Keep its external name separate. Use distinct legal names
+for generated identifiers at definitions and references.
 
-Repeat preparation from retained sources when the layout, bindings or
-source transformations differ. A change to `usize` can change a folded
-`sizeof`, a field offset or a generic instance. Each backend must accept
-its checked layout. Resolve roots within their owning contexts. Keep the
-mapping across contexts in the producing stage.
+For multiple entries, check the complete source against the combined
+set of accessor **declarations**. Generate each declaration once per
+source context. Require the same operation, signature and contract for
+each use of a shared name. Reject incompatible declarations at both
+source locations. Only the compilation program can grant builtin
+authority. Spelling, location and native aliases cannot grant it.
+
+Keep descriptor sets, binding numbers, layouts and execution policy
+with each output. Map each selected accessor by declaration identity
+to a resource in that output. Reject a missing resource even if another
+entry supplies it. Check the stage, access mode, barrier and invocation
+failure rules for each selected use. Generate the device interface for
+that output alone. Keep the current one-configuration rule for each
+device emission context.
+
+For example, `first` calls `values_store` and `second` calls `other_store`.
+Both functions need their declarations during source checking. Each
+output can use set 0, binding 0 for its own buffer. Combining the two
+descriptor tables would report a false conflict. Checking the full
+source with either table alone would leave one call unresolved.
+
+Repeat preparation from retained sources when the target layout, source
+bindings or transformations differ. A change to `usize` can change a
+folded `sizeof`, a field offset or a generic instance. A change to a
+descriptor number alone permits reuse of the checked source. Each
+backend must accept its checked layout. Resolve roots within their owning
+contexts. Keep the mapping across contexts in the producing stage.
 
 ### Keep structured device code and explicit host cleanup
 
@@ -248,6 +288,9 @@ report the context diagnostic and discard the incomplete output.
    roots, callbacks and function values. Reject any host path to a device
    entry, builtin or resource accessor before native symbol resolution.
    Reject device paths to host imports and calls to shader entries.
+   Check constant references before folding or copying initializers.
+   A constant supplied by `crust_bind` still belongs to its provider.
+   To share a value, supply a checked definition in a device unit.
    Report the first path and the offending location, for example
    `main → lane → shader_global_x`. A native provider with the same symbol
    must never change this decision.
@@ -305,6 +348,10 @@ requested public symbol, resolve the compatible aliases, definition and
 registrations together. Check the ABI, duplicate definitions and conflicting
 bodies. Keep target eligibility checks ahead of alias resolution.
 Filter unused registrations only after resolving the live groups.
+Bind a hosted entry before emitting definitions, even if the wrapper
+is its only caller. Preserve the declaration and native name for an
+imported entry. Resolve target defaults for imported declarations on
+first use. Close public registration before emission.
 
 For example, let `raw` and `alias` both refer to the symbol `fallback`.
 Register a body that adds 20 on `alias`. If only `raw(3)` occurs in the
@@ -415,6 +462,8 @@ the data format only.
    Run the interface constant example, a captured specialization and a
    provider reference installed with `crust_bind`. Check where each
    definition occurs and which dependencies each output retains.
+   Import the hosted entry and remove its last ordinary caller. Require
+   the same executable result and one reference to the provider.
 3. Reject a host path to a builtin even with a matching native provider.
    Reject a device path to a host import, a recursive shader, an illegal
    non-block root, incompatible dispatch settings and an unused ownership
@@ -422,6 +471,11 @@ the data format only.
    after `rs_publish`. Reject the same entry without concrete arguments.
    Check a single-statement body through both input paths. Verify that
    the checked provider keeps the word pointer private.
+   Reject a host-bound scalar constant before substitution. Accept the
+   same literal in a device definition. For multiple entries, run the
+   two-buffer example with both outputs at binding 0. Reject a missing
+   accessor, incompatible shared signatures and a duplicate binding
+   within one output.
    Inject allocation, validation, provider and link failures.
    Check diagnostics, previous outputs and temporary storage.
 4. Record preparation, selection, emission, external tool time and peak

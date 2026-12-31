@@ -304,18 +304,26 @@ resources.
 The [package](../../stages/shader/package.crs) includes the shared LLVM emitter.
 The seed reads and checks the device program. The shader stage then checks
 its device types, resource calls, and call graph.
-Resource functions are recognized by declaration identity.
+The stage identifies each resource function by its declaration.
+The entry name must match the complete identifier in the checked context.
+Define scalar constants in a device unit. The checker rejects references
+to constants imported with `crust_bind` before it substitutes their values.
 The checker rejects recursive calls. It applies the syntax depth limit
 separately to each function.
 
-To use generic helpers with a raw shader, call `gp_read` for each input.
+For generic helpers, call `gp_init`. For plain inputs, call `gp_read`.
+For annotated inputs, first call [an_generic_init](../../stages/annotations/generics.crs)
+and register the names on `tags.source`. Use `an_generic_read` for each input.
 Call `gp_lower` before [shader_prepare](../../stages/shader/api.crs).
 Prepare the interface once in `program.context`. Keep the returned unit
-for emission. Then call `gp_check`. See the
-[composition test](../../tests/shader_composition.py).
+for emission. Then call `gp_check`. Query the checked annotations through
+`tags.output`. The compilation program selects the entry in `ShaderConfig`.
+See the [composition test](../../tests/shader_composition.py).
+
 The WGSL emitter gives generated names a separate prefix. It uses
 runtime operations for unsigned addition, subtraction, multiplication
-and negation so that constant operands can wrap.
+and negation so that constant operands can wrap. A left shift with
+a valid count discards high bits in both execution modes.
 
 The LLVM emitter uses `i1` for device booleans. Resource lowering uses explicit
 StorageBuffer, Workgroup, and Private address spaces. Image handles carry their

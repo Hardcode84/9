@@ -5,6 +5,8 @@ import json
 import struct
 from pathlib import Path
 
+from shader_wgsl import translate_wgsl
+
 
 def check_composition(run, compiler, root, llvm, tools, work, native, environment, wgsl_validator):
     text = root.read_text(encoding="utf-8")
@@ -21,7 +23,19 @@ config.validator=null(*u8);
 var builtins:*CrustUnit=shader_prepare(&context,&config,100u64);
 var unit_value:*CrustUnit=null(*CrustUnit);
 var ir:CrustSource=uninit;
-var ok:bool=builtins!=null(*CrustUnit) && crust_read(&context,&helper,&helper_unit) &&
+var provider:CrustContext=uninit;
+crust_context_init(&provider,null(*CrustAllocator));
+var bytes:*u8="const external_value:f32=42f32;";
+var supplied:CrustSource=make CrustSource{path:"provider",bytes:bytes,size:native_strlen(bytes),identity:101u64};
+var provider_unit:*CrustUnit=null(*CrustUnit);
+var ok:bool=crust_read(&provider,&supplied,&provider_unit) && crust_collect(&provider) &&
+    crust_resolve(&provider) && crust_check(&provider);
+if ok {
+    var constant:*CrustDecl=provider_unit -> declarations;
+    constant -> link_name="external_value";
+    ok=crust_bind(&context,constant -> name,constant);
+};
+ok=ok && builtins!=null(*CrustUnit) && crust_read(&context,&helper,&helper_unit) &&
     cache_read(&context,source_path,&source) && crust_read(&context,&source,&unit_value);
 if ok {
     var entry:*CrustDecl=unit_value -> declarations;
@@ -31,10 +45,15 @@ if ok {
     entry -> body=entry -> body -> body;
     helper_fn -> body=helper_fn -> body -> body;
     if entry -> next!=null(*CrustDecl) {
-        // A generated foreign declaration can share a builtin's source location.
-        entry -> next -> loc=builtins -> declarations -> loc;
+        if entry -> next -> kind==CRUST_D_FUNCTION {
+            entry -> next -> name=crust_try_intern(&context,"compute\\0alt",11usize);
+            ok=entry -> next -> name!=null(*CrustName);
+        } else {
+            // A generated foreign declaration can share a builtin's source location.
+            entry -> next -> loc=builtins -> declarations -> loc;
+        }
     }
-    ok=helper_fn -> name!=null(*CrustName) && crust_collect(&context) &&
+    ok=ok && helper_fn -> name!=null(*CrustName) && crust_collect(&context) &&
        crust_resolve(&context) && crust_check(&context);
 };
 var wgsl:bool=cache_strcmp(run -> argv[0usize],"wgsl")==0i32;
@@ -65,7 +84,10 @@ if ok {
     }
 };
 """
-        + text[end:]
+        + text[end:].replace(
+            "crust_context_destroy(&context);",
+            "crust_context_destroy(&context);crust_context_destroy(&provider);",
+        )
     )
     build_root = work / "composition.crs"
     build_root.write_text(text, encoding="utf-8")
@@ -77,6 +99,7 @@ if ok {
         command = [compiler, build_root, mode, tools / "spirv-val", output, source]
         source.write_text(
             "fn compute()->unit{values_store(shader_global_x(),values_load(shader_global_x())+offset());}"
+            "fn decoy()->unit{values_store(shader_global_x(),9f32);}"
         )
         run(command, env=environment)
         previous = output.read_bytes()
@@ -85,9 +108,19 @@ if ok {
         else:
             assert b"fn s_offset(" in previous
             if wgsl_validator:
-                run([wgsl_validator.resolve(), output])
+                translated = work / "composition-wgsl.spv"
+                translate_wgsl(run, wgsl_validator, output, translated, environment)
+                run([native, translated, expected], env=environment)
         for program, diagnostic in (
             ("fn compute()->unit{trap;}", b"shader trap is unsupported"),
+            (
+                "fn other()->unit{return;}fn decoy()->unit{return;}",
+                b"shader entry function was not found",
+            ),
+            (
+                "fn compute()->unit{values_store(0u32,external_value);}",
+                b"definition in a device unit",
+            ),
             ('fn compute()->unit{other();}extern fn other()->unit="other";', b"shader foreign"),
         ):
             source.write_text(program)
@@ -102,10 +135,16 @@ def check_shader_calls(host, compiler, root, llvm, tools, work, native, environm
     wgsl = work / "calls.wgsl"
     spv = work / "calls.spv"
 
-    def compile_both(driver):
+    def compile_both(driver, expected=None):
         run([compiler, driver, llvm, tools / "spirv-val", spv, source], env=environment)
         run([compiler, driver, "wgsl", "unused", wgsl, source], env=environment)
-        if validator:
+        if expected is not None:
+            run([native, spv, expected], env=environment)
+            if validator:
+                translated = work / "calls-wgsl.spv"
+                translate_wgsl(run, validator, wgsl, translated, environment)
+                run([native, translated, expected], env=environment)
+        elif validator:
             run([validator.resolve(), wgsl])
 
     # The same acyclic graph must fit the syntax budget in either call order.
@@ -125,6 +164,29 @@ def check_shader_calls(host, compiler, root, llvm, tools, work, native, environm
         result = run([compiler, root, mode, tools / "spirv-val", output, source], expected=1)
         assert b"shader functions cannot recurse" in result.stdout, result
 
+    # A left-associated expression must fit the target parser as well as the seed.
+    for op in ("+", "-", "*"):
+        expression = "shader_global_x()" + (op + "1u32") * 240
+        source.write_text(f"fn compute()->unit{{var i:u32={expression};}}")
+        compile_both(root)
+
+    raw = work / "raw-shift.crs"
+    raw.write_text(
+        root.read_text(encoding="utf-8").replace(
+            "execution: SHADER_CHECKED", "execution: SHADER_RAW"
+        ),
+        encoding="utf-8",
+    )
+    source.write_text(
+        "const high:u32=2147483648u32;"
+        "fn compute()->unit{values_store(shader_global_x(),"
+        "((high << 1u32) as f32) + ((-2147483648i32 << 1i32) as f32));}"
+    )
+    expected = work / "calls.expected"
+    expected.write_bytes(struct.pack("<4f4I", 0, 0, 0, 0, 0, 0, 0, 0))
+    for mode in (root, raw):
+        compile_both(mode, expected)
+
     # Install the device interface in the concrete generic output before checking.
     driver = work / "generic-shader.crs"
     text = root.read_text(encoding="utf-8").split("var context: CrustContext", 1)[0]
@@ -134,23 +196,38 @@ def check_shader_calls(host, compiler, root, llvm, tools, work, native, environm
         "generics/model",
         "generics/source_model",
         "generics/source_api",
+        "generics/source_extension",
+        "annotations/model",
+        "annotations/api",
+        "annotations/generics",
     ):
         path = host.path(stages / f"{dependency}.crs")
         text += f"host_source(run, {json.dumps(path, ensure_ascii=False)});\n"
     driver.write_text(
         text
         + """
-if !stage_import(stages, "stages/generics/package.crs") { return 1i32; };
+if !stage_import(stages, "stages/annotations/package.crs") ||
+    !stage_import(stages, "stages/generics/package.crs") { return 1i32; };
 var program: GsProgram = uninit;
 gp_init(&program, null(*CrustAllocator), 40u64);
 var source: CrustSource = uninit;
 var ctx: *CrustContext = &program.context;
-var ok: bool = cache_read(&program.syntax, run -> argv[3usize], &source) &&
-    gp_read(&program, &source) && gp_lower(&program);
+var tags: AnGenerics = uninit;
+var ok: bool = an_generic_init(&program, &tags) &&
+    an_register(tags.source, "shader.compute", AN_FUNCTION, false) &&
+    cache_read(&program.syntax, run -> argv[3usize], &source) &&
+    an_generic_read(&program, &source) && gp_lower(&program);
 var out: CrustSource = uninit;
 if ok {
     var builtins: *CrustUnit = shader_prepare(ctx, &config, 100u64);
     ok = builtins != null(*CrustUnit) && gp_check(&program);
+    if ok {
+        var entry: *CrustDecl = gp_find(&program, config.entry);
+        var tag: *AnAnnotation = an_find(an_declarations(tags.output, entry), "shader.compute");
+        if tag == null(*AnAnnotation) || an_named(tag, "local_size") == null(*AnArgument) {
+            trap;
+        }
+    }
     if ok {
         if cache_strcmp(run -> argv[0usize], "wgsl") == 0i32 {
             ok = shader_wgsl(ctx, &config, builtins, &out) &&
@@ -171,6 +248,7 @@ return (!ok) as i32;
         """
 fn twice!(T)(x:T)->T { return x+x; }
 fn _generic_40_1(x:u32)->u32 { return x+1u32; }
+@shader.compute(local_size = 4)
 fn compute()->unit {
     var i:u32=shader_global_x();
     shader_require(4294967295u32 + 1u32 == 0u32);
@@ -181,9 +259,7 @@ fn compute()->unit {
 }
 """
     )
-    compile_both(driver)
+    expected.write_bytes(struct.pack("<4f4I", 1, 3, 5, 7, 0, 0, 0, 0))
+    compile_both(driver, expected)
     code = wgsl.read_text()
     assert "$" not in code and "fn s__generic_40_1(" in code
-    expected = work / "calls.expected"
-    expected.write_bytes(struct.pack("<4f4I", 1, 3, 5, 7, 0, 0, 0, 0))
-    run([native, spv, expected], env=environment)

@@ -61,12 +61,15 @@ fn wg_checked_binary(stage: *SpStage, input: *CrustExpr) -> bool {
     sp_text(stage, name);
     sp_text(stage, "_");
     wg_type(stage, input -> type -> kind);
+    wg_binary_arguments(stage, input);
+    return true;
+}
+fn wg_binary_arguments(stage: *SpStage, input: *CrustExpr) -> unit {
     sp_text(stage, "(");
     wg_expression(stage, input -> left);
     sp_text(stage, ", ");
     wg_expression(stage, input -> right);
     sp_text(stage, ")");
-    return true;
 }
 fn wg_check_operation(stage: *SpStage, name: *u8, op: *u8, kind: u32, shift: bool) -> unit {
     sp_text(stage, "fn checked_");

@@ -97,22 +97,39 @@ fn wg_call(stage: *SpStage, input: *CrustExpr) -> unit {
     }
     sp_text(stage, ")");
 }
+fn wg_wrapping_operation(input: *CrustExpr) -> *u8 {
+    if input -> op == CRUST_OP_SHL {
+        if input -> type -> kind == CRUST_T_I32 {
+            return "shl_i32";
+        }
+        return "shl_u32";
+    }
+    if input -> type -> kind == CRUST_T_U32 {
+        if input -> op == CRUST_OP_ADD {
+            return "add_u32";
+        }
+        if input -> op == CRUST_OP_SUB {
+            return "sub_u32";
+        }
+        if input -> op == CRUST_OP_MUL {
+            return "mul_u32";
+        }
+    }
+    return null(*u8);
+}
 fn wg_binary(stage: *SpStage, input: *CrustExpr) -> unit {
     var op: u32 = input -> op;
     if wg_checked_binary(stage, input) {
         return;
     }
+    var operation: *u8 = wg_wrapping_operation(input);
+    if operation != null(*u8) {
+        sp_text(stage, operation);
+        wg_binary_arguments(stage, input);
+        return;
+    }
     sp_text(stage, "(");
-    var wrapping: bool = input -> type -> kind == CRUST_T_U32 && (
-        op == CRUST_OP_ADD || op == CRUST_OP_SUB || op == CRUST_OP_MUL
-    );
-    if wrapping {
-        sp_text(stage, "runtime_u32(");
-    }
     wg_expression(stage, input -> left);
-    if wrapping {
-        sp_text(stage, ")");
-    }
     sp_text(stage, " ");
     if op == CRUST_OP_AND {
         sp_text(stage, "&&");
@@ -124,7 +141,7 @@ fn wg_binary(stage: *SpStage, input: *CrustExpr) -> unit {
         }
     }
     sp_text(stage, " ");
-    var shift: bool = op == CRUST_OP_SHL || op == CRUST_OP_SHR;
+    var shift: bool = op == CRUST_OP_SHR;
     if shift {
         sp_text(stage, "u32(");
     }
@@ -168,8 +185,11 @@ fn wg_expression(stage: *SpStage, input: *CrustExpr) -> unit {
 }
 fn wg_unary(stage: *SpStage, input: *CrustExpr) -> unit {
     var op: *u8 = "-";
-    if input -> type -> kind == CRUST_T_U32 {
-        op = "runtime_u32(0u) - ";
+    if input -> type -> kind == CRUST_T_U32 && input -> op == CRUST_OP_NEG {
+        sp_text(stage, "sub_u32(0u, ");
+        wg_expression(stage, input -> left);
+        sp_text(stage, ")");
+        return;
     }
     if input -> op == CRUST_OP_NOT {
         op = "!";

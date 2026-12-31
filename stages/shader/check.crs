@@ -79,6 +79,15 @@ fn sp_expression_check(stage: *SpStage, input: *CrustExpr) -> bool {
     stage -> depth = stage -> depth - 1usize;
     return success;
 }
+fn sp_name_check(stage: *SpStage, symbol: *CrustSymbol) -> bool {
+    if symbol -> kind == CRUST_SYM_CONST && crust_map_get(
+        &stage -> declarations,
+        symbol -> decl as usize
+    ) == null(*u8) {
+        return sp_error(stage, "shader constants require a definition in a device unit");
+    }
+    return true;
+}
 fn sp_expression_body(stage: *SpStage, input: *CrustExpr) -> bool {
     if !sp_scalar(stage, input -> type) {
         return false;
@@ -87,7 +96,10 @@ fn sp_expression_body(stage: *SpStage, input: *CrustExpr) -> bool {
     if kind == CRUST_E_CALL {
         return sp_call_check(stage, input);
     }
-    if kind == CRUST_E_INTEGER || kind == CRUST_E_FLOAT || kind == CRUST_E_BOOL || kind == CRUST_E_NAME {
+    if kind == CRUST_E_NAME {
+        return sp_name_check(stage, input -> symbol);
+    }
+    if kind == CRUST_E_INTEGER || kind == CRUST_E_FLOAT || kind == CRUST_E_BOOL {
         return true;
     }
     if kind == CRUST_E_GROUP || kind == CRUST_E_UNARY || kind == CRUST_E_CAST || kind == CRUST_E_BINARY {
@@ -155,7 +167,7 @@ fn sp_statement_body(stage: *SpStage, input: *CrustStmt) -> bool {
 
 fn sp_schedule(stage: *SpStage, declaration: *CrustDecl) -> bool {
     var context: *CrustContext = ll_context(&stage -> llvm);
-    var state: *u8 = crust_map_get(&stage -> functions, declaration as usize);
+    var state: *u8 = crust_map_get(&stage -> declarations, declaration as usize);
     if state == SP_BUILTIN as *u8 {
         return sp_builtin_policy(stage, declaration);
     }
@@ -213,10 +225,10 @@ fn sp_function_check(stage: *SpStage, root: *CrustDecl) -> bool {
         var top: usize = stage -> count - 1usize;
         var declaration: *CrustDecl = stage -> pending[top];
         var key: usize = declaration as usize;
-        var state: *u8 = crust_map_get(&stage -> functions, key);
+        var state: *u8 = crust_map_get(&stage -> declarations, key);
         if state == SP_LOCAL as *u8 {
             // Only active ancestors are visiting. Keep this frame below its callees.
-            if !crust_try_map_set(context, &stage -> functions, key, SP_VISITING as *u8) || !sp_check_body(
+            if !crust_try_map_set(context, &stage -> declarations, key, SP_VISITING as *u8) || !sp_check_body(
                 stage,
                 declaration
             ) {
@@ -226,7 +238,7 @@ fn sp_function_check(stage: *SpStage, root: *CrustDecl) -> bool {
             stage -> count = top;
             if state == SP_VISITING as *u8 && !crust_try_map_set(
                 context,
-                &stage -> functions,
+                &stage -> declarations,
                 key,
                 SP_VISITED as *u8
             ) {
@@ -236,8 +248,16 @@ fn sp_function_check(stage: *SpStage, root: *CrustDecl) -> bool {
     }
     return true;
 }
-fn sp_collect_functions(stage: *SpStage) -> bool {
+fn sp_collect_declarations(stage: *SpStage) -> bool {
     var context: *CrustContext = ll_context(&stage -> llvm);
+    var entry: *CrustName = crust_try_intern(
+        context,
+        stage -> config -> entry,
+        c_length(stage -> config -> entry)
+    );
+    if entry == null(*CrustName) {
+        return false;
+    }
     var unit_value: *CrustUnit = context -> units;
     while unit_value != null(*CrustUnit) {
         var declaration: *CrustDecl = unit_value -> declarations;
@@ -245,15 +265,14 @@ fn sp_collect_functions(stage: *SpStage) -> bool {
             var state: usize = SP_LOCAL;
             if unit_value == stage -> builtins {
                 state = SP_BUILTIN;
-            } else if declaration -> kind == CRUST_D_FUNCTION && c_equal(
-                declaration -> name -> text,
-                stage -> config -> entry
-            ) {
+            } else if declaration -> kind == CRUST_D_FUNCTION && declaration -> name == entry {
                 stage -> entry = declaration;
             }
-            if (state == SP_BUILTIN || declaration -> kind == CRUST_D_FUNCTION) && !crust_try_map_set(
+            if (
+                state == SP_BUILTIN || declaration -> kind == CRUST_D_FUNCTION || declaration -> kind == CRUST_D_CONST
+            ) && !crust_try_map_set(
                 context,
-                &stage -> functions,
+                &stage -> declarations,
                 declaration as usize,
                 state as *u8
             ) {
@@ -275,7 +294,7 @@ fn sp_declaration_check(stage: *SpStage, declaration: *CrustDecl) -> bool {
     return sp_function_check(stage, declaration);
 }
 fn sp_check(stage: *SpStage) -> bool {
-    if !sp_collect_functions(stage) {
+    if !sp_collect_declarations(stage) {
         return false;
     }
     if stage -> entry == null(*CrustDecl) {

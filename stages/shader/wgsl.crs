@@ -106,10 +106,15 @@ fn wg_module(stage: *SpStage) -> bool {
         stage,
         "var<private> global_x: u32;\nvar<private> local_x: u32;\nfn s_shader_global_x() -> u32 { return global_x; }\nfn s_shader_local_x() -> u32 { return local_x; }\nfn s_shader_sqrt(x: f32) -> f32 { return sqrt(x); }\nfn s_shader_workgroup_barrier() { workgroupBarrier(); }\nfn s_shader_all_memory_barrier() { workgroupBarrier(); storageBarrier(); textureBarrier(); }\n"
     );
-    // WGSL rejects overflow in constant expressions. Runtime u32 operations wrap.
-    sp_text(stage, "fn runtime_u32(value: u32) -> u32 { return value; }\n");
+    // WGSL rejects overflow in constant expressions. Function parameters force runtime arithmetic.
+    sp_text(stage, "fn add_u32(a: u32, b: u32) -> u32 { return a + b; }\n");
+    sp_text(stage, "fn sub_u32(a: u32, b: u32) -> u32 { return a - b; }\n");
+    sp_text(stage, "fn mul_u32(a: u32, b: u32) -> u32 { return a * b; }\n");
     if shader_checked(stage -> config) {
         wg_checks(stage);
+    } else {
+        sp_text(stage, "fn shl_u32(a: u32, b: u32) -> u32 { return a << b; }\n");
+        sp_text(stage, "fn shl_i32(a: i32, b: i32) -> i32 { return a << u32(b); }\n");
     }
     var index: usize = 0usize;
     while index < stage -> config -> resource_count {

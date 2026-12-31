@@ -2,7 +2,7 @@
 
 record SpStage {
     llvm: LlStage;
-    functions: CrustMap;
+    declarations: CrustMap;
     used: CrustMap;
     config: *ShaderConfig;
     builtins: *CrustUnit;

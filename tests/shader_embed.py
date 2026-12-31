@@ -22,6 +22,12 @@ def check_embedding(host, llvm, tools, module, env, host_llvm):
         check_backend(host, llvm, tools, module, env, host_llvm, backend)
 
 
+def check_files(work, expected):
+    # MSYS2 can use different separators for iterdir() and joined paths.
+    actual = set(os.listdir(work))
+    assert actual == expected, (work, "unexpected", actual - expected, "missing", expected - actual)
+
+
 def check_cleanup_failure(host, command, standalone=False):
     with TemporaryDirectory(dir=host.work, prefix="failed cleanup ") as directory:
         work = Path(directory).resolve()
@@ -87,7 +93,7 @@ def check_backend(host, llvm, tools, module, env, host_llvm, backend):
         run([*command[:5], output.name, *command[6:]], cwd=work)
         baseline = output.read_bytes()
         assert baseline.count(module) == 1 and baseline.count(MAGIC) == 2
-        assert list(work.iterdir()) == [output]
+        check_files(work, {output.name})
         success = DISPATCH * 2 + b"\n"
         assert run([output], env=env, cwd=work).stdout.replace(b"\r\n", b"\n") == success
         early = run([output, "early"], expected=2, env=env, cwd=work)
@@ -107,7 +113,7 @@ def check_backend(host, llvm, tools, module, env, host_llvm, backend):
         raw = work / "provider.crs"
         source.write_text(program)
         raw.write_text(provider)
-        previous = set(work.iterdir())
+        previous = {output.name, source.name, raw.name}
 
         def reject(text, diagnostic, support=provider, args=command):
             source.write_text(text)
@@ -115,7 +121,7 @@ def check_backend(host, llvm, tools, module, env, host_llvm, backend):
             result = run([*args, source, raw], expected=1)
             assert diagnostic in result.stderr, result.stderr
             assert output.read_bytes() == baseline
-            assert set(work.iterdir()) == previous
+            check_files(work, previous)
             return result.stderr
 
         reject(program.replace("@shader.compute(local_size = 4)", ""), b"missing @shader.compute")
@@ -282,7 +288,7 @@ return result;""",
             ]
         )
         assert run([output], env=env, cwd=work).stdout.replace(b"\r\n", b"\n") == success
-        assert set(work.iterdir()) == previous
+        check_files(work, previous)
         check_many(host, work, command, env, program, provider)
     print(
         f"Embedded compute ({backend}): exact module, dispatch, cleanup, callbacks, isolation and failure sweeps passed",
@@ -378,7 +384,7 @@ var flags:""",
     verify("one", 1)
     baseline = output.read_bytes()
     inputs(program, interface, provider)
-    previous = set(work.iterdir())
+    previous = set(os.listdir(work))
     for mode, diagnostic in [
         ("duplicate", b"duplicate shader entry"),
         ("conflict", b"incompatible resource declarations"),
@@ -389,6 +395,7 @@ var flags:""",
         assert diagnostic in result.stderr, result.stderr
         if mode == "validator":
             assert b"missing-validator" in result.stderr and b"program.crs:" in result.stderr
-        assert output.read_bytes() == baseline and set(work.iterdir()) == previous
+        assert output.read_bytes() == baseline
+        check_files(work, previous)
     inputs(many_program, many_interface, many_provider)
     verify("many", count + 2)

@@ -25,6 +25,7 @@ architecture. Use the [language specification](../crust0-spec.md) and
 | [Source-order compilation study](source-order-compilation.md) | Action boundaries, execution choices, and the experiment that led to the current runner |
 | [Resource stage design](resource-metastage.md) | Ownership and cleanup design, implementation evidence, and the separate intrusive observer requirement |
 | [Structured IR and ownership bootstrap](structured-ir.md) | Proposed library for nested regions, stage-defined control flow, checked graph edits, and compiler self-compilation |
+| [Backend root selection](backend-root-selection.md) | Proposed use of shared structured IR to select host and shader declarations and embed validated SPIR-V |
 | [Owned task library](task-scheduler.md) | Fixed workers, work stealing, owned results, dependencies, and external completion |
 | [Syntax highlighting](syntax-highlighting.md) | Reader token probe, stage-owned classifications, HTML output, and VS Code interfaces |
 

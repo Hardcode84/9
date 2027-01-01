@@ -74,14 +74,14 @@ def main():
             raise AssertionError(record)
         return result
 
-    library = EXAMPLE / "library.crs"
+    library = [Path("lib/io/write_linux.crs"), EXAMPLE / "library.crs"]
     program = EXAMPLE / "program.crs"
     sqlite = baseline_work / "sqlite3.o"
     if not sqlite.is_file():
         raise SystemExit("Run benchmarks/resources/verify.py before this check.")
     compiler_target = args.work / "sqlite-resource-cli"
     root_target = Path("build/sqlite-resource")
-    command([args.compiler, "--check", library, program])
+    command([args.compiler, "--check", *library, program])
     command(
         [
             args.compiler,
@@ -90,7 +90,7 @@ def main():
             "write_number",
             "-o",
             compiler_target,
-            library,
+            *library,
             program,
             "--ldflag",
             sqlite,
@@ -113,7 +113,7 @@ def main():
                 "--cflag=-fno-omit-frame-pointer",
                 "-o",
                 sanitized,
-                library,
+                *library,
                 program,
                 "--ldflag",
                 sqlite,
@@ -182,7 +182,7 @@ def main():
     for name, (text, diagnostic) in negatives.items():
         path = args.work / (name + ".crs")
         path.write_text(text + "\n")
-        result = command([args.compiler, "--library", "--check", library, path], expected=1)
+        result = command([args.compiler, "--library", "--check", *library, path], expected=1)
         assert diagnostic.encode() in result.stderr, (name, result.stderr)
         report["rejections"].append(
             {
@@ -246,7 +246,7 @@ int main(void) {
             "--cflag=-O2",
             "-o",
             format_binary,
-            library,
+            *library,
             format_source,
             "--ldflag",
             sqlite,
@@ -267,7 +267,7 @@ int main(void) {
                 "--cflag=-fno-omit-frame-pointer",
                 "-o",
                 format_sanitized,
-                library,
+                *library,
                 format_source,
                 "--ldflag",
                 sqlite,
@@ -319,6 +319,7 @@ int main(void) {
         ],
     }
     paths = [
+        library[0],
         *sorted(EXAMPLE.glob("*.crs")),
         EXAMPLE / "verify.py",
         *sorted(Path("stages/resources").glob("*.crs")),

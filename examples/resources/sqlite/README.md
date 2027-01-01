@@ -28,7 +28,8 @@ sources already exist, start with `python3 benchmarks/resources/verify.py`.
 The Crust root uses the resulting `.profile-cache/resources-baseline/sqlite3.o`.
 
 `main.crs` loads the ordinary resource API and shared library. It selects the
-target files and SQLite object. The runner has no resource-stage selector.
+target files, the host [write provider](../hello/README.md#follow-the-descriptor)
+and the SQLite object.
 The root accepts compiler arguments after its path. For example, append
 `--check` to check the target or `-o OUTPUT` to change the executable path.
 

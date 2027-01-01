@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-extern fn native_write(descriptor: i32, bytes: *u8, size: usize) -> isize = "write";
-
 fn write_all(output: *Output, bytes: *u8, size: usize) -> i32 {
     var offset: usize = 0usize;
     while offset < size {
         var count: isize = native_write(
             (*output).descriptor,
             bytes + (offset as isize),
-            size - offset
-        );
+            native_write_count(size - offset)
+        ) as isize;
         if count <= 0isize {
             return 1i32;
         }

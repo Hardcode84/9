@@ -283,6 +283,7 @@ def main():
         *Path("stages/reader").glob("*.crs"),
         *Path("stages/c").glob("*.crs"),
         *Path("api").glob("*.crs"),
+        Path("lib/io/write_linux.crs"),
         *Path("examples/resources/sqlite").glob("*.crs"),
         Path("benchmarks/resources/direct.c"),
         Path("benchmarks/resources/callbacks.c"),
@@ -299,6 +300,7 @@ def main():
     gcc = ["gcc", "-std=c99", "-pedantic-errors", "-fsyntax-only"]
     clang = ["clang-20", "-std=c99", "-pedantic-errors", "-fsyntax-only"]
     sqlite_crust = [
+        "lib/io/write_linux.crs",
         "examples/resources/sqlite/library.crs",
         "examples/resources/sqlite/program.crs",
     ]

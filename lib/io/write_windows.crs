@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn native_write(descriptor: i32, buffer: *u8, count: u32) -> i32 = "write";
+
+// The result must fit in a signed C int.
+fn native_write_count(remaining: usize) -> u32 {
+    if remaining > 2147483647usize {
+        return 2147483647u32;
+    }
+    return remaining as u32;
+}

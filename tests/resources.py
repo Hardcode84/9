@@ -1670,7 +1670,14 @@ class Suite:
                     raise Failure(f"failed compilation changed {output}")
         elif name == "cli-source-root":
             package = self.work / "ordinary resource package"
-            for directory in ("api", "stages", "lib/ir", "lib/syscall", "examples/resources/hello"):
+            for directory in (
+                "api",
+                "stages",
+                "lib/io",
+                "lib/ir",
+                "lib/syscall",
+                "examples/resources/hello",
+            ):
                 shutil.copytree(ROOT / directory, package / directory)
 
             output = package / "build/resource-hello"

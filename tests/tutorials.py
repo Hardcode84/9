@@ -13,7 +13,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from host import WINDOWS
+from host import WINDOWS, failed_output
 from run import checked_command
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -134,6 +134,9 @@ class Matrix:
             result = self.root(name + "/main.crs", selection)
             assert not result.stdout and not result.stderr, (profile, name, result)
             self.execute(profile, self.output / output, stdout=expected)
+            if name in ("resources/hello", "overload/separate", "overload/resources"):
+                with failed_output() as stream:
+                    command([self.output / output], expected=1, stdout=stream, cwd=self.cwd)
         self.execute(profile, self.output / "owned-heap", stdout=b"AB\n")
         self.root("arguments/main.crs", selection, ["-o", self.output / "arguments"])
         self.execute(
@@ -181,6 +184,9 @@ class Matrix:
             stdout=b"T 68656c6c6f\nI 3137\nN\nB 00ff\nR 312e3235\nrows 5\n",
         )
         self.execute(profile, binary, [self.work / "absent/input.db"], 1, stderr=b"error 14 0 0\n")
+        with failed_output() as stream:
+            result = command([binary, database], expected=1, stdout=stream, cwd=self.cwd)
+            assert result.stderr == b"error 10 0 0\n", (profile, result.stderr)
 
     def result_library(self, profile, selection):
         root = "owned-result/main.crs"

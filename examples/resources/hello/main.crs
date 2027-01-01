@@ -18,8 +18,12 @@ if !application_load(stages, &backend, "stages/resources/package.crs") {
 };
 
 var arguments: [*u8; _] = {
+    host_path(run, stage_provider(run, "../../../lib/io/write_", ".crs")),
     "-o",
     host_path(run, "../../../build/resource-hello")
+};
+if run -> context -> error_count != 0usize {
+    return 1i32;
 };
 return resource_build(
     (*run).source,
@@ -32,7 +36,6 @@ return resource_build(
 // The resource stage reads the remainder of this file.
 extern fn native_dup(descriptor: i32) -> i32 = "dup";
 extern fn native_close(descriptor: i32) -> i32 = "close";
-extern fn native_write(descriptor: i32, bytes: *u8, size: usize) -> isize = "write";
 extern fn native_exit(status: i32) -> unit = "exit";
 
 resource Output {
@@ -70,8 +73,8 @@ fn hello(output: mut Output) -> unit {
             var size: isize = native_write(
                 output.descriptor,
                 text + (offset as isize),
-                18usize - offset
-            );
+                native_write_count(18usize - offset)
+            ) as isize;
             if size <= 0isize {
                 native_exit(1i32);
                 trap;

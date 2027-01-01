@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = os.name == "nt"
+WRITE_PROVIDER = ROOT / "lib/io" / ("write_windows.crs" if WINDOWS else "write_linux.crs")
 
 
 def api_path(build, name):

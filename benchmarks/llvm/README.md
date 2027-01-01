@@ -2,11 +2,19 @@
 
 # LLVM emission cost
 
-Build the native test driver and select a local LLVM release:
+On Linux, build the native test driver and select a local LLVM release.
 
 ```sh
 make all build/resource-backends
 make fetch-llvm-release
+python3 benchmarks/llvm/measure.py
+```
+
+On Windows, run these commands in the [UCRT64 shell](../../docs/windows.md).
+
+```sh
+make PROFILE=windows_x64 all build/windows/resource-backends.exe
+python3 tools/fetch_llvm.py release --profile windows_x64
 python3 benchmarks/llvm/measure.py
 ```
 
@@ -22,8 +30,10 @@ and linking from the frontend result. It does not measure compiler bootstrap,
 automatic package-cache validation, or linking. Run package checks separately
 with `make check-llvm`; these measurements start with compiled emitters.
 
-`build/llvm-measure/result.json` retains all commands, samples, input/output
-hashes, emitter hash, and LLVM tool hashes. The generated C and IR stay beside
+The tool writes `llvm-measure/result.json` in the build directory.
+The default directory is `build` on Linux and `build/windows` on Windows.
+The file contains all commands, samples, input and output hashes,
+the emitter hash and LLVM tool hashes. The generated C and IR stay beside
 it. Use `--llvm` for another explicit installation, `--build` for another
 compiled driver, and `--runs` to change the sample count. Run on an idle host.
 Machine timings remain in ignored storage.

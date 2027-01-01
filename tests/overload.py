@@ -11,7 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from host import WINDOWS, disable_core_dumps, executable, run, status_matches
+from host import WINDOWS, WRITE_PROVIDER, disable_core_dumps, executable, run, status_matches
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -352,12 +352,13 @@ def reject_cases():
 FORMAT_INTERFACE = (
     "fn format(value:u64)->i32; fn format(value:i32)->i32; fn format(text:*u8)->i32;\n"
 )
-FORMAT_PROVIDER = r"""
-extern fn native_write(fd:i32,buffer:*u8,size:usize)->isize="write";
+FORMAT_PROVIDER = (
+    WRITE_PROVIDER.read_text()
+    + r"""
 fn bytes(data:*u8,size:usize)->i32 {
     var offset:usize=0usize;
     while offset<size {
-        var count:isize=native_write(1i32,data+(offset as isize),size-offset);
+        var count:isize=native_write(1i32,data+(offset as isize),native_write_count(size-offset)) as isize;
         if count<=0isize{return 1i32;}
         offset=offset+(count as usize);
     }
@@ -394,6 +395,7 @@ fn format(text:*u8)->i32 {
     return bytes("\n",1usize);
 }
 """
+)
 FORMAT_CALLER = program(
     'if format("numbers")!=0i32{return 1i32;} '
     "if format(0u64)!=0i32{return 1i32;} "
@@ -741,6 +743,7 @@ class Suite:
             for directory in (
                 "api",
                 "stages",
+                "lib/io",
                 "lib/ir",
                 "lib/syscall",
                 "examples/overload/" + example,

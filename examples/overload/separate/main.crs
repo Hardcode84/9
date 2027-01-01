@@ -21,11 +21,15 @@ var provider: *CrustSource = host_input(run, "provider.crs", 1u64);
 var object: *u8 = host_path(run, "../../../build/overload-format.o");
 var interface: *u8 = host_path(run, "interface.crs");
 var provider_arguments: [*u8; _] = {
+    host_path(run, stage_provider(run, "../../../lib/io/write_", ".crs")),
     "--library",
     "--object",
     "-o",
     object,
     interface
+};
+if run -> context -> error_count != 0usize {
+    return 1i32;
 };
 var status: i32 = overload_build(
     provider,

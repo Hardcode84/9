@@ -8,7 +8,7 @@ import signal
 import sys
 from pathlib import Path
 
-from host import WINDOWS, disable_core_dumps, rename_symbols
+from host import WINDOWS, WRITE_PROVIDER, disable_core_dumps, rename_symbols
 from resources import runtime_cases
 from run import TYPES, checked_command, integer_cases
 from syscall import check_syscall
@@ -425,6 +425,7 @@ def sqlite(suite):
             "resources",
             "-o",
             ir,
+            WRITE_PROVIDER,
             "examples/resources/sqlite/library.crs",
             "examples/resources/sqlite/program.crs",
         ]

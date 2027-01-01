@@ -7,7 +7,7 @@ descriptor's cleanup obligation. A deferred call borrows it until scope exit.
 The owner then closes it exactly once on normal return.
 
 Read [Hello World](../../hello/README.md) first. Run these commands from the
-repository root on Linux x86-64:
+repository root on Linux x86-64.
 
 ```sh
 make all
@@ -27,7 +27,7 @@ Open [main.crs](main.crs). The root loads the resource API and its ordinary
 compiled Crust library. Its final call is:
 
 ```crust
-return resource_build((*run).source, (*run).cursor, 2i32, &arguments[0usize], c_backend_build);
+return resource_build((*run).source, (*run).cursor, countof(arguments) as i32, &arguments[0usize], backend.emit);
 ```
 
 The stage reads the remaining target declarations. It adds the resource
@@ -54,7 +54,12 @@ return 0i32;
 The move makes `first` unavailable and gives its obligation to `output`.
 The defer captures an exclusive loan now. At return, the program saves zero,
 invokes `hello`, closes `output` through its drop, and returns the saved value.
-`hello` handles partial writes until all 18 greeting bytes have been written.
+`hello` handles partial writes until it sends all 18 greeting bytes.
+The root selects the [Linux](../../../lib/io/write_linux.crs) or
+[Windows](../../../lib/io/write_windows.crs) declaration of `write`.
+Use `native_write_count` to get the next byte count. Convert the signed
+result to `isize` before you check for errors. On Windows, the count is
+an unsigned 32-bit integer and the result is a signed 32-bit integer.
 No reference count, resource pool, or target cleanup table is used.
 
 ## See which mistakes are rejected

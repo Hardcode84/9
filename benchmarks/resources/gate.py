@@ -245,6 +245,7 @@ def columns(build, work, rounds):
     commands = [
         [
             str(build / "crust-resource"),
+            "lib/io/write_linux.crs",
             str(library),
             str(source),
             "--emit",
@@ -344,6 +345,7 @@ def main():
         (
             "sqlite",
             [
+                ROOT / "lib/io/write_linux.crs",
                 ROOT / "examples/resources/sqlite/library.crs",
                 ROOT / "examples/resources/sqlite/program.crs",
             ],

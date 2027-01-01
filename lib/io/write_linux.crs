@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+
+extern fn native_write(descriptor: i32, buffer: *u8, count: usize) -> isize = "write";
+
+fn native_write_count(remaining: usize) -> usize {
+    return remaining;
+}

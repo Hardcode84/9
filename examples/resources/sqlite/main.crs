@@ -20,6 +20,7 @@ if !application_load(stages, &backend, "stages/resources/package.crs") {
 
 var target: *CrustSource = host_input(run, "program.crs", 1u64);
 var flags: [*u8; _] = {
+    host_path(run, stage_provider(run, "../../../lib/io/write_", ".crs")),
     host_path(run, "library.crs"),
     "--ldflag",
     host_path(run, "../../../.profile-cache/resources-baseline/sqlite3.o"),

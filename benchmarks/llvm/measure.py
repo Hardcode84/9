@@ -5,12 +5,15 @@
 import argparse
 import hashlib
 import json
+import os
 import statistics
 import subprocess
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
 
 
 def measure(command, runs):
@@ -32,7 +35,9 @@ def digest(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build", type=Path, default=ROOT / "build")
+    parser.add_argument(
+        "--build", type=Path, default=ROOT / ("build/windows" if WINDOWS else "build")
+    )
     parser.add_argument("--llvm", type=Path)
     parser.add_argument("--runs", type=int, default=15)
     args = parser.parse_args()
@@ -51,7 +56,10 @@ def main():
             .strip()
         )
     llvm = llvm.resolve()
-    report = {"runs": args.runs, "driver_sha256": digest(build / "resource-backends"), "cases": {}}
+    driver = build / ("resource-backends" + EXE)
+    clang = llvm / ("bin/clang" + EXE)
+    assembler = llvm / ("bin/llvm-as" + EXE)
+    report = {"runs": args.runs, "driver_sha256": digest(driver), "cases": {}}
     cases = {
         "intrusive": (
             "ownership",
@@ -61,7 +69,11 @@ def main():
         "sqlite": (
             "resources",
             [],
-            ["examples/resources/sqlite/library.crs", "examples/resources/sqlite/program.crs"],
+            [
+                "lib/io/write_windows.crs" if WINDOWS else "lib/io/write_linux.crs",
+                "examples/resources/sqlite/library.crs",
+                "examples/resources/sqlite/program.crs",
+            ],
         ),
     }
     for name, (mode, options, inputs) in cases.items():
@@ -73,7 +85,7 @@ def main():
         for backend, suffix in (("c", "c"), ("llvm", "ll")):
             output = work / f"{name}.{suffix}"
             command = [
-                build / "resource-backends",
+                driver,
                 backend,
                 mode,
                 *options,
@@ -87,12 +99,10 @@ def main():
             entry["frontend_and_text"][backend] = result
         ir = work / f"{name}.ll"
         entry["llvm_tools"] = {
-            "parse_verify": measure(
-                [llvm / "bin/llvm-as", ir, "-o", work / "verified.bc"], args.runs
-            ),
+            "parse_verify": measure([assembler, ir, "-o", work / "verified.bc"], args.runs),
             "parse_optimize_codegen": measure(
                 [
-                    llvm / "bin/clang",
+                    clang,
                     "--no-default-config",
                     "-O2",
                     "-x",
@@ -105,8 +115,8 @@ def main():
                 args.runs,
             ),
         }
-    report["clang_sha256"] = digest(llvm / "bin/clang")
-    report["llvm_as_sha256"] = digest(llvm / "bin/llvm-as")
+    report["clang_sha256"] = digest(clang)
+    report["llvm_as_sha256"] = digest(assembler)
     (work / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     print(work / "result.json")
 

@@ -55,7 +55,8 @@ the Windows x64 adapter and the proof boundary.
 
 The host interface exposes the generated seed declarations from `crust0`,
 `crust0_host`, `crust0_eval`, and `crust0_run`. It also exposes these C functions:
-`puts`, `strlen`, `strcmp`, `strncmp`, `memcpy`, `memmove`, `memset`, `memcmp`,
+`puts`, `fopen`, `_wfopen`, `fclose`, `strlen`, `strcmp`, `strncmp`, `strspn`,
+`memcpy`, `memmove`, `memset`, `memcmp`,
 `malloc`, `calloc`, `realloc`, `free`, `qsort`, `abort`, and `exit`.
 The Windows process and file provider also uses the explicit Win32 host symbols
 listed in [run_windows.c](../src/run_windows.c). They cover UTF conversion,

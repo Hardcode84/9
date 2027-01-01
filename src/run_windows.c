@@ -100,10 +100,12 @@ bool crust_run_native_host(CrustRun *run, CrustDecl *declaration, void **result)
 #undef CRUST_HOST_SYMBOL
         RUN_SYMBOL(puts),
         RUN_SYMBOL(fopen),
+        RUN_SYMBOL(_wfopen),
         RUN_SYMBOL(fclose),
         RUN_SYMBOL(strlen),
         RUN_SYMBOL(strcmp),
         RUN_SYMBOL(strncmp),
+        RUN_SYMBOL(strspn),
         RUN_SYMBOL(memcpy),
         RUN_SYMBOL(memmove),
         RUN_SYMBOL(memset),

@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "examples/simd"
 
 
-def run(*cmd, reject=None):
-    p = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=240)
+def run(*cmd, reject=None, cwd=ROOT):
+    p = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=240)
     if reject is None:
         assert p.returncode == 0, (cmd, p.returncode, p.stdout, p.stderr)
     else:
@@ -302,15 +302,18 @@ def main():
         ]
         for name, body, witness in samples:
             source.write_text(body)
-            if sys.platform == "linux":
-                assembly = source.with_suffix(".s")
-                scalar = [crust, "tests/simd_scalar.crs", os.path.relpath(source, ROOT / "tests")]
-                if name in ("integrate", "floating"):
-                    run(*scalar)
-                else:
-                    run(*scalar, os.path.relpath(assembly, ROOT / "tests"))
-                    run(clang, "--no-default-config", "-no-pie", assembly, "-o", exe)
-                    run(exe)
+            scalar = [crust, "tests/simd_scalar.crs", os.path.relpath(source, ROOT / "tests")]
+            if name in ("integrate", "floating"):
+                run(*scalar)
+            else:
+                # The assembler accepts narrow filenames on Windows.
+                directory = source.parent / f"{name} 雪"
+                directory.mkdir()
+                assembly = directory / "scalar.s"
+                run(*scalar, os.path.relpath(assembly, ROOT / "tests"))
+                linker = ["gcc"] if os.name == "nt" else [clang, "--no-default-config", "-no-pie"]
+                run(*linker, assembly.name, "-o", "scalar.exe", cwd=directory)
+                run(directory / "scalar.exe")
             for mode in ("c", "llvm-scalar", "llvm"):
                 compile_source(mode, exe)
                 run(exe)

@@ -41,7 +41,7 @@ class CacheSuite(Suite):
     def toolchain_invalidation(self):
         selected = shutil.which("gcc.exe")
         assert selected, "native Windows GCC is required"
-        copied = self.fresh_directory("toolchain ÃƒÆ’Ã‚Â©ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂºÃƒâ€šÃ‚Âª")
+        copied = self.fresh_directory("toolchain \u96ea")
         (copied / "bin").mkdir()
         shutil.copyfile(selected, copied / "bin/gcc.exe")
         shutil.copyfile(shutil.which("objcopy.exe"), copied / "bin/objcopy.exe")
@@ -261,13 +261,13 @@ return 0i32;
 
     def storage(self):
         cache = self.fresh_directory("cache storage")
-        payload = self.work / "hash input ÃƒÆ’Ã‚Â©ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂºÃƒâ€šÃ‚Âª"
+        payload = self.work / "hash input \u96ea"
         payload.write_bytes(b"abc")
         body = (
             self.setup()
             + f"""
 var digest:*u8=cache_digest(run -> context,{literal(native_path(payload))},null(*u8));
-if digest==null(*u8)||cache_strcmp(digest,"{hashlib.sha256(b'abc').hexdigest()}")!=0i32{{return 2i32;}};
+if digest==null(*u8)||cache_strspn(digest,"0123456789abcdef")!=64usize||cache_strcmp(digest,"{hashlib.sha256(b'abc').hexdigest()}")!=0i32{{return 2i32;}};
 fn produce(context:*CrustContext,request:*CacheBuild,path:*u8)->bool{{
     var count:*usize=request -> user as *usize; *count=*count+1usize;
     return cache_save(context,path,request -> inputs[0usize] -> bytes,request -> inputs[0usize] -> size);

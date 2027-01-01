@@ -16,3 +16,39 @@ record NativeSession {
     libraries: **u8;
     library_count: usize;
 }
+
+extern fn native_strlen(text: *u8) -> usize = "strlen";
+extern fn native_memcpy(dest: *u8, source: *u8, size: usize) -> *u8 = "memcpy";
+extern fn native_fclose(file: *u8) -> i32 = "fclose";
+
+fn native_abi_name(name: *u8) -> bool {
+    var prefix: *u8 = "CRUST_ABI_";
+    var index: usize = 0usize;
+    while index < 10usize {
+        if name[index] != prefix[index] {
+            return false;
+        }
+        index = index + 1usize;
+    }
+    return true;
+}
+
+fn native_error(context: *CrustContext, message: *u8) -> bool {
+    crust_set_error(context, null(*CrustSource), 0usize, message);
+    return false;
+}
+
+fn native_join(context: *CrustContext, left: *u8, right: *u8) -> *u8 {
+    var a: usize = native_strlen(left);
+    var b: usize = native_strlen(right);
+    if a >= ~0usize - b {
+        native_error(context, "native path is too long");
+        return null(*u8);
+    }
+    var result: *u8 = crust_try_alloc(context, a + b + 1usize, 1usize);
+    if result != null(*u8) {
+        native_memcpy(result, left, a);
+        native_memcpy(result + a as isize, right, b + 1usize);
+    }
+    return result;
+}

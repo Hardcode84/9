@@ -87,7 +87,9 @@ The root context owns the captured declarations until context destruction.
 `base` is the source package root, relative to the current package file.
 Linux selects `base/api/name`. Windows selects `name` from the seed's profile
 API directory. `stage_api(stage, name)` uses `"../.."` as the base for the
-standard stage directories.
+standard stage directories. In a root, use `stage_api_path(run, base, name)`
+to get the path for `host_source`. The base is relative to the root file.
+The function returns a null pointer on error.
 
 Keep reusable source lists in `sources.crs`. Keep the public native exports in
 `package.crs`. A source dependency can then reuse implementation code without

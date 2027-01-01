@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-extern fn cache_strstr(text: *u8, needle: *u8) -> *u8 = "strstr";
 extern fn cache_mkdir(path: *u8, mode: u32) -> i32 = "mkdir";
 extern fn cache_rename(old: *u8, new: *u8) -> i32 = "rename";
 extern fn cache_open(path: *u8, flags: i32, mode: u32) -> i32 = "open";
 extern fn cache_close(fd: i32) -> i32 = "close";
 extern fn cache_fwrite(bytes: *u8, size: usize, count: usize, file: *u8) -> usize = "fwrite";
-extern fn cache_memcmp(left: *u8, right: *u8, size: usize) -> i32 = "memcmp";
-
 // Linux x64 posix_spawn_file_actions_t from <spawn.h>.
 record CacheActions {
     allocated: i32;
@@ -113,8 +110,6 @@ fn cache_save(context: *CrustContext, path: *u8, bytes: *u8, size: usize) -> boo
     }
     return success;
 }
-
-extern fn cache_strspn(text: *u8, accepted: *u8) -> usize = "strspn";
 
 // Each record contains 64 hex digits, two spaces and the exact zero-terminated path.
 fn cache_parse_digests(
@@ -237,5 +232,3 @@ fn cache_cleanup(context: *CrustContext, work: *CacheWork) -> bool {
     }
     return success;
 }
-
-extern fn cache_strcmp(left: *u8, right: *u8) -> i32 = "strcmp";

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-extern fn asm_close(stream: *u8) -> i32 = "fclose";
-
 // Emit assembly and a symbol map for captured raw Crust sources.
 fn asm_stage_compile(request: *StageCompile) -> bool {
     var context: *CrustContext = request -> context;
@@ -14,12 +12,12 @@ fn asm_stage_compile(request: *StageCompile) -> bool {
     ) {
         return false;
     }
-    var stream: *u8 = asm_open(context, request -> output);
+    var stream: *u8 = native_open_output(context, request -> output);
     if stream == null(*u8) {
         return native_error(context, "cannot open package assembly output");
     }
     var success: bool = crust_x64_emit(context, stream, null(*CrustDecl));
-    if asm_close(stream) != 0i32 {
+    if native_fclose(stream) != 0i32 {
         return native_error(context, "cannot close package assembly output");
     }
     return success && cache_save(context, request -> symbols, "", 0usize);

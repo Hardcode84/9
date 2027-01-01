@@ -109,10 +109,6 @@ fn stage_tools(
     ) && cache_tool(context, &link[0usize], null(*u8));
 }
 
-fn stage_api(stage: *StagePackage, name: *u8) -> bool {
-    return stage_api_from(stage, "../..", name);
-}
-
 fn stage_platform_sources(stage: *StagePackage) -> bool {
     return stage_source(stage, "../native/files_linux.crs");
 }

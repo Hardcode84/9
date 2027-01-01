@@ -26,7 +26,3 @@ fn asm_stage_object(request: *StageObject) -> bool {
     };
     return cache_tool(request -> context, &arguments[0usize], null(*u8));
 }
-
-fn asm_open(context: *CrustContext, path: *u8) -> *u8 {
-    return native_fopen(path, "wb");
-}

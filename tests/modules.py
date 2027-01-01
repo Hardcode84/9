@@ -6,7 +6,7 @@ import argparse
 import re
 from pathlib import Path
 
-from host import WINDOWS, failed_output
+from host import WINDOWS, api_path, failed_output
 from source_order import ROOT, Suite, string
 
 
@@ -150,8 +150,8 @@ def check_allocations(suite):
             suite.build / "crust-c",
             "-o",
             fixture,
-            ROOT / "api/crust0.crs",
-            ROOT / "api/crust0_host.crs",
+            api_path(suite.build, "crust0.crs"),
+            api_path(suite.build, "crust0_host.crs"),
             ROOT / "stages/modules/library.crs",
             ROOT / "tests/modules_alloc.crs",
             "--ldflag",

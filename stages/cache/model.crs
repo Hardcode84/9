@@ -24,3 +24,7 @@ record CacheInputs {
     count: usize;
     capacity: usize;
 }
+
+extern fn cache_strcmp(left: *u8, right: *u8) -> i32 = "strcmp";
+extern fn cache_memcmp(left: *u8, right: *u8, size: usize) -> i32 = "memcmp";
+extern fn cache_strspn(text: *u8, accepted: *u8) -> usize = "strspn";

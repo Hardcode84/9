@@ -13,7 +13,8 @@ build/native-hello
 ```
 
 The program prints `Hello from a bootstrapped native stage!`. `make all` builds
-the selected assembly library. The example uses GNU assembler and GCC.
+the seed. The root builds the assembly library. This example requires Linux
+x86-64, GNU assembler and GCC.
 Use the [cache tutorial](../cached-backend/README.md) for source-only startup
 and reuse of the prepared native stages.
 

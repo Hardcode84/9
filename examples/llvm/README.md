@@ -8,7 +8,7 @@ by the application package.
 
 ## Run it
 
-From the repository root:
+On Linux, run these commands from the repository root.
 
 ```sh
 make all
@@ -16,15 +16,24 @@ make fetch-llvm-release
 build/crust examples/llvm/main.crs
 ```
 
-The output is:
+On Windows, run these commands in the [UCRT64 shell](../../docs/windows.md).
+
+```sh
+make PROFILE=windows_x64 all
+CRUST_LLVM_DIRECTORY=$(python3 tools/fetch_llvm.py release --profile windows_x64)
+export CRUST_LLVM_DIRECTORY
+build/windows/crust.exe examples/llvm/main.crs
+```
+
+Both commands print the same message.
 
 ```text
 Hello from LLVM!
 ```
 
-The fetch target downloads the latest stable Linux x86-64 LLVM release and
-records a local pin. Later compilations use that pin. Run the fetch target
-again to select a newer release.
+The fetch tool records the release for the selected host. On Linux, the stage
+reads the local pin. On Windows, it reads `CRUST_LLVM_DIRECTORY`. Use the
+`--locked` option with the fetch tool to get the same release again.
 
 ## Write the program
 
@@ -42,7 +51,7 @@ fn hello()->i32 {puts("Hello from LLVM!");return 0i32;}
 [package.crs](package.crs) lists inputs, exports `hello`, and selects LLVM:
 
 ```crs
-stage_source(stage,"../../api/crust0.crs");
+stage_api(stage,"crust0.crs");
 stage_source(stage,"program.crs");
 stage_export(stage,"hello");
 stage_compiler(stage,"../../stages/llvm/compiler-package.crs","llvm_stage_compile");

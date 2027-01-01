@@ -5,7 +5,7 @@
 import argparse
 from pathlib import Path
 
-from host import WINDOWS
+from host import WINDOWS, api_path
 from prepare import link_library
 from source_order import ROOT, Suite
 
@@ -120,17 +120,14 @@ fn main(argc:i32,argv:**u8)->i32 {
 # The driver links only public stage interfaces, as an external client does.
 def build_driver(suite, filename="generics_source_driver"):
     sources = [
-        ROOT / path
-        for path in (
-            "api/crust0.crs",
-            "api/crust0_host.crs",
-            "api/crust0_stage.crs",
-            "api/crust0_x64.crs",
-            "stages/c/api.crs",
-            "stages/generics/model.crs",
-            "stages/generics/source_model.crs",
-            "stages/generics/source_api.crs",
-        )
+        api_path(suite.build, name)
+        for name in ("crust0.crs", "crust0_host.crs", "crust0_stage.crs", "crust0_x64.crs")
+    ]
+    sources += [
+        ROOT / "stages/c/api.crs",
+        ROOT / "stages/generics/model.crs",
+        ROOT / "stages/generics/source_model.crs",
+        ROOT / "stages/generics/source_api.crs",
     ]
     libraries = [
         (

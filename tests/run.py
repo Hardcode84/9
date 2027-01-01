@@ -15,7 +15,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from host import WINDOWS, disable_core_dumps, limit_stack, run, status_matches
+from host import WINDOWS, api_path, disable_core_dumps, limit_stack, run, status_matches
 from syscall import check_syscall
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -643,8 +643,8 @@ fn main(argc:i32,argv:**u8)->i32 {
     foundation = executable(
         "c-stage-foundation",
         inputs=[
-            "api/crust0.crs",
-            "api/crust0_host.crs",
+            api_path(build, "crust0.crs"),
+            api_path(build, "crust0_host.crs"),
             "stages/c/model.crs",
             "stages/ascii.crs",
             "stages/c/base.crs",
@@ -889,8 +889,7 @@ fn main(argc:i32,argv:**u8)->i32 {
             raise AssertionError(f"missing diagnostic for {name}: {result.stderr!r}")
 
     api_stems = ("crust0", "crust0_host", "crust0_x64", "crust0_stage", "crust0_eval", "crust0_run")
-    api_root = build / "profile" if WINDOWS else ROOT
-    api_paths = [api_root / "api" / f"{stem}.crs" for stem in api_stems]
+    api_paths = [api_path(build, f"{stem}.crs") for stem in api_stems]
     probe = [
         *(f'#include "{stem}.h"' for stem in api_stems),
         "#include <stdio.h>",

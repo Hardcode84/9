@@ -13,14 +13,19 @@ from pathlib import Path
 
 import overload
 import overload_resources
-from host import WINDOWS, disable_core_dumps, host_sources, sanitizer_compiler, sanitizer_flags
+from host import (
+    WINDOWS,
+    api_path,
+    disable_core_dumps,
+    host_sources,
+    sanitizer_compiler,
+    sanitizer_flags,
+)
 from host import executable as host_executable
 from host import run as host_run
 
 ROOT = Path(__file__).resolve().parents[1]
 STAGE = [
-    "api/crust0.crs",
-    "api/crust0_host.crs",
     "stages/c/model.crs",
     "stages/ascii.crs",
     "stages/c/base.crs",
@@ -175,7 +180,8 @@ def main():
     try:
         generated = work / "fixture.c"
         response = work / "fixture.rsp"
-        run([compiler, "--emit", "-o", generated, "--symbols", response, *STAGE])
+        api = [api_path(args.build.resolve(), name) for name in ("crust0.crs", "crust0_host.crs")]
+        run([compiler, "--emit", "-o", generated, "--symbols", response, *api, *STAGE])
         flags = ["-std=c99", "-pedantic-errors"]
         flags += ["-O1", "-g1"] if args.no_sanitize else sanitizer_flags()
         run([args.cc, *flags, "-c", generated, "-o", work / "fixture.input.o"])

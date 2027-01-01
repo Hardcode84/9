@@ -44,6 +44,8 @@ GNU `sha256sum --zero --` without a shell. A batch contains up to 16 tool paths.
 the digest and the corresponding path in input order. Use `./-` for a file
 named `-`. A single dash selects standard input and causes an error.
 Windows uses BCrypt SHA-256 with a fixed 64 KiB input buffer.
+Both profiles supply `cache_strcmp`, `cache_memcmp` and `cache_strspn` in
+[model.crs](model.crs). Only the Linux adapter parses text from a digest tool.
 Platform-specific format tags prevent reuse between Linux x64 and Windows x64.
 
 Every request uses a private temporary directory. A miss builds the file and

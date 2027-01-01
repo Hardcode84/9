@@ -20,6 +20,10 @@ if session == null(*StageSession) || !stage_import(session, "stages/annotations/
 };
 host_source(run, "../stages/simd/api.crs");
 host_source(run, "../lib/simd/register.crs");
+var api: *u8 = stage_api_path(run, "..", "crust0_x64.crs");
+if api == null(*u8) || !host_source(run, api) {
+    return 1i32;
+};
 var program: GsProgram = uninit;
 gp_init(&program, null(*CrustAllocator), 40u64);
 var tags: *AnStage = an_create(&program.syntax);
@@ -54,12 +58,11 @@ if success && entry != null(*CrustDecl) {
 } else {
     success = false;
 };
-host_source(run, "../api/crust0_x64.crs");
 if success && run -> argc == 2i32 {
     var path: *u8 = host_path(run, run -> argv[1usize]);
     success = path != null(*u8) && stage_import(session, "stages/asm/package.crs");
     if success {
-        var file: *u8 = native_fopen(path, "wb");
+        var file: *u8 = native_open_output(&program.context, path);
         if file == null(*u8) {
             crust_set_error(
                 &program.context,

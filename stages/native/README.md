@@ -7,9 +7,10 @@ executor and backend from Crust sources. The executor compiles and calls the
 following functions. The seed does not need to interpret their bodies.
 
 The [same-file example](../../examples/native/main.crs) builds an executable
-with an explicitly loaded assembly stage. Its inputs are the `crust` seed,
-`crust-asm-library.so`, the listed Crust sources, GNU assembler, GCC, and the
-system libraries. The [cache tutorial](../../examples/cached-backend/README.md)
+with an explicitly loaded assembly stage. This example requires Linux x86-64.
+The root builds the assembly stage from source. It uses the `crust` seed,
+GNU assembler, GCC and the system libraries.
+The [cache tutorial](../../examples/cached-backend/README.md)
 starts with only the seed and sources and reuses its prepared library.
 
 ```sh
@@ -116,13 +117,14 @@ the evaluator, its state, or the runner.
 
 | File | Responsibility |
 | --- | --- |
-| [model.crs](model.crs) | Session state and owned temporary image paths |
+| [model.crs](model.crs) | Session state, owned temporary image paths and shared native functions |
 | [api.crs](api.crs) | Native entry and C compiler declarations |
 | [bootstrap.crs](bootstrap.crs) | Explicit source capture, checks, exports, startup, and cleanup |
 | [execute.crs](execute.crs) | Function actions, signature checks, emission, publication, and calls |
 | [asm.crs](asm.crs) | External assembly stage calls and tool invocation |
 | [c.crs](c.crs) | C backend object emission and native linking |
 | [linux.crs](linux.crs) | Linux process, file, and temporary-directory operations |
+| [windows.crs](windows.crs) | Windows process, file, and path operations for stage packages |
 
 Initialize a session with an empty image list, a selected compiler, user data,
 an existing absolute temporary directory, and explicit library dependencies. Keep it and its user storage live through

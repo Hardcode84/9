@@ -199,7 +199,7 @@ check-generics: all test-tools
 
 .PHONY: test-tools check-union check-union-alloc
 
-$(BUILD)/crust-union-test$(EXE): $(BUILD)/crust-c$(EXE) api/crust0_x64.crs api/crust0_eval.crs tests/union_alloc.crs tests/union_driver.crs $(BUILD)/libcrust0_run.a $(BUILD)/libcrust_asm.a test-tools
+$(BUILD)/crust-union-test$(EXE): $(BUILD)/crust-c$(EXE) $(API_ROOT)/api/crust0_x64.crs $(API_ROOT)/api/crust0_eval.crs tests/union_alloc.crs tests/union_driver.crs $(BUILD)/libcrust0_run.a $(BUILD)/libcrust_asm.a test-tools
 	python3 tests/prepare.py --build $(BUILD) --compile-package tests/union-package.crs --output $@ --cflags='$(CFLAGS)' --ldflags='$(BUILD)/libcrust0_run.a $(RUN_LIBS) $(BUILD)/libcrust_asm.a $(BUILD)/libcrust0.a $(BUILD)/libcrust0_host.a $(LDFLAGS)'
 
 check-union: all test-tools $(BUILD)/crust-union-test$(EXE)
@@ -333,7 +333,7 @@ check-reader: all test-tools $(BUILD)/crust0$(EXE)
 $(BUILD)/kind_composition$(EXE): tests/kind_composition-package.crs test-tools
 	python3 tests/prepare.py --build $(BUILD) --compile-package tests/kind_composition-package.crs --output $@ --cflags='$(CFLAGS)' --ldflags='$(BUILD)/libcrust0.a $(BUILD)/libcrust0_host.a $(HOST_LIBS) $(LDFLAGS)'
 
-$(BUILD)/resource-backends$(EXE): $(BUILD)/libcrust_asm.a $(BUILD)/crust-c$(EXE) tests/resource_backends.crs tests/resource_backends_package.crs tests/ownership_input.crs api/crust0_eval.crs test-tools
+$(BUILD)/resource-backends$(EXE): $(BUILD)/libcrust_asm.a $(BUILD)/crust-c$(EXE) tests/resource_backends.crs tests/resource_backends_package.crs tests/ownership_input.crs $(API_ROOT)/api/crust0_eval.crs test-tools
 	python3 tests/prepare.py --build $(BUILD) --compile-package tests/resource_backends_package.crs --output $@ --cflags='$(CFLAGS)' --ldflags='$(BUILD)/libcrust0_run.a $(BUILD)/libcrust_asm.a $(BUILD)/libcrust0.a $(BUILD)/libcrust0_host.a $(RUN_LIBS) $(LDFLAGS)'
 
 check-resources: all test-tools $(BUILD)/kind_composition$(EXE) $(BUILD)/resource-backends$(EXE)

@@ -6,16 +6,14 @@ record RootDriver {
     assembly: *CrustX64Program;
 }
 
-extern fn root_close(stream: *u8) -> i32 = "fclose";
-
 fn root_assembler(driver: *CDriver, source: *u8, output: *u8, mode: u32) -> bool {
     var ctx: *CrustContext = driver -> stage -> status.context;
-    var stream: *u8 = asm_open(ctx, source);
+    var stream: *u8 = native_open_output(ctx, source);
     if stream == null(*u8) {
         return native_error(ctx, "cannot open temporary assembly output");
     }
     var ok: bool = crust_x64_emit_program((driver as *RootDriver) -> assembly, stream);
-    if root_close(stream) != 0i32 {
+    if native_fclose(stream) != 0i32 {
         return native_error(ctx, "cannot close temporary assembly output");
     }
     if !ok {

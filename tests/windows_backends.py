@@ -199,6 +199,8 @@ if unwind(seed_unwind)!=0i32{return 12i32;};return answer();"""
         print(backend + " successor compiler passed", flush=True)
 
     def llvm_application(self):
+        greeting = self.run(self.seed, "examples/llvm/main.crs")
+        assert greeting.stdout.replace(b"\r\n", b"\n") == b"Hello from LLVM!\n"
         cache = self.fresh_directory("llvm application cache")
         output = self.work / "llvm hello.exe"
         body = self.setup() + self.session(cache)

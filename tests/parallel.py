@@ -6,7 +6,7 @@ import argparse
 import shlex
 from pathlib import Path
 
-from host import WINDOWS, run
+from host import WINDOWS, api_path, run
 from prepare import link_library
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -86,7 +86,7 @@ def main():
             + "\ncrust_context_destroy(&context);return 0i32;}\n"
         )
         binary = work / name
-        sources = [ROOT / "api/crust0.crs", ROOT / "stages/parallel/model.crs"]
+        sources = [api_path(build, "crust0.crs"), ROOT / "stages/parallel/model.crs"]
         if wrapped:
             profile = "windows_x64" if WINDOWS else "linux_x64"
             sources += [ROOT / "stages/parallel/jobs.crs", ROOT / f"stages/parallel/{profile}.crs"]

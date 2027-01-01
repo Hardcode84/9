@@ -9,7 +9,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from host import run
+from host import api_path, run
 from prepare import link_library
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -80,9 +80,9 @@ def main():
         shutil.copyfile(build / "crust-c-library.so", library)
         linked = link_library(build, library, "c/package.crs")
         sources = [
-            "api/crust0.crs",
-            "api/crust0_host.crs",
-            "api/crust0_stage.crs",
+            api_path(build, "crust0.crs"),
+            api_path(build, "crust0_host.crs"),
+            api_path(build, "crust0_stage.crs"),
             "stages/c/model.crs",
             "stages/c/api.crs",
             "stages/c/extension.crs",

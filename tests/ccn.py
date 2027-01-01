@@ -10,7 +10,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 import lizard
-from host import WINDOWS, failed_output
+from host import WINDOWS, api_path, failed_output
 from source_order import ROOT, Suite
 
 CASES = [
@@ -227,8 +227,8 @@ def check_allocations(suite, source):
             suite.build / "crust-c",
             "-o",
             fixture,
-            ROOT / "api/crust0.crs",
-            ROOT / "api/crust0_host.crs",
+            api_path(suite.build, "crust0.crs"),
+            api_path(suite.build, "crust0_host.crs"),
             ROOT / "stages/ascii.crs",
             ROOT / "stages/ccn/count.crs",
             ROOT / "stages/ccn/read.crs",

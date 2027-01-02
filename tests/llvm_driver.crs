@@ -143,6 +143,7 @@ fn llvm_test_output(cli: *CCli, stage: *LlStage, entry: *CrustDecl, mode: *u8) -
     stage -> single_exit = c_equal(mode, "single-exit");
     if c_equal(mode, "override") {
         stage -> expression = llvm_test_expression;
+        stage -> source_filename = "pass \"a\"\\b\n雪.crs";
     }
     if c_equal(mode, "bad-override") {
         stage -> expression = llvm_test_bad_expression;

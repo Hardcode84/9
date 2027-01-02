@@ -267,7 +267,9 @@ def raw(suite):
         suite.emit("intrusive", paths=["examples/intrusive/raw.crs"]), output=b"intrusive: ok\n"
     )
     memory = suite.emit("memory", paths=["tests/llvm_memory.crs"])
-    assert "getelementptr i8," not in memory.read_text()
+    text = memory.read_bytes()
+    assert b'source_filename = "crust.crs"' in text.splitlines()
+    assert b"getelementptr i8," not in text
     suite.execute(memory)
     if not WINDOWS:
         for level in (0, 2):
@@ -302,11 +304,14 @@ def raw(suite):
             for operation, name in (("/", "div"), ("%", "rem")):
                 text = f"fn main(argc:i32,argv:**u8)->i32{{var value:{kind}=-{1 << (bits - 1)}{kind}{operation}(-1{kind});return value as i32;}}"
                 suite.execute(suite.emit(f"overflow-{kind}-{name}", text), -signal.SIGILL)
-    suite.execute(
-        suite.emit(
-            "override", "fn main(argc:i32,argv:**u8)->i32{return 7i32+7i32;}", mode="override"
-        )
+    override = suite.emit(
+        "override", "fn main(argc:i32,argv:**u8)->i32{return 7i32+7i32;}", mode="override"
     )
+    assert (
+        rb'source_filename = "pass \22a\22\5Cb\0A\E9\9B\AA.crs"'
+        in override.read_bytes().splitlines()
+    )
+    suite.execute(override)
     rejected = check([suite.driver, "bad-override", "--emit", suite.work / "override.crs"], 1)
     assert b"callback returned no operand" in rejected.stderr
 

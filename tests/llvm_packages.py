@@ -10,6 +10,34 @@ from host import WINDOWS
 from llvm import ROOT, check
 
 
+def check_source_filename(command, default):
+    def build_named(name):
+        args = [*command, f"source_filename={name}"]
+        path = Path(check(args, 42, cwd="/").stdout.decode())
+        if not WINDOWS:
+            symbols = check(["readelf", "-Ws", path]).stdout.splitlines()
+            assert any(
+                b" FILE " in line and line.endswith(b" " + name.encode()) for line in symbols
+            )
+        return path
+
+    first = build_named("physics.crs")
+    before = first.stat().st_mtime_ns
+    second = build_named("render pass.crs")
+    assert len({default, first, second}) == 3
+    assert build_named("physics.crs") == first
+    assert first.stat().st_mtime_ns == before
+    option = "source_filename=shared.crs"
+    check([*command, option, option], 42, cwd="/")
+    for options, diagnostic in (
+        (["raw"], b"expected LLVM source option"),
+        (["source_filename="], b"LLVM source_filename must be nonempty"),
+        ([option, "source_filename=other.crs"], b"conflicting LLVM source_filename"),
+    ):
+        result = check([*command, *options], 1, cwd="/")
+        assert diagnostic in result.stderr, result.stderr
+
+
 def run_packages(build, llvm=None):
     suffix = (
         "" if llvm is None else "-" + hashlib.sha256(str(llvm.resolve()).encode()).hexdigest()[:12]
@@ -66,6 +94,8 @@ def run_packages(build, llvm=None):
         (work / f"package-{generation}.crs").write_text(
             f'stage_api_from(stage,{quote(ROOT)},"crust0.crs");\n'
             'stage_source(stage,"program.crs");\nstage_export(stage,"answer");\n'
+            'if stage->root->argc>1i32{stage_source_with_option(stage,"program.crs",stage->root->argv[1usize]);};\n'
+            "if stage->root->argc>2i32{stage_source_option(stage,stage->sources.items[0usize],stage->root->argv[2usize]);};\n"
             f"stage_compiler(stage,{quote(compiler)},{quote(compile_name)});\n"
             f"stage_toolchain(stage,{quote(tools_name)});\n"
         )
@@ -88,6 +118,7 @@ def run_packages(build, llvm=None):
         assert Path(check(command, 42, cwd="/").stdout.decode()) == path
         assert path.stat().st_mtime_ns == before
         artifacts.append(path)
+    check_source_filename(command, artifacts[-1])
     source.write_text("fn answer()->i32{return 43i32;}\n")
     command = [build / "crust", root, work / "package-3.crs"]
     assert Path(check(command, 43, cwd="/").stdout.decode()) != artifacts[-1]

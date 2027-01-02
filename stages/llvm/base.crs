@@ -22,6 +22,7 @@ fn ll_init(stage: *LlStage, context: *CrustContext) -> unit {
     stage -> expression = ll_expression;
     stage -> user = null(*u8);
     stage -> boolean_type = "i8";
+    stage -> source_filename = "crust.crs";
     stage -> identity = 1u64;
     stage -> depth = 0usize;
     stage -> single_exit = false;

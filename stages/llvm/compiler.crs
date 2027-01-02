@@ -22,10 +22,28 @@ fn ll_save(stage: *LlStage, output: *u8, symbols: *u8) -> bool {
         stage -> memory.renames.size
     );
 }
-fn llvm_stage_compile(request: *StageCompile) -> bool {
-    if request -> options.count != 0usize {
-        return native_error(request -> context, "LLVM raw compiler accepts no source options");
+fn llvm_source_options(stage: *LlStage, options: *CacheInputs) -> bool {
+    var prefix: *u8 = "source_filename=";
+    var size: usize = c_length(prefix);
+    var index: usize = 0usize;
+    while index < options -> count {
+        var option: *CrustSource = options -> items[index];
+        if option -> size < size || cache_memcmp(option -> bytes, prefix, size) != 0i32 {
+            return native_error(
+                ll_context(stage),
+                "expected LLVM source option source_filename=<name>"
+            );
+        }
+        var name: *u8 = option -> bytes + size as isize;
+        if index != 0usize && !c_equal(stage -> source_filename, name) {
+            return native_error(ll_context(stage), "conflicting LLVM source_filename options");
+        }
+        stage -> source_filename = name;
+        index = index + 1usize;
     }
+    return true;
+}
+fn llvm_stage_compile(request: *StageCompile) -> bool {
     if !stage_read_sources(request -> context, &request -> sources) || !stage_names(
         request -> exports,
         request -> context
@@ -34,11 +52,10 @@ fn llvm_stage_compile(request: *StageCompile) -> bool {
     }
     var stage: LlStage = uninit;
     ll_init(&stage, request -> context);
-    var success: bool = ll_emit(&stage, null(*CrustDecl)) && ll_save(
+    var success: bool = llvm_source_options(&stage, &request -> options) && ll_emit(
         &stage,
-        request -> output,
-        request -> symbols
-    );
+        null(*CrustDecl)
+    ) && ll_save(&stage, request -> output, request -> symbols);
     ll_destroy(&stage);
     return success;
 }

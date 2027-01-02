@@ -50,8 +50,29 @@ links the shared library, and publishes it in the cache.
 The package builder captures emitter sources, tool configuration, and Clang
 bytes before cache lookup. It also captures its linker and
 symbol tools. Source, optimization, or tool changes select a different artifact.
-LLVM package compilation accepts no source options. Put checks and source
-transformations in a compiler callback before emission.
+Put checks and source transformations in a compiler callback before emission.
+
+## Set the module source name
+
+The default LLVM `source_filename` is `crust.crs`. This keeps temporary IR
+file names out of ELF file symbols. Use a stable logical name to identify
+each module across builds.
+
+For direct emission, set `stage.source_filename = "physics.crs";` after
+`ll_init` and before `ll_emit` or `llvm_stage_build`. Keep the nonempty,
+zero-terminated string valid through emission. Supply the original name.
+The emitter escapes special bytes for LLVM IR.
+
+For `llvm_stage_compile`, attach the name to one source in the package.
+
+```crs
+stage_source_with_option(stage, "integrate.crs", "source_filename=physics.crs");
+stage_source(stage, "collide.crs");
+```
+
+The name applies to the complete module. If several sources specify a
+name, the names must agree. An empty name or an unknown option causes an
+error. The package cache key includes the option.
 
 ## Replace selected functions
 

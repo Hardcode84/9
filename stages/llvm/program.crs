@@ -240,14 +240,20 @@ fn ll_global(stage: *LlStage, declaration: *CrustDecl) -> *u8 {
     }
     return binding -> name;
 }
+fn ll_escape_byte(out: *CBuffer, byte: u8) -> unit {
+    var digits: *u8 = "0123456789ABCDEF";
+    var escape: [u8; _] = {
+        ASCII_BACKSLASH,
+        digits[(byte >> 4u8) as usize],
+        digits[(byte & 15u8) as usize]
+    };
+    c_buffer_bytes(out, &escape[0usize], countof(escape));
+}
 fn ll_quoted(out: *CBuffer, bytes: *u8, count: usize) -> unit {
     c_buffer_text(out, "c\"");
     var index: usize = 0usize;
-    var digits: *u8 = "0123456789ABCDEF";
     while index < count {
-        c_buffer_text(out, "\\");
-        c_buffer_bytes(out, &digits[(bytes[index] >> 4u8) as usize], 1usize);
-        c_buffer_bytes(out, &digits[(bytes[index] & 15u8) as usize], 1usize);
+        ll_escape_byte(out, bytes[index]);
         index = index + 1usize;
     }
     c_buffer_text(out, "\"");
@@ -526,10 +532,30 @@ fn ll_emit_selection(stage: *LlStage, entry: *CrustDecl, selected: *CrustMap) ->
     return ll_ok(stage);
 }
 
+fn ll_source_filename(out: *CBuffer, name: *u8) -> unit {
+    c_buffer_text(out, "source_filename = \"");
+    var start: usize = 0usize;
+    var index: usize = 0usize;
+    while name[index] != 0u8 {
+        var byte: u8 = name[index];
+        if byte < ASCII_SPACE || byte > ASCII_TILDE || byte == ASCII_QUOTE || byte == ASCII_BACKSLASH {
+            c_buffer_bytes(out, &name[start], index - start);
+            ll_escape_byte(out, byte);
+            start = index + 1usize;
+        }
+        index = index + 1usize;
+    }
+    c_buffer_bytes(out, &name[start], index - start);
+    c_buffer_text(out, "\"\n");
+}
 fn ll_module_header(stage: *LlStage) -> bool {
+    if stage -> source_filename == null(*u8) || stage -> source_filename[0usize] == 0u8 {
+        ll_error(stage, "LLVM source_filename must be nonempty");
+        return false;
+    }
     var out: *CBuffer = &stage -> memory.header;
-    // A module can combine many sources. Keep the temporary IR path out of file symbols.
-    c_buffer_text(out, "source_filename = \"crust.crs\"\ntarget triple = \"");
+    ll_source_filename(out, stage -> source_filename);
+    c_buffer_text(out, "target triple = \"");
     c_buffer_text(out, LLVM_TRIPLE);
     c_buffer_text(out, "\"\ntarget datalayout = \"");
     c_buffer_text(out, LLVM_LAYOUT);

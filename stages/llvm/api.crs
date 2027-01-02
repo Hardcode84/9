@@ -3,6 +3,8 @@
 // Include api/crust0.crs, stages/c/model.crs and stages/llvm/model.crs first.
 // Use a fresh stage at a stable address. Keep checked inputs and callbacks live
 // through emission. Destroy the stage after the last output-buffer use.
+// To override "crust.crs", set source_filename after initialization.
+// Keep the nonempty, zero-terminated name live through emission.
 extern fn ll_init(stage: *LlStage, context: *CrustContext) -> unit = "ll_init";
 extern fn ll_destroy(stage: *LlStage) -> unit = "ll_destroy";
 // Emit host-profile x86-64 IR from complete checked raw bodies and native names.

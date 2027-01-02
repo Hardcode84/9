@@ -528,7 +528,8 @@ fn ll_emit_selection(stage: *LlStage, entry: *CrustDecl, selected: *CrustMap) ->
 
 fn ll_module_header(stage: *LlStage) -> bool {
     var out: *CBuffer = &stage -> memory.header;
-    c_buffer_text(out, "target triple = \"");
+    // A module can combine many sources. Keep the temporary IR path out of file symbols.
+    c_buffer_text(out, "source_filename = \"crust.crs\"\ntarget triple = \"");
     c_buffer_text(out, LLVM_TRIPLE);
     c_buffer_text(out, "\"\ntarget datalayout = \"");
     c_buffer_text(out, LLVM_LAYOUT);

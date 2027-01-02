@@ -269,6 +269,12 @@ def raw(suite):
     memory = suite.emit("memory", paths=["tests/llvm_memory.crs"])
     assert "getelementptr i8," not in memory.read_text()
     suite.execute(memory)
+    if not WINDOWS:
+        for level in (0, 2):
+            obj = memory.with_suffix(f".O{level}.o")
+            symbols = check(["readelf", "-Ws", obj]).stdout.splitlines()
+            files = [line.split()[-1] for line in symbols if b" FILE " in line]
+            assert files == [b"crust.crs"], (obj, files)
     native_names(suite)
     runtime_definition(suite)
     for kind, (bits, signed) in TYPES.items():
